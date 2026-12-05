@@ -29,11 +29,13 @@ const AniList = {
             res = await fetch(this.ENDPOINT, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-                body: JSON.stringify({ query, variables: variables || {} })
+                body: JSON.stringify({ query, variables: variables || {} }),
+                signal: AbortSignal.timeout(12000)
             });
             if (res.status !== 429 || attempt === 1) break;
             const ra = parseInt(res.headers && res.headers.get ? (res.headers.get('Retry-After') || '') : '', 10);
-            await new Promise(r => setTimeout(r, (isNaN(ra) ? 2 : ra) * 1000));
+            if (ra > 5) break;
+            await new Promise(r => setTimeout(r, (isNaN(ra) ? 2 : Math.max(ra, 0)) * 1000));
         }
         if (!res.ok) {
             let detail = '';
@@ -444,7 +446,7 @@ const AniList = {
         if (!this._tagsPromise) {
             this._tagsPromise = this._post('query { MediaTagCollection { name } }')
                 .then(data => ((data && data.MediaTagCollection) || []).map(t => t.name))
-                .catch(() => []);
+                .catch(() => { this._tagsPromise = null; return []; });
         }
         return this._tagsPromise;
     },

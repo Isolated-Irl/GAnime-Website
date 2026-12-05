@@ -28,6 +28,7 @@ const App = {
         let bootSyncPromise = null;
         try { if (typeof Sync !== 'undefined') bootSyncPromise = Sync.bootSync(); } catch (e) {}
         this.loadTitleCache();
+        this._initialTitleLink = window.location.hash;
         /* Tracker layer Phase 1: move any legacy MAL listsCache
            out of the token blob into TrackStore. Idempotent —
            a re-run finds nothing to migrate — and never blocks
@@ -803,7 +804,14 @@ const App = {
         /* toHome (manual profile tap) = fresh start at Home.
            Refresh-restore (Fix 11, boot path only): reopen where
            the user was, not Home, whenever a saved route exists. */
-        if (toHome) { this.navigate('screen-home'); return; }
+        const initialLink = this._initialTitleLink;
+        this._initialTitleLink = null;
+        if (toHome) {
+            if (initialLink === window.location.hash && /^#(?:details|streams)\//.test(initialLink)
+                && this.restoreFromHash()) return;
+            this.navigate('screen-home');
+            return;
+        }
         if (!this.restoreRoute()) this.navigate('screen-home');
     },
 
@@ -950,17 +958,19 @@ const App = {
         const raw = (window.location.hash || '').replace(/^#/, '');
         if (!raw) return false;
         const parts = raw.split('/');
-        if (parts[0] === 'details' && parts[1]) {
+        const validTitle = /^[a-z0-9_-]+$/i.test(parts[1] || '');
+        if (parts[0] === 'details' && validTitle && parts.length === 2) {
             if (this.currentScreen !== 'screen-details' || this.currentTitleId !== parts[1]) this.openDetails(parts[1]);
             return true;
         }
-        if (parts[0] === 'streams' && parts[1]) {
+        if (parts[0] === 'streams' && validTitle && (parts.length === 2 || (parts.length === 3 && /^ep[1-9]\d*$/.test(parts[2])))) {
             const ep = parts[2] ? (parseInt(parts[2].replace(/^ep/, ''), 10) || null) : null;
             this.openStreams(parts[1], ep);
             return true;
         }
         const target = 'screen-' + parts[0];
-        if (document.getElementById(target)) {
+        const tabs = ['home', 'search', 'calendar', 'library', 'profile', 'livetv', 'downloads'];
+        if (parts.length === 1 && tabs.includes(parts[0])) {
             if (this.currentScreen !== target) this.navigate(target);
             return true;
         }
@@ -1746,7 +1756,8 @@ const App = {
            limit and collapsed Home into sample colored tiles. */
         if (!this.liveRails) {
             try {
-                const cachedHome = JSON.parse(sessionStorage.getItem('ganime_home_rails') || 'null');
+                const snapshot = JSON.parse(localStorage.getItem('ganime_home_snapshot') || 'null');
+                const cachedHome = snapshot?.rails ?? JSON.parse(sessionStorage.getItem('ganime_home_rails') || 'null');
                 if (cachedHome && Array.isArray(cachedHome) && cachedHome.length) {
                     cachedHome.forEach(r => this.cacheTitles(r.items));
                     this.liveRails = cachedHome;
@@ -1755,9 +1766,7 @@ const App = {
                     this.homeLiveFailed = false;
                     this.renderHero();
                     this.renderRails();
-                    let savedTs = 0;
-                    try { savedTs = Number(sessionStorage.getItem('ganime_home_ts') || 0); } catch (e) {}
-                    if (savedTs) this.lastHomeFetch = savedTs;
+                    this.lastHomeFetch = Number(snapshot?.at ?? sessionStorage.getItem('ganime_home_ts')) || 0;
                     if (Date.now() - (this.lastHomeFetch || 0) < 120000) return;
                 }
             } catch (e) { /* corrupt cache — fetch fresh below */ }
@@ -1780,7 +1789,7 @@ const App = {
                 return;
             }
             rails.forEach(r => this.cacheTitles(r.items));
-            try { sessionStorage.setItem('ganime_home_rails', JSON.stringify(rails)); sessionStorage.setItem('ganime_home_ts', String(Date.now())); } catch (e) {}
+            try { localStorage.setItem('ganime_home_snapshot', JSON.stringify({ rails, at: Date.now() })); } catch (e) {}
             this.homeLiveFailed = false;
             this.homeRefreshFailed = false;
             /* Stamp ONLY on success: the old pre-fetch stamp meant
@@ -1919,7 +1928,6 @@ const App = {
         const s = this.searchState;
         bar.innerHTML = this.renderSearchBarHTML(s.q);
         this.searchReady = true;
-        AniList.tags().then(list => { this.tagList = list; if (this.searchState && this.searchState.panel === 'tags') this.refreshFilterBar(false); });
         if (this.isFiltering()) this.runBrowse();
         else this.renderSearchSections();
     },
@@ -1973,7 +1981,7 @@ const App = {
                 <div class="search-wrap">
                     <span class="search-icon">🔍</span>
                     <input type="text" id="ganimeSearchInput" class="app-input search-input" placeholder="Search anime…"
-                        value="${(val != null ? val : s.q).replace(/"/g, '&quot;')}" oninput="App.onSearchInput(this.value)">
+                        value="${this.esc(val ?? s.q)}" oninput="App.onSearchInput(this.value)">
                     <button class="search-clear ${s.q ? '' : 'hidden'}" id="searchClearBtn" onclick="App.clearSearch()">✕</button>
                 </div>
                 <button class="fctrl-btn fctrl-sliders ${s.filtersOpen ? 'open' : ''}" title="Filters" onclick="App.toggleFilters()">${slidersIcon}</button>
@@ -1993,6 +2001,7 @@ const App = {
 
     togglePanel(name) {
         this.searchState.panel = this.searchState.panel === name ? null : name;
+        if (this.searchState.panel === 'tags' && !this.tagList.length) this.loadSearchTags();
         const bar = document.getElementById('searchBar');
         if (bar) {
             const input = document.getElementById('ganimeSearchInput');
@@ -2020,12 +2029,26 @@ const App = {
         }
     },
 
+    async loadSearchTags() {
+        if (this._tagLoadState === 'loading') return;
+        this._tagLoadState = 'loading';
+        this.refreshFilterBar(false);
+        this.tagList = await AniList.tags();
+        this._tagLoadState = this.tagList.length ? 'ready' : 'error';
+        if (this.searchState.panel === 'tags') this.refreshFilterBar(false);
+    },
+
     filterPanelHTML(name) {
         const s = this.searchState;
         if (name === 'genres' || name === 'tags') {
             const list = name === 'genres' ? this.GENRES : (this.tagList.length ? this.tagList : []);
             const chosen = name === 'genres' ? s.genres : s.tags;
-            const note = name === 'tags' && !this.tagList.length ? '<p class="text-secondary">Tag list loading from AniList…</p>' : '';
+            let note = '';
+            if (name === 'tags' && !this.tagList.length) {
+                note = this._tagLoadState === 'error'
+                    ? '<p class="text-secondary">Could not load AniList tags.</p><button class="btn-secondary" onclick="App.loadSearchTags()">Retry loading tags</button>'
+                    : '<p class="text-secondary">Tag list loading from AniList…</p>';
+            }
             const searchBox = name === 'tags' ? `<input type="text" class="app-input tag-filter-input" placeholder="Filter tags…" oninput="App.filterTagChips(this.value)">` : '';
             return `<div class="fpanel">${searchBox}${note}<div class="chip-grid" id="${name}ChipGrid">${list.map(g =>
                 `<button class="fchip ${chosen.includes(g) ? 'on' : ''}" data-tag="${this.esc(g)}" onclick="App.toggleListFilter('${name}', this.dataset.tag)">${this.esc(g)}</button>`).join('')}</div></div>`;
@@ -2084,6 +2107,9 @@ const App = {
     applyFilters() {
         const wrap = document.getElementById('activeChips');
         if (wrap) wrap.innerHTML = this.activeChipsHTML();
+        this._browseReqId = (this._browseReqId || 0) + 1;
+        this._browseFull = false;
+        document.getElementById('browseLoadMore')?.remove();
         clearTimeout(this.searchTimer);
         this.searchTimer = setTimeout(() => {
             if (this.isFiltering()) this.runBrowse();
@@ -2193,12 +2219,17 @@ const App = {
         const results = document.getElementById('searchResults');
         if (!results) return;
         const items = this.lastResults || [];
+        if (!items.length && !this.lastFuzzy?.length) {
+            results.innerHTML = this.resultsToolbarHTML(0) + '<p class="text-secondary">No anime found. Try loosening the filters or check the spelling.</p>';
+            return;
+        }
         const body = this.searchState.view === 'list'
             ? `<div class="cal2-rows">${items.map(t => this.resultRowHTML(t)).join('')}</div>`
             : `<div class="search-grid">${items.map(t => this.posterCardHTML(t)).join('')}</div>`;
         results.innerHTML = this.resultsToolbarHTML(items.length) + body + (this.lastFuzzy && this.lastFuzzy.length ? `
             <div class="section-label" style="margin-top:20px">CLOSEST MATCHES (FUZZY)</div>
             <div class="search-grid">${this.lastFuzzy.map(t => this.posterCardHTML(t)).join('')}</div>` : '');
+        this._appendLoadMore();
     },
 
     resultsToolbarHTML(count) {
@@ -2265,21 +2296,23 @@ const App = {
         const results = document.getElementById('searchResults');
         if (!results || !this.searchState) return;
         const reqId = (this._browseReqId = (this._browseReqId || 0) + 1);
-        const s = this.searchState;
+        clearTimeout(this.searchTimer);
+        this._browseFull = false;
         results.innerHTML = '<p class="text-secondary" style="margin-top:16px">Searching AniList…</p>';
-        const filters = Object.assign({}, s, { tags: s.tags.slice() });
+        const s = this.searchState;
+        const filters = { ...s, q: s.q.trim().length >= 2 ? s.q.trim() : '', genres: s.genres.slice(), tags: s.tags.slice() };
         try {
             let found = await AniList.browse(filters, 36);
             if (reqId !== this._browseReqId) return;
             this.cacheTitles(found);
             this.lastFuzzy = [];
-            if (s.q && found.length < 5) {
+            if (filters.q && found.length < 5) {
                 // Misspelling rescue: retry AniList with the longest word,
                 // then fuzzy-match what GAnime already knows.
-                const tokens = s.q.trim().split(/\s+/).filter(Boolean);
+                const tokens = filters.q.split(/\s+/).filter(Boolean);
                 const longest = tokens.sort((a, b) => b.length - a.length)[0];
-                const sameAsQuery = longest && longest.toLowerCase() === s.q.trim().toLowerCase();
-                if (longest && longest.length >= 3 && !(sameAsQuery && s.sort === 'SEARCH_MATCH')) {
+                const sameAsQuery = longest && longest.toLowerCase() === filters.q.toLowerCase();
+                if (longest && longest.length >= 3 && !(sameAsQuery && filters.sort === 'SEARCH_MATCH')) {
                     try {
                         const retry = await AniList.browse(Object.assign({}, filters, { q: longest, sort: 'SEARCH_MATCH' }), 12);
                         if (reqId !== this._browseReqId) return;
@@ -2289,21 +2322,21 @@ const App = {
                     } catch (e) { /* fuzzy is best-effort */ }
                 }
                 if (reqId !== this._browseReqId) return;
-                const local = this.fuzzyLocal(s.q, found.map(t => t.id).concat(this.lastFuzzy.map(t => t.id)), 8);
-                this.lastFuzzy = this.lastFuzzy.concat(local);
+                const hasMetadataFilters = filters.genres.length || filters.tags.length || filters.year ||
+                    filters.season || filters.format || filters.status || filters.country;
+                if (!hasMetadataFilters) {
+                    const exclude = found.concat(this.lastFuzzy).map(t => t.id);
+                    this.lastFuzzy = this.lastFuzzy.concat(this.fuzzyLocal(filters.q, exclude, 8));
+                }
             }
             this.lastResults = found;
             this._browseFilters = filters;
             this._browsePage = 1;
             this._browseFull = found.length >= 36;
-            if (!found.length && !this.lastFuzzy.length) {
-                results.innerHTML = this.resultsToolbarHTML(0) + `<p class="text-secondary">No anime found — try loosening the filters or check the spelling.</p>`;
-                return;
-            }
             this.renderResultsOnly();
-            this._appendLoadMore();
         } catch (e) {
-            results.innerHTML = `<p class="text-secondary">Search failed (${e.message}) — AniList unreachable right now.</p>`;
+            if (reqId !== this._browseReqId) return;
+            results.innerHTML = '<p class="text-secondary">Could not search AniList.</p><button class="btn-secondary" onclick="App.runBrowse()">Retry search</button>';
         }
     },
 
@@ -2313,33 +2346,42 @@ const App = {
 
     _appendLoadMore() {
         if (!this._browseFull) return;
+        const loading = this._browseLoadingMore === this._browseReqId;
         const results = document.getElementById('searchResults');
         if (!results || document.getElementById('browseLoadMore')) return;
-        results.innerHTML += `<div id="browseLoadMore" style="text-align:center; padding:18px 0 6px"><button class="btn-secondary" style="max-width:260px" onclick="App.loadMoreBrowse(this)">Load more results</button></div>`;
+        results.insertAdjacentHTML('beforeend', `<div id="browseLoadMore" style="text-align:center; padding:18px 0 6px"><button class="btn-secondary" style="max-width:260px" onclick="App.loadMoreBrowse(this)" ${loading ? 'disabled' : ''}>${loading ? 'Loading…' : 'Load more results'}</button></div>`);
     },
 
     async loadMoreBrowse(btn) {
-        if (!this._browseFilters || !this._browseFull) return;
+        const reqId = this._browseReqId;
+        if (!this._browseFilters || !this._browseFull || this._browseLoadingMore === reqId) return;
+        this._browseLoadingMore = reqId;
         if (btn) { btn.disabled = true; btn.textContent = 'Loading…'; }
         try {
             const more = await AniList.browse(this._browseFilters, 36, this._browsePage + 1);
+            if (reqId !== this._browseReqId) return;
             this._browsePage += 1;
             this._browseFull = more.length >= 36;
             this.cacheTitles(more);
             const seen = new Set(this.lastResults.map(t => t.id));
             this.lastResults = this.lastResults.concat(more.filter(t => !seen.has(t.id)));
+            this._browseLoadingMore = null;
             this.renderResultsOnly();
-            this._appendLoadMore();
         } catch (e) {
-            if (btn) { btn.disabled = false; btn.textContent = 'Load more results'; }
+            if (reqId !== this._browseReqId) return;
+            const retry = document.querySelector('#browseLoadMore button');
+            if (retry) { retry.disabled = false; retry.textContent = 'Retry loading more'; }
+        } finally {
+            if (this._browseLoadingMore === reqId) this._browseLoadingMore = null;
         }
     },
 
     /* ---------- Details (Stage 4 bridge) ---------- */
     openDetails(id) {
         this.currentTitleId = id;
-        this.detailsUi = { range: null, design: Storage.getEpDesign(), filterOpen: false, epData: null, epLoadingFor: null };
         const t = this.titleById(id);
+        const detailsUi = { range: null, design: Storage.getEpDesign(), filterOpen: false, epData: null, epLoadingFor: null, titleLoading: true };
+        this.detailsUi = detailsUi;
         if (t) this.loadEpisodeData(t);
         this.renderDetails();
         this.navigate('screen-details');
@@ -2353,10 +2395,10 @@ const App = {
            "no MAL id for this title". */
         if (!t || t.isPlaceholder || !t.malId) {
             this.ensureTitle(id).then(full => {
-                if (full && !full.isPlaceholder && this.currentScreen === 'screen-details' && this.currentTitleId === id) {
-                    this.loadEpisodeData(full);
-                    this.renderDetails();
-                }
+                if (this.currentScreen !== 'screen-details' || this.detailsUi !== detailsUi) return;
+                if (full && !full.isPlaceholder) this.loadEpisodeData(full);
+                detailsUi.titleLoading = false;
+                this.renderDetails();
             });
         }
     },
@@ -2453,11 +2495,14 @@ const App = {
             }
             return;
         }
-        if (this.detailsUi.epLoadingFor === t.id) return;
-        this.detailsUi.epLoadingFor = t.id;
+        const detailsUi = this.detailsUi;
+        if (detailsUi.epLoadingFor === t.id) return;
+        detailsUi.epLoadingFor = t.id;
         try {
-            const r = await fetch('https://api.ani.zip/mappings?anilist_id=' + t.anilistId);
+            const r = await fetch('https://api.ani.zip/mappings?anilist_id=' + t.anilistId, { signal: AbortSignal.timeout(12000) });
+            if (!r.ok) throw new Error('Episode lookup failed');
             const j = await r.json();
+            if (!j?.titles && !j?.episodes) throw new Error('Episode lookup returned no metadata');
             const zm = (j && j.mappings) || {};
             if (zm.kitsu_id || zm.imdb_id) {
                 const idCache = Storage.getIdMap();
@@ -2506,13 +2551,11 @@ const App = {
             const finalT = this.titleById(t.id);
             if (finalT && finalT.eps) eps = eps.filter(e => e.n <= finalT.eps);
             if (eps.length) Storage.saveEpisodeData(t.anilistId, { eps });
-            if (this.currentTitleId === t.id) {
-                this.detailsUi.epData = eps;
-                this.detailsUi.epLoadingFor = null;
-                if (this.currentScreen === 'screen-details') this.renderDetails();
-            }
-        } catch (e) {
-            this.detailsUi.epLoadingFor = null;
+            if (this.detailsUi === detailsUi) detailsUi.epData = eps;
+        } catch (e) { /* AniList metadata can still render without episode details. */ }
+        finally {
+            detailsUi.epLoadingFor = null;
+            if (this.detailsUi === detailsUi && this.currentScreen === 'screen-details') this.renderDetails();
         }
     },
 
@@ -2692,6 +2735,15 @@ const App = {
         const box = document.getElementById('screen-details');
         if (!box || !this.currentTitleId) return;
         const t = this.titleById(this.currentTitleId);
+        if (t.isPlaceholder) {
+            const loading = this.detailsUi.titleLoading || this.detailsUi.epLoadingFor;
+            box.innerHTML = `<div class="screen-pad">
+                <button class="btn-secondary" onclick="App.goBack()">Back</button>
+                <p role="status">${loading ? 'Loading anime details…' : 'Could not load anime details.'}</p>
+                ${loading ? '' : '<button class="btn-secondary" onclick="App.openDetails(App.currentTitleId)">Retry details</button>'}
+            </div>`;
+            return;
+        }
         const detailsCover = this._safeImgUrl(t.cover)
             ? `background-image:url('${this._safeImgUrl(t.cover)}'); background-size:cover; background-position:center 22%`
             : `background:linear-gradient(160deg, hsl(${t.hue} 62% 36%), hsl(${t.hue + 50} 70% 13%) 75%)`;
@@ -3516,19 +3568,11 @@ const App = {
         this.navigate('screen-streams');
         this.renderStreams();
         this.loadStreams();
-        const t = this.titleById(titleId);
-        if (!t || t.isPlaceholder) {
-            this.ensureTitle(titleId).then(full => {
-                if (full && !full.isPlaceholder && this.currentScreen === 'screen-streams' && this.streamsState && this.streamsState.titleId === titleId) {
-                    this.renderStreams();
-                }
-            });
-        }
     },
 
     async loadStreams() {
         const st = this.streamsState;
-        const t = this.titleById(st.titleId);
+        let t = this.titleById(st.titleId);
         let addons = Storage.getAddons().filter(a => a.enabled && (!a.resources.length || a.resources.includes('stream')));
         /* Auto-heal: addons installed before the manifest parser
            learned resource-level idPrefixes carry an empty list
@@ -3551,13 +3595,16 @@ const App = {
                 addons = Storage.getAddons().filter(a => a.enabled && (!a.resources.length || a.resources.includes('stream')));
             } catch (e) { /* healing is best-effort */ }
         }
+        if (this.streamsState !== st) return;
         st.addons = addons;
-        /* Re-render now that the healed list is known, so the
-           chips stay correct through the ID-bridge race that
-           follows (before this, the first render after a heal
-           only happened when an addon answered). */
-        if (this.streamsState === st) this.renderStreams();
-        if (!addons.length) { st.loading = false; this.renderStreams(); return; }
+        if (!addons.length) st.loading = false;
+        this.renderStreams();
+        if (t.isPlaceholder) {
+            t = await this.ensureTitle(st.titleId);
+            if (this.streamsState !== st) return;
+            this.renderStreams();
+        }
+        if (!addons.length) return;
         /* The ID bridge must never freeze this screen: a slow or
            failing bridge falls back to the ids we already have. */
         let ids = { tt: null, kitsu: null, anilist: t.anilistId || null, mal: t.malId || null };
