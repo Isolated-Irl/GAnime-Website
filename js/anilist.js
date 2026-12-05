@@ -539,8 +539,9 @@ const AniList = {
     ],
 
     async myLists(accessToken, userId) {
-        const query = `query ($userId: Int) {
-            MediaListCollection(userId: $userId, type: ANIME) {
+        const query = `query ($userId: Int, $chunk: Int) {
+            MediaListCollection(userId: $userId, type: ANIME, chunk: $chunk, perChunk: 250) {
+                hasNextChunk
                 lists { name status entries {
                     id status progress score(format: POINT_10_DECIMAL) updatedAt createdAt
                     completedAt { year month day }
@@ -549,12 +550,19 @@ const AniList = {
                 } }
             }
         }`;
-        const data = await this._postAuth(query, { userId }, accessToken);
-        const lists = (data && data.MediaListCollection && data.MediaListCollection.lists) || [];
+        const lists = [];
+        for (let chunk = 1; ; chunk++) {
+            const data = await this._postAuth(query, { userId, chunk }, accessToken);
+            const collection = data?.MediaListCollection;
+            if (!Array.isArray(collection?.lists)) throw new Error('AniList returned an incomplete library.');
+            lists.push(...collection.lists);
+            if (!collection.hasNextChunk) break;
+        }
         const toUnix = d => (d && d.year) ? Math.floor(Date.UTC(d.year, (d.month || 1) - 1, d.day || 1) / 1000) : 0;
         const out = {};
+        const seen = new Set();
         lists.forEach(list => {
-            const entries = (list.entries || []).map(e => ({
+            const entries = (list.entries || []).filter(e => e?.media).map(e => ({
                 entryId: e.id,
                 status: e.status,
                 progress: e.progress || 0,
@@ -565,10 +573,14 @@ const AniList = {
                 startedAt: toUnix(e.startedAt),
                 media: this.mapMedia(e.media)
             })).filter(e => e.media && e.media.anilistId);
-            if (entries.length) {
-                if (!out[list.status]) out[list.status] = { name: list.name, entries: [] };
-                const seen = new Set(out[list.status].entries.map(x => x.media && x.media.anilistId));
-                entries.forEach(x => { if (x.media && x.media.anilistId && !seen.has(x.media.anilistId)) { seen.add(x.media.anilistId); out[list.status].entries.push(x); } });
+            for (const entry of entries) {
+                const status = entry.status || list.status;
+                if (!status) continue;
+                if (!out[status]) out[status] = { name: status, entries: [] };
+                if (!seen.has(entry.media.anilistId)) {
+                    out[status].entries.push(entry);
+                    seen.add(entry.media.anilistId);
+                }
             }
         });
         return out;

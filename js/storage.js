@@ -254,6 +254,16 @@ const Storage = {
        Progress AND Home's Continue Watching (the meta snapshot lets
        CW render even before the title is cached this session).
        Legacy v1 entries (plain episode arrays) normalize on read. */
+    resumePositions() {
+        return this._read('ganime_resume_web_' + this.getActiveProfileId(), {});
+    },
+    saveResume(title, ep, seconds) {
+        const entries = this.resumePositions();
+        if (seconds > 0) entries[title.id] = { ep, seconds, at: Date.now(), meta: App.titleMeta(title) };
+        else if (entries[title.id]?.ep === ep) delete entries[title.id];
+        else return;
+        this._write('ganime_resume_web_' + this.getActiveProfileId(), entries);
+    },
     _watchedKey(profileId) {
         return 'ganime_watched_' + (profileId || this.getActiveProfileId());
     },

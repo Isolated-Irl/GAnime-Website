@@ -430,6 +430,10 @@ const App = {
     },
 
     selectProfile(id) {
+        this.trackingLists = null;
+        this.trackingListsAt = 0;
+        this.trackingCache = {};
+        this.trackingError = '';
         Storage.setActiveProfileId(id);
         this.applyTheme();
         document.getElementById('profilePickerScreen').classList.add('hidden');
@@ -1081,33 +1085,19 @@ const App = {
            on every week (next week = this week's shows) and the
            strip counts never changed across weeks. An old
            weekday-keyed pool is discarded, not rendered. */
+        const week = this._calDateKey(monday);
+        if (this._calPoolWeek !== week) this.calPool = null;
         if (!this.calPool) {
             try {
-                const raw = JSON.parse(localStorage.getItem('ganime_cal_pool_v2') || 'null');
-                if (raw && raw.pool && typeof raw.pool === 'object') {
-                    const keys = Object.keys(raw.pool);
-                    const dated = !keys.length || /^\d{4}-\d{2}-\d{2}$/.test(keys[0]);
-                    /* Rebuild rule: a cached pool counts only for
-                       its own week. Old caches (no week field —
-                       the top-50 era) and other weeks' pools are
-                       discarded, never rendered. */
-                    const weekOk = raw.week === this._calDateKey(monday);
-                    const age = Date.now() - (raw.at || 0);
-                    if (dated && weekOk && age <= 6 * 3600 * 1000) {
-                        this.calPool = raw.pool;
-                        this._calPoolAt = raw.at || 0;
-                        this._calPoolWeek = raw.week;
-                        this._calStale = age > 30 * 60 * 1000;
-                    }
+                const snapshots = JSON.parse(localStorage.getItem('ganime_calendar_weeks') || '{}');
+                const saved = snapshots[week] || JSON.parse(localStorage.getItem('ganime_cal_pool_v2') || 'null');
+                if (saved?.week === week && saved.pool && typeof saved.pool === 'object') {
+                    this.calPool = saved.pool;
+                    this._calPoolWeek = week;
+                    this._calPoolAt = saved.at || 0;
+                    this._calStale = Date.now() - this._calPoolAt > 30 * 60 * 1000;
                 }
-            } catch (e) { /* corrupt cache — fetch fresh below */ }
-        }
-        /* A pool from another week (after calNav) never renders:
-           drop it so the strip shows skeletons while the shown
-           week's schedules load, not last week's titles. */
-        if (this.calPool && this._calPoolWeek !== this._calDateKey(monday)) {
-            this.calPool = null;
-            this._calPoolWeek = '';
+            } catch (e) { /* A cached schedule is optional. */ }
         }
         /* Calendar fix (2026-10-28): staleness is re-checked on
            every render, not just at cache-load time. Before,
@@ -1172,7 +1162,7 @@ const App = {
                 ${this.calWeekOffset !== 0 ? '<button class="btn-mini" onclick="App.calToday()">Today</button>' : ''}
             </div>
             <div class="cal2-strip">${strip}</div>
-            <div class="section-label" style="margin-top:18px">${selectedDate.toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).toUpperCase()}${this.calPool ? ' · LIVE FROM ANILIST' : ''}</div>
+            <div class="section-label" style="margin-top:18px">${selectedDate.toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).toUpperCase()}${this.calPool ? (this._calStale ? ' · SAVED SCHEDULE' : ' · ANILIST') : ''}</div>
             <div class="cal2-rows">${rows}</div>
             ${this.calPool
                 ? ''
@@ -1208,6 +1198,7 @@ const App = {
 
     async loadLiveCalendar() {
         if (this.calLoading) return;
+        const monday = this._calWeekMonday();
         this.calLoading = true;
         try {
             /* Rebuild (2026-10-28): fetch the SHOWN week's actual
@@ -1215,10 +1206,12 @@ const App = {
                top-50 popular list — the old source is why whole
                days like Nov 4 came up empty. Window is local
                Monday 00:00 to next Monday 00:00, as unix seconds. */
-            const monday = this._calWeekMonday();
             const startSec = Math.floor(monday.getTime() / 1000);
-            const endSec = startSec + 7 * 86400;
+            const followingMonday = new Date(monday);
+            followingMonday.setDate(monday.getDate() + 7);
+            const endSec = followingMonday.getTime() / 1000;
             const rows = await AniList.weekSchedules(startSec, endSec);
+            if (this._calDateKey(monday) !== this._calDateKey(this._calWeekMonday())) return;
             this.cacheTitles(rows.map(r => r.media));
             const grouped = {};
             rows.forEach(r => {
@@ -1250,9 +1243,12 @@ const App = {
             this._calPoolAt = Date.now();
             this._calStale = false;
             this._calPoolWeek = this._calDateKey(monday);
-            if (Object.keys(grouped).length) {
-                try { localStorage.setItem('ganime_cal_pool_v2', JSON.stringify({ at: Date.now(), week: this._calPoolWeek, pool: grouped })); } catch (e) {}
-            }
+            try {
+                const weeks = JSON.parse(localStorage.getItem('ganime_calendar_weeks') || '{}');
+                weeks[this._calPoolWeek] = { week: this._calPoolWeek, at: this._calPoolAt, pool: grouped };
+                const recent = Object.values(weeks).sort((a, b) => b.at - a.at).slice(0, 5);
+                localStorage.setItem('ganime_calendar_weeks', JSON.stringify(Object.fromEntries(recent.map(w => [w.week, w]))));
+            } catch (e) { /* Keep the schedule in memory if storage is full. */ }
             this.renderCalendar();
         } catch (e) {
             /* No pool -> skeletons give way to the error text +
@@ -1264,6 +1260,7 @@ const App = {
             this.renderCalendar();
         } finally {
             this.calLoading = false;
+            if (this._calDateKey(monday) !== this._calDateKey(this._calWeekMonday())) this.renderCalendar();
         }
     },
 
@@ -1360,7 +1357,7 @@ const App = {
        exists in anilist.js — no new endpoint needed. */
     async ensureTitle(id) {
         if (!id) return null;
-        if (this.titleCache[id] && !this.titleCache[id].isPlaceholder) return this.titleCache[id];
+        if (this.titleCache[id]?.malId && !this.titleCache[id].isPlaceholder) return this.titleCache[id];
         if (typeof AniList !== 'undefined' && typeof AniList.byId === 'function') {
             try {
                 const media = await AniList.byId(id);
@@ -1495,6 +1492,7 @@ const App = {
     renderHome() {
         this.renderHero();
         this.renderContinueWatching();
+        this.renderCollections();
         this.renderRails();
         this.loadLiveHome();
     },
@@ -1507,10 +1505,14 @@ const App = {
     renderContinueWatching() {
         const cw = document.getElementById('homeContinueWatching');
         if (!cw) return;
+        const prefs = Storage.getSettings();
+        if (prefs.showContinueWatching === false) { cw.innerHTML = ''; return; }
+        cw.dataset.style = prefs.continueWatchingStyle || 'wide';
+        const resumes = Storage.resumePositions();
         const map = Storage.getWatched();
-        let entries = Object.keys(map)
-            .map(id => ({ id, eps: map[id].eps || [], meta: map[id].meta || null, updatedAt: map[id].updatedAt || 0 }))
-            .filter(e => e.eps.length)
+        let entries = [...new Set([...Object.keys(map), ...Object.keys(resumes)])]
+            .map(id => ({ id, eps: map[id]?.eps || [], resume: resumes[id], meta: resumes[id]?.meta || map[id]?.meta, updatedAt: Math.max(map[id]?.updatedAt || 0, resumes[id]?.at || 0) }))
+            .filter(e => e.eps.length || e.resume)
             .sort((a, b) => b.updatedAt - a.updatedAt);
         /* Tracking merge: with AniList connected, its Watching and
            Rewatching progress joins in — the shown count is the
@@ -1520,9 +1522,9 @@ const App = {
            app's own store (the future GAnime Cloud source). */
         if ((Storage.getSettings().continueWatchingSource || 'tracked') === 'tracked' && this.activeTrackerName() !== 'Local') {
             if ((!this.trackingLists || this.trackingListsProvider !== this.activeTrackerName() || Date.now() - this.trackingListsAt > 60000) && !this.trackingFetch) {
-                this.fetchTrackingLists().then(() => { if (this.currentScreen === 'screen-home') this.renderContinueWatching(); });
+                this.fetchTrackingLists().then(lists => { if (lists && this.currentScreen === 'screen-home' && this.trackingListsProvider === this.activeTrackerName() && Date.now() - this.trackingListsAt < 60000) this.renderContinueWatching(); });
             }
-            if (this.trackingLists) {
+            if (this.trackingLists && this.trackingListsProvider === this.activeTrackerName()) {
                 const byId = {};
                 entries.forEach(e => { byId[e.id] = e; });
                 ['CURRENT', 'REPEATING'].forEach(key => {
@@ -1556,7 +1558,7 @@ const App = {
             const t = this.titleCache[e.id] || {};
             const total = meta.total || t.eps || 0;
             const watchedCount = Math.max(e.eps.length, e.trackerProgress || 0);
-            return !(total && watchedCount >= total);
+            return e.resume || !(total && watchedCount >= total);
         });
         if (!entries.length) { cw.innerHTML = ''; return; }
         cw.innerHTML = `
@@ -1579,19 +1581,21 @@ const App = {
                         const name = meta.title || t.title || 'Unknown title';
                         const total = meta.total || t.eps || 0;
                         const watchedCount = Math.max(e.eps.length, e.trackerProgress || 0);
-                        const done = total && watchedCount >= total;
-                        const next = done ? total : watchedCount + 1;
+                        let next = (e.trackerProgress || 0) + 1;
+                        while (e.eps.includes(next)) next++;
+                        if (e.resume) next = e.resume.ep || 1;
                         const epData = (meta.anilistId || t.anilistId) ? Storage.getEpisodeData(meta.anilistId || t.anilistId) : null;
                         const nextEp = epData && epData.eps ? epData.eps.find(x => x.n === next) : null;
-                        const sub = done
-                            ? 'Completed ✓'
+                        const resumeTime = e.resume ? Math.floor(e.resume.seconds / 60) + ':' + String(Math.floor(e.resume.seconds % 60)).padStart(2, '0') : '';
+                        const sub = e.resume
+                            ? (t.type === 'Movie' ? 'Resume' : 'Resume EP ' + next) + ' at ' + resumeTime
                             : 'EP ' + next + (nextEp && nextEp.title ? ' · ' + this._escEp(nextEp.title) : '') + (total ? ' · ' + watchedCount + '/' + total + ' watched' : '');
                         const pct = total ? Math.round(watchedCount / total * 100) : 0;
                         const art = this._safeImgUrl(meta.cover || t.cover)
                             ? `background-image:url('${this._safeImgUrl(meta.cover || t.cover)}'); background-size:cover; background-position:center 30%`
                             : `background:linear-gradient(150deg, hsl(${meta.hue || t.hue || 210} 60% 38%), hsl(${(meta.hue || t.hue || 210) + 45} 65% 20%))`;
                         return `
-                        <div class="cw-card" onclick="App.openDetails('${e.id}')"
+                        <div class="cw-card" onclick="App.openStreams('${e.id}', ${e.resume ? e.resume.ep : next})"
                             ${cached ? `onmouseenter="App.hoverIn(this,'${e.id}')" onmouseleave="App.hoverOut()"` : ''}>
                             <div class="cw-art" style="${art}"><span>▶</span></div>
                             <div class="cw-info">
@@ -1603,6 +1607,51 @@ const App = {
                     }).join('')}
                 </div>
             </div>`;
+    },
+
+    renderCollections() {
+        const root = document.getElementById('homeCollections');
+        if (!root) return;
+        const folders = Storage.getSettings().websiteCollections || [];
+        root.innerHTML = folders.filter(folder => folder.items.length).map(folder => {
+            folder.items.forEach(title => { if (!this.titleCache[title.id]) this.titleCache[title.id] = title; });
+            return `<section class="home-section"><h3 class="section-label">${this.esc(folder.name)}</h3>
+                <div class="rail-row">${folder.items.map(title => this.posterCardHTML(this.titleById(title.id))).join('')}</div></section>`;
+        }).join('');
+    },
+
+    collectionPicker(forTitle = false) {
+        const folders = Storage.getSettings().websiteCollections || [];
+        const rows = folders.map((folder, i) => {
+            if (!forTitle) return `<p>${this.esc(folder.name)} · ${folder.items.length} titles</p>`;
+            const included = folder.items.some(t => t.id === this.currentTitleId);
+            return `<button class="btn-secondary" onclick="App.toggleCollectionTitle(${i})">${included ? '✓ ' : ''}${this.esc(folder.name)}</button>`;
+        });
+        this.openModal(`<h3 class="modal-title">Collections</h3>${rows.join('')}
+            <form onsubmit="event.preventDefault(); App.createCollection(this.elements.folder.value, ${forTitle})">
+                <input class="app-input" name="folder" required maxlength="80" placeholder="Collection name" aria-label="Collection name">
+                <button class="btn-secondary">Create collection</button></form>
+            <button class="btn-primary" onclick="App.closeModal()">Done</button>`);
+    },
+
+    createCollection(name, forTitle) {
+        const folders = Storage.getSettings().websiteCollections || [];
+        name = name.trim();
+        if (!name || folders.some(f => f.name === name)) return;
+        Storage.updateSetting('websiteCollections', [...folders, { name, items: [] }]);
+        this.collectionPicker(forTitle);
+    },
+
+    toggleCollectionTitle(index) {
+        const folders = Storage.getSettings().websiteCollections || [];
+        const folder = folders[index];
+        const title = this.titleById(this.currentTitleId);
+        if (!folder || !title || title.isPlaceholder) return;
+        folder.items = folder.items.some(t => t.id === title.id)
+            ? folder.items.filter(t => t.id !== title.id) : [...folder.items, title];
+        Storage.updateSetting('websiteCollections', folders);
+        this.renderCollections();
+        this.collectionPicker(true);
     },
 
     railStore: {},      // key -> { title, items } for See-All pages
@@ -2493,7 +2542,7 @@ const App = {
                 this.detailsUi.epData = cached.eps;
                 if (this.currentScreen === 'screen-details') this.renderDetails();
             }
-            return;
+            if (Date.now() - (cached.fetchedAt || 0) < 6 * 3600000) return;
         }
         const detailsUi = this.detailsUi;
         if (detailsUi.epLoadingFor === t.id) return;
@@ -2550,8 +2599,8 @@ const App = {
             }
             const finalT = this.titleById(t.id);
             if (finalT && finalT.eps) eps = eps.filter(e => e.n <= finalT.eps);
-            if (eps.length) Storage.saveEpisodeData(t.anilistId, { eps });
-            if (this.detailsUi === detailsUi) detailsUi.epData = eps;
+            if (eps.length) Storage.saveEpisodeData(t.anilistId, { eps, fetchedAt: Date.now() });
+            if (this.detailsUi === detailsUi && eps.length) detailsUi.epData = eps;
         } catch (e) { /* AniList metadata can still render without episode details. */ }
         finally {
             detailsUi.epLoadingFor = null;
@@ -2619,10 +2668,12 @@ const App = {
     episodesSectionHtml(t) {
         const ui = this.detailsUi;
         const epData = ui.epData;
-        const total = (t.eps && t.eps > 0) ? t.eps : (epData ? epData.length : 0);
+        const lastKnown = (epData || []).reduce((max, episode) => Math.max(max, episode.n || 0), 0);
+        const total = t.eps || Math.max(lastKnown, (t.nextEp || 1) - 1);
         if (!total) {
             return `<div class="section-label">EPISODES</div>
-                <p class="text-secondary">${ui.epLoadingFor ? 'Fetching episode details…' : 'Episode details will appear here once AniList data loads.'}</p>`;
+                <p class="text-secondary">${ui.epLoadingFor ? 'Fetching episode details…' : 'Episode information is unavailable.'}</p>
+                ${ui.epLoadingFor ? '' : '<button class="btn-secondary" onclick="App.openDetails(App.currentTitleId)">Retry episodes</button>'}`;
         }
         if (ui.range === null) ui.range = total > 48 ? 1 : 'all';
         const ranges = this.episodeRanges(total);
@@ -2795,7 +2846,8 @@ const App = {
                 </div>
             </div>
             <div class="screen-pad">
-                ${lower}
+                <button class="btn-secondary" onclick="App.collectionPicker(true)">Manage collections for this title</button>
+            ${lower}
             </div>`;
         // Mobile inside layout v2 (2026-10-27): clean banner on top,
         // everything below it on dark. Desktop keeps everything
@@ -3754,8 +3806,18 @@ const App = {
                         return `<button class="ftab ${st.tab === i ? 'active' : ''}" onclick="App.setStreamTab(${i})">${done ? '' : '<span class="chip-spin"></span>'}${this._escEp(a.name)}${done ? ' · ' + count : ''}</button>`;
                     }).join('')}
                 </div>` : ''}
+                ${Storage.getSettings().streamsSearchBar ? `<input class="app-input" type="search" aria-label="Filter streams" placeholder="Filter streams" value="${this.esc(st.query || '')}" oninput="App.filterStreamCards(this.value)">` : ''}
                 <div id="streamList">${listHTML}</div>
             </div>`;
+        if (st.query && Storage.getSettings().streamsSearchBar) this.filterStreamCards(st.query);
+    },
+
+    filterStreamCards(query) {
+        this.streamsState.query = query;
+        const needle = query.trim().toLowerCase();
+        document.querySelectorAll('#streamList .stream-card').forEach(card => {
+            card.style.display = card.textContent.toLowerCase().includes(needle) ? '' : 'none';
+        });
     },
 
     /* Parse an addon stream's free-text description into the
@@ -5112,7 +5174,9 @@ const App = {
            provider: a tab switch mid-flight used to wait on the
            wrong provider's answer (and force was ignored, so a
            connect-time refresh could return a stale fetch). */
-        if (!force && this.trackingFetch && this.trackingFetchProvider === active) return this.trackingFetch;
+        const profileId = Storage.getActiveProfileId();
+        if (!force && this.trackingFetch && this.trackingFetchProvider === active && this.trackingFetchProfile === profileId) return this.trackingFetch;
+        this.trackingFetchProfile = profileId;
         this.trackingFetchProvider = active;
         /* A fetch that's actually starting clears the previous
            provider's error (placed after the guards, so a cached
@@ -5196,6 +5260,7 @@ const App = {
                         lists = await readStoredList();
                     }
                 }
+                if (Storage.getActiveProfileId() !== profileId) return null;
                 if (lists) {
                     /* Phase 3: a fresh list resets the hydration
                        retry budget — its fallback cards get 3 new
@@ -5227,7 +5292,8 @@ const App = {
                        TrackStore fallbacks — the data came from
                        the store, no need to write it back. */
                     if (!listsFromStore && typeof TrackStore !== 'undefined') {
-                        try { await TrackStore.putList(active, Storage.getActiveProfileId(), lists); } catch (e) {}
+                        try { await TrackStore.putList(active, profileId, lists); } catch (e) {}
+                        if (Storage.getActiveProfileId() !== profileId) return null;
                     }
                     /* Tracker layer Phase 5: unconfirmed local
                        marks ride on top of every fetched list
@@ -5269,8 +5335,6 @@ const App = {
                 if (!this.trackingLists) this.trackingError = (e && e.message) || ('Could not load your ' + active + ' lists.');
                 else this.trackingRefreshError = 'Could not refresh your ' + active + ' lists.';
                 return null;
-            } finally {
-                this.trackingFetch = null;
             }
         })();
         /* The finally above runs BEFORE this assignment lands when
@@ -5873,18 +5937,21 @@ const App = {
                 ${this.sToggle('catalogAccentUnderline', 'Catalog Accent Underline', 'Accent underline beneath the focused catalog title')}
                 ${this.sToggle('detailBudgetRevenue', 'Budget & Revenue on Details')}
                 ${this.sToggle('detailIconActionRow', 'Icon Action Row on Details')}
-                ${this.sRow('Home Layout', 'Adjust home layout, content visibility, and poster behavior', "App.openComingSoon('Home Layout')")}
-                ${this.sRow('Collections', 'Create custom catalog groupings with folders shown on Home.', "App.openComingSoon('Collections')")}
-                ${this.sRow('Continue Watching', 'Settings for the Continue Watching section.', "App.openComingSoon('Continue Watching')")}
-                ${this.sRow('Poster Card Style', 'Tune card width and corner radius.', "App.openComingSoon('Poster Card Style')")}
+                ${this.sToggle('showHero', 'Show featured anime on Home')}
+                ${this.sRow('Collections', 'Create custom catalog groupings with folders shown on Home.', "App.collectionPicker()")}
+                ${this.sToggle('showContinueWatching', 'Show Continue Watching')}
+                ${this.sSelect('continueWatchingStyle', 'Continue Watching cards', ['cinema', 'wide', 'poster'])}
+                ${this.sSelect('globalCatalogOrientation', 'Catalogue artwork', ['portrait', 'landscape'])}
             </div>
             <div class="section-label">STREAMS</div>
             <div class="settings-group">
-                ${this.sRow('Streams', 'Stream result display and badge URL rules.', "App.openComingSoon('Streams')")}
+                ${this.sToggle('streamsSearchBar', 'Search stream results')}
             </div>
             <div class="section-label">DETAIL PAGE</div>
             <div class="settings-group">
-                ${this.sRow('Detail Page', 'Settings for the detail and episode screens.', "App.openComingSoon('Detail Page')")}
+                <label class="setting-row">Episode layout <select class="setting-select" onchange="Storage.saveEpDesign(this.value)">
+                    ${['minimal', 'details'].map(mode => `<option ${Storage.getEpDesign() === mode ? 'selected' : ''}>${mode}</option>`).join('')}
+                </select></label>
             </div>`;
     },
 
@@ -6135,33 +6202,23 @@ const App = {
 
     /* ---------- Theme / settings effects ---------- */
     applyTheme() {
-        /* Layout Phase 2: weak devices default to glass-off, but
-           ONLY when the user never chose a value. getSettings()
-           merges defaults (liquidGlassTab: true), so "never
-           chosen" must be read from the raw saved object — a
-           missing key means never chosen. Once this writes
-           false, the key exists and the default never re-applies,
-           so the user's own toggle always wins. Skipped with no
-           active profile (no settings file yet); a later
-           applyTheme call, after a profile exists, picks it up.
-           navigator.deviceMemory / hardwareConcurrency may be
-           undefined (then the comparison is false, not weak). */
-        try {
-            const pid = Storage.getActiveProfileId();
-            if (pid) {
-                const raw = Storage._read(Storage._settingsKey(pid), {});
-                if (raw && !('liquidGlassTab' in raw) && (navigator.deviceMemory <= 4 || navigator.hardwareConcurrency <= 4)) {
-                    Storage.updateSetting('liquidGlassTab', false, pid);
-                }
-            }
-        } catch (e) {}
         const settings = Storage.getSettings();
         const preset = Config.ACCENT_PRESETS.find(p => p.id === settings.accentId) || Config.ACCENT_PRESETS[0];
+        const rootStyle = document.documentElement.style;
+        for (const [token, value] of Object.entries({
+            '--bg-surface': preset.background, '--bg-card': preset.surface,
+            '--bg-elevated': preset.surface, '--text-primary': preset.text
+        })) {
+            if (value) rootStyle.setProperty(token, value);
+            else rootStyle.removeProperty(token);
+        }
         document.documentElement.style.setProperty('--accent', preset.color);
         document.documentElement.style.setProperty('--accent-secondary', preset.secondary);
         document.documentElement.style.setProperty('--accent-glow', preset.color + '44');
-        document.documentElement.style.setProperty('--on-accent', (preset.id === 'white' || preset.id === 'amber') ? '#101418' : '#ffffff');
+        document.documentElement.style.setProperty('--on-accent', (preset.surface || preset.id === 'white' || preset.id === 'amber') ? '#101418' : '#ffffff');
         document.body.classList.toggle('hero-card-mode', settings.heroStyle === 'card');
+        document.body.classList.toggle('hide-home-hero', settings.showHero === false);
+        document.body.classList.toggle('landscape-catalog', settings.globalCatalogOrientation === 'landscape');
         document.body.classList.toggle('amoled-black', !!settings.amoledBlack);
         document.body.classList.toggle('accent-gradient', !!settings.accentGradient);
 
@@ -6184,6 +6241,7 @@ const App = {
     updateSetting(key, value) {
         Storage.updateSetting(key, value);
         this.applyTheme();
+        if (['showContinueWatching', 'continueWatchingStyle'].includes(key)) this.renderContinueWatching();
     },
 
     setAccent(accentId) {

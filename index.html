@@ -13,13 +13,13 @@
          saved settings BEFORE first paint, so the splash is born
          in the theme colour. applyTheme() later sets identical
          values, so nothing visibly changes when it runs. -->
+    <script src="js/config.js"></script>
     <script>
     (function () {
         /* Splash skip (2026-10-24): if this tab already played it,
            hide the splash before first paint (init() skips it too). */
         try { if (sessionStorage.getItem('ganime_splash_played')) document.documentElement.classList.add('splash-skip'); } catch (e) {}
         try {
-            var presets = { white: ['#ffffff', '#d4d4d4'], crimson: ['#ef2d3f', '#b91c1c'], ocean: ['#2196f3', '#1565c0'], violet: ['#9c27b0', '#6a1b9a'], emerald: ['#4caf50', '#2e7d32'], amber: ['#ff9800', '#e65100'], rose: ['#e91e63', '#ad1457'] };
             var activeId = localStorage.getItem('ganime_active_profile_id') || '';
             if (!activeId) {
                 try {
@@ -28,14 +28,14 @@
                 } catch (e) {}
             }
             var raw = localStorage.getItem('ganime_settings_' + activeId);
-            var accentId = 'white';
-            if (raw) { try { accentId = JSON.parse(raw).accentId || 'white'; } catch (e) {} }
-            var p = presets[accentId] || presets.white;
+            var accentId = Config.DEFAULT_SETTINGS.accentId;
+            if (raw) { try { accentId = JSON.parse(raw).accentId || accentId; } catch (e) {} }
+            var p = Config.ACCENT_PRESETS.find(preset => preset.id === accentId) || Config.ACCENT_PRESETS[0];
             var root = document.documentElement;
-            root.style.setProperty('--accent', p[0]);
-            root.style.setProperty('--accent-secondary', p[1]);
-            root.style.setProperty('--accent-glow', p[0] + '44');
-root.style.setProperty('--on-accent', (accentId === 'white' || accentId === 'amber') ? '#101418' : '#ffffff');
+            root.style.setProperty('--accent', p.color);
+            root.style.setProperty('--accent-secondary', p.secondary);
+            root.style.setProperty('--accent-glow', p.color + '44');
+            root.style.setProperty('--on-accent', (p.surface || accentId === 'white' || accentId === 'amber') ? '#101418' : '#ffffff');
         } catch (e) { /* fall back to CSS defaults */ }
     })();
     </script>
@@ -138,6 +138,7 @@ root.style.setProperty('--on-accent', (accentId === 'white' || accentId === 'amb
             <div class="screen-pad">
                 <div id="homeHero"><!-- hero carousel: foundation+ --></div>
                 <div id="homeContinueWatching"></div>
+                <div id="homeCollections"></div>
                 <div id="homeRails"></div>
             </div>
         </section>
@@ -228,7 +229,6 @@ root.style.setProperty('--on-accent', (accentId === 'white' || accentId === 'amb
     </nav>
 
     <!-- SCRIPTS: foundation order -->
-    <script src="js/config.js"></script>
     <script src="js/firebase.js"></script>
     <script src="js/storage.js"></script>
     <script src="js/trackstore.js"></script>

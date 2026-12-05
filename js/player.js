@@ -827,10 +827,34 @@ const Player = {
            on a torn-down player. */
         if (!this.movi || this.currentUrl !== url) return;
 
-        const onTime = () => { const _ov3 = document.getElementById('playerOverlay'); if (_ov3 && this.movi && (this.movi.currentTime || 0) > 0.05) { _ov3.classList.remove('gp-seek-hidden'); _ov3.classList.remove('gp-buffering'); } this._onTimeUpdate(t, ep, settings); };
-        const onEnded = () => this._onTimeUpdate(t, ep, settings, true);
+        const profile = Storage.getActiveProfileId();
+        const episode = ep || 0;
+        const resume = t && !settings.privateViewing ? Storage.resumePositions()[t.id] : null;
+        let restore = resume?.ep === episode ? resume.seconds : 0;
+        let lastSave = 0;
+        const record = (ended = false, force = false) => {
+            if (!t || profile !== Storage.getActiveProfileId() || this._settings().privateViewing) return;
+            const seconds = mp.currentTime;
+            if (ended || (mp.duration > 60 && seconds >= mp.duration * 0.85)) Storage.saveResume(t, episode, 0);
+            else if (!restore && seconds >= 1 && (force || Date.now() - lastSave >= 5000)) {
+                Storage.saveResume(t, episode, seconds);
+                lastSave = Date.now();
+            }
+        };
+        this._flushResume = () => record(false, true);
+        const onTime = () => { const _ov3 = document.getElementById('playerOverlay'); if (_ov3 && this.movi && (this.movi.currentTime || 0) > 0.05) { _ov3.classList.remove('gp-seek-hidden'); _ov3.classList.remove('gp-buffering'); } this._onTimeUpdate(t, ep, settings); record(); };
+        const onEnded = () => { this._onTimeUpdate(t, ep, settings, true); record(true); };
         const onTracks = () => this._onTracksReady();
-        const onMeta = () => { this._fetchAniskipOnce(t, ep); this._onTracksReady(); };
+        const onMeta = () => {
+            if (restore && Number.isFinite(mp.duration) && mp.duration > 0) {
+                if (restore < mp.duration && !this._settings().privateViewing) {
+                    try { mp.currentTime = restore; } catch (e) { /* source is not seekable */ }
+                }
+                restore = 0;
+            }
+            this._fetchAniskipOnce(t, ep);
+            this._onTracksReady();
+        };
         const onErr = () => this.showError();
         this._timeHandler = onTime; this._endedHandler = onEnded;
         this._tracksHandler = onTracks; this._metaHandler = onMeta; this._errorHandler = onErr;
@@ -855,7 +879,7 @@ const Player = {
            centre button stuck on pause, and seek-to-0 left the centre
            hidden (gate needs time > 0.05). Pause and seeked both clear
            the hidden/buffering classes, so controls are reachable. */
-        this._pauseHandler = () => { const _ov5 = document.getElementById('playerOverlay'); if (_ov5) { _ov5.classList.remove('gp-seek-hidden'); _ov5.classList.remove('gp-buffering'); } this._wakeTopBar(); this._updateSeekPlayBtn(); };
+        this._pauseHandler = () => { record(false, true); const _ov5 = document.getElementById('playerOverlay'); if (_ov5) { _ov5.classList.remove('gp-seek-hidden'); _ov5.classList.remove('gp-buffering'); } this._wakeTopBar(); this._updateSeekPlayBtn(); };
         try { mp.addEventListener('pause', this._pauseHandler); } catch (e) {}
         this._seekedHandler = () => { const _ov6 = document.getElementById('playerOverlay'); if (_ov6) { _ov6.classList.remove('gp-seek-hidden'); _ov6.classList.remove('gp-buffering'); } };
         try { mp.addEventListener('seeked', this._seekedHandler); } catch (e) {}
@@ -1741,6 +1765,8 @@ const Player = {
 
     /* ---------- teardown ---------- */
     destroyInstance() {
+        if (this._flushResume) this._flushResume();
+        this._flushResume = null;
         clearInterval(this._tracksPoll);
         this._tracksPoll = null;
         clearTimeout(this._idleTimer);

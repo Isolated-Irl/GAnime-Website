@@ -38,6 +38,15 @@ const Config = {
 
     // Theme swatches exactly as the real app's Layout page names them.
     ACCENT_PRESETS: [
+        { id: 'sumi', name: 'Sumi', color: '#FFFFFF', secondary: '#BDBDBD', surface: '#181818', text: '#EEEEEE', background: '#000000' },
+        { id: 'sakura', name: 'Sakura', color: '#FF8FAB', secondary: '#CDB4DB', surface: '#35202D', text: '#FFF0F3', background: '#000000' },
+        { id: 'tsuki', name: 'Tsuki', color: '#89B4FA', secondary: '#B4BEFE', surface: '#24283B', text: '#CDD6F4', background: '#000000' },
+        { id: 'take', name: 'Take', color: '#50C878', secondary: '#A8E6CF', surface: '#142820', text: '#D8F3DC', background: '#000000' },
+        { id: 'kurenai', name: 'Kurenai', color: '#FF4757', secondary: '#FF8A80', surface: '#30151B', text: '#FFE4E6', background: '#000000' },
+        { id: 'fuji', name: 'Fuji', color: '#BB9AF7', secondary: '#CBA6F7', surface: '#231A35', text: '#E8D5FF', background: '#000000' },
+        { id: 'koi', name: 'Koi', color: '#FFB86C', secondary: '#F6C177', surface: '#302418', text: '#FFF1D6', background: '#000000' },
+        { id: 'yuki', name: 'Yuki', color: '#A5D8FF', secondary: '#D8DEE9', surface: '#202830', text: '#F8FAFC', background: '#000000' },
+        { id: 'yoru', name: 'Yoru', color: '#00E5FF', secondary: '#FF79C6', surface: '#1A1B26', text: '#CDD6F4', background: '#000000' },
         { id: 'white',   name: 'White',   color: '#ffffff', secondary: '#d4d4d4' },
         { id: 'crimson', name: 'Crimson', color: '#ef2d3f', secondary: '#b91c1c' },
         { id: 'ocean',   name: 'Ocean',   color: '#2196f3', secondary: '#1565c0' },
@@ -96,7 +105,7 @@ const Config = {
     // Per-profile settings defaults (names mirror the real app's settings map)
     DEFAULT_SETTINGS: {
         // Appearance / theme
-        accentId: 'white',
+        accentId: 'sumi',
         accentGradient: false,
         amoledBlack: false,
 
@@ -135,6 +144,10 @@ const Config = {
         navBarStyle: 'floating_pill',
         navBarPosition: 'bottom',       // 'bottom' | 'top'
         liquidGlassTab: true,
+        showHero: true,
+        globalCatalogOrientation: 'portrait',
+        showContinueWatching: true,
+        continueWatchingStyle: 'wide',
         heroStyle: 'full_bleed',        // 'full_bleed' | 'card'
         heroTrailerAutoplay: false,
         heroTrailerSound: false,
