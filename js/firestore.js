@@ -31,8 +31,9 @@
 //  - Existing browser + cloud empty → push all.
 //  - Both have data → merge per store: watched/library entries are
 //    unioned by title (newer per-entry updatedAt wins), My List is
-//    unioned, profiles/addons are unioned by id (local wins on a
-//    same-id conflict), settings take the store with the newer
+//    unioned, profiles/addons are unioned by id (newer per-entry
+//    updatedAt wins, unknown fields preserved from the loser),
+//    settings merge per key by per-key timestamp, store with the newer
 //    sync timestamp (tracked in ganime_sync_meta; legacy stores
 //    with no timestamp keep local, so a merge never wipes the
 //    device you are holding). The merged doc is then pushed back,
@@ -44,8 +45,11 @@
 //    updatedAt / addedAt / store timestamp decides). Without
 //    this, a union merge resurrects deleted items from the
 //    other device's copy — the bug found in the 2026-10-26
-//    diagnosis. Tombstones only grow and are never pruned:
-//    pruning one could resurrect the item on a stale device.
+//    diagnosis. Tombstones are pruned only when bounded-safe
+//    (Phase 5 item 14): a tombstone already pushed to the cloud
+//    AND older than 180 days, or beyond the newest 2000 pushed
+//    tombstones, may drop; an unpushed tombstone never prunes,
+//    so a delete can never be lost before it propagates.
 //  - Quick pushes MERGE first (2026-10-26 fix): pushOnly fetches
 //    the cloud doc, merges, then puts the merged doc — a blind
 //    whole-doc replace used to clobber the other device's
@@ -64,6 +68,15 @@ const Sync = {
     LAST_KEY: 'ganime_sync_last',
     _applying: false,
     _dirty: false,
+    /* Single-flight + generation (Phase 2 item 5): every local
+       write bumps _gen; a run only clears _dirty if _gen is
+       unchanged since its collect, otherwise a follow-up push
+       is queued so the newer write is never lost/overwritten. */
+    _gen: 0,
+    _syncedGen: 0,
+    _queueTail: null,
+    _queuedPush: null,
+    _queuedSync: null,
     _pushTimer: null,
     _bootPromise: null,
     _bootDone: false,
@@ -180,6 +193,7 @@ const Sync = {
             } else return;
             this._saveDeleted(d);
             this._dirty = true;
+            this._gen++;
             this._schedulePush();
         } catch (e) {}
     },
@@ -200,6 +214,100 @@ const Sync = {
         };
         mergeInto(out, b || {});
         return out;
+    },
+
+    /* ---------- Merge helpers (Phase 5 item 14) ----------
+       Per-entry newer-wins with unknown-field preservation: the
+       winner spreads OVER the loser, so a field only one side
+       knows (future app/website field) survives the merge.
+       Timestamps are client Date.now(); a far-future stamp
+       (clock skew / crafted doc) is clamped to now+5min so it
+       cannot win forever. Tie or no timestamps keeps local —
+       legacy entries behave exactly as before. */
+    _clampTs(v) {
+        const n = (typeof v === 'number' && isFinite(v)) ? v : 0;
+        return Math.min(n, Date.now() + 5 * 60 * 1000);
+    },
+    _entryTs(e) {
+        if (!e || typeof e !== 'object') return 0;
+        return this._clampTs(e.updatedAt || e.addedAt || 0);
+    },
+    _mergeEntry(localE, cloudE) {
+        if (!localE) return cloudE;
+        if (!cloudE) return localE;
+        const cloudWins = this._entryTs(cloudE) > this._entryTs(localE);
+        return cloudWins ? { ...localE, ...cloudE } : { ...cloudE, ...localE };
+    },
+
+    /* Tombstone pruning (bounded): flatten to leaf paths, keep
+       every UNPUSHED tombstone unconditionally, and among pushed
+       ones keep the newest MAX and anything younger than the
+       horizon. Pushed = present in the cloud doc being merged,
+       or at/below the last successful push watermark. This caps
+       doc growth toward the 1 MiB ceiling without ever dropping
+       a delete that has not propagated yet. A device offline
+       longer than the horizon could resurrect a pruned delete —
+       the 180-day horizon is the accepted tradeoff. */
+    TOMBSTONE_MAX_AGE_MS: 180 * 24 * 60 * 60 * 1000,
+    TOMBSTONE_MAX_COUNT: 2000,
+    _tombstoneLeaves(d, prefix, out) {
+        out = out || [];
+        if (!d || typeof d !== 'object') return out;
+        Object.keys(d).forEach(k => {
+            const v = d[k];
+            const path = prefix ? prefix + '\u001f' + k : k;
+            if (v && typeof v === 'object' && !Array.isArray(v)) this._tombstoneLeaves(v, path, out);
+            else if (typeof v === 'number') out.push({ path, ts: v });
+        });
+        return out;
+    },
+    _pruneDeleted(deleted, opts) {
+        const o = opts || {};
+        const now = o.now || Date.now();
+        const maxAge = o.maxAgeMs || this.TOMBSTONE_MAX_AGE_MS;
+        const maxCount = o.maxCount || this.TOMBSTONE_MAX_COUNT;
+        const watermark = o.watermark || 0;
+        const pushedPaths = o.pushedPaths || new Set();
+        const leaves = this._tombstoneLeaves(deleted || {});
+        const isPushed = leaf => pushedPaths.has(leaf.path) || leaf.ts <= watermark;
+        const pushed = leaves.filter(isPushed).sort((a, b) => b.ts - a.ts);
+        const keep = new Set(leaves.filter(l => !isPushed(l)).map(l => l.path));
+        pushed.forEach((leaf, i) => {
+            if (i < maxCount && now - leaf.ts <= maxAge) keep.add(leaf.path);
+        });
+        const out = {};
+        leaves.forEach(leaf => {
+            if (!keep.has(leaf.path)) return;
+            const parts = leaf.path.split('\u001f');
+            let node = out;
+            parts.forEach((part, i) => {
+                if (i === parts.length - 1) node[part] = leaf.ts;
+                else { if (!node[part] || typeof node[part] !== 'object') node[part] = {}; node = node[part]; }
+            });
+        });
+        return out;
+    },
+    _deletedPushedKey() { return 'ganime_deleted_pushed_' + this._ownerSuffix(); },
+    _deletedWatermark() {
+        try { return parseInt(localStorage.getItem(this._deletedPushedKey()) || '0', 10) || 0; }
+        catch (e) { return 0; }
+    },
+    /* After a successful PATCH: every tombstone in the pushed
+       doc is now in the cloud, so the watermark advances to its
+       newest stamp and the local store prunes to the bound. */
+    _afterPush(doc, collectAt) {
+        try {
+            /* Watermark = collect time, NOT the newest tombstone
+               stamp: a delete recorded DURING the push (after
+               collect) has ts > collectAt and stays unpushed, so
+               pruning can never drop it. */
+            if (collectAt) {
+                const wm = Math.max(this._deletedWatermark(), collectAt);
+                localStorage.setItem(this._deletedPushedKey(), String(wm));
+            }
+            const pruned = this._pruneDeleted(this._getDeleted(), { watermark: this._deletedWatermark() });
+            this._saveDeleted(pruned);
+        } catch (e) {}
     },
 
     /* ---------- Firestore value encoding ---------- */
@@ -285,12 +393,38 @@ const Sync = {
     },
 
     async _token() {
-        try { return await FirebaseAuth.getValidIdToken(); } catch (e) { return null; }
+        try {
+            return await Promise.race([
+                FirebaseAuth.getValidIdToken(),
+                new Promise(r => setTimeout(() => r(null), 10000))
+            ]);
+        } catch (e) { return null; }
     },
 
-    async _getCloud(uid, token) {
-        const res = await fetch(this._docUrl(uid), { headers: { 'Authorization': 'Bearer ' + token } });
-        if (res.status === 404) return null;
+    async _fetchTimeout(url, opts, ms) {
+        const o = Object.assign({}, opts || {});
+        if (typeof AbortController !== 'undefined' && !o.signal) {
+            const ctl = new AbortController();
+            o.signal = ctl.signal;
+            const t = setTimeout(() => { try { ctl.abort(); } catch (e) {} }, ms || 15000);
+            try { return await fetch(url, o); }
+            catch (e) {
+                if (e && (e.name === 'AbortError' || e.code === 20)) {
+                    const err = new Error('Cloud sync timed out. Your local data is untouched and will retry on the next change or Sync Now.');
+                    err.status = 0; err.timeout = true; throw err;
+                }
+                throw e;
+            } finally { clearTimeout(t); }
+        }
+        return fetch(url, o);
+    },
+
+    /* Returns { doc, updateTime } — updateTime feeds the PATCH
+       precondition so a concurrent device write is detected
+       instead of silently overwritten. doc null = no cloud doc. */
+    async _getCloudMeta(uid, token) {
+        const res = await this._fetchTimeout(this._docUrl(uid), { headers: { 'Authorization': 'Bearer ' + token } }, 15000);
+        if (res.status === 404) return { doc: null, updateTime: null };
         const text = await res.text();
         if (!res.ok) {
             const err = new Error(this._friendlyHttp(res.status, text));
@@ -299,39 +433,42 @@ const Sync = {
         }
         let json = null;
         try { json = JSON.parse(text); } catch (e) { json = null; }
-        const doc = this._decodeDoc(json);
-        return doc;
+        return { doc: this._decodeDoc(json), updateTime: (json && json.updateTime) || null };
+    },
+
+    async _getCloud(uid, token) {
+        return (await this._getCloudMeta(uid, token)).doc;
     },
 
     async _putCloud(uid, token, doc, opts) {
         const fields = Object.keys(doc);
-        const qs = fields.map(f => 'updateMask.fieldPaths=' + encodeURIComponent(f)).join('&');
+        let qs = fields.map(f => 'updateMask.fieldPaths=' + encodeURIComponent(f)).join('&');
+        /* Precondition: only write if the doc is still exactly
+           what we merged against (or still absent on first push).
+           A mismatch means another device/tab wrote in between;
+           caller re-fetches, re-merges and retries (bounded). */
+        if (opts && opts.updateTime) qs += '&currentDocument.updateTime=' + encodeURIComponent(opts.updateTime);
+        else if (opts && opts.expectAbsent) qs += '&currentDocument.exists=false';
         const body = JSON.stringify(this._encodeDoc(doc));
-        /* Size guard (2026-10-26 fix): Firestore documents cap at
-           1 MB. Fail here with a clear message instead of sending
-           a doomed write — and never trim user data silently. */
         if (body.length > 950000) {
             const err = new Error('Your cloud data is too large for the 1 MB document limit — remove some watched titles or library entries, then try Sync Now again. Your local data is untouched.');
             err.status = 400;
             throw err;
         }
-        const res = await fetch(this._docUrl(uid) + '?' + qs, {
+        const res = await this._fetchTimeout(this._docUrl(uid) + '?' + qs, {
             method: 'PATCH',
             headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
             body,
-            /* Pagehide flush: ask the browser to finish this
-               request even as the tab closes (best effort — the
-               body size limit for such requests is small, so a
-               very large doc may still need the next boot sync).
-               Browsers cap keepalive bodies at 64 KB: only use it
-               for small payloads, or the flush throws instead of
-               quietly waiting for the next boot. */
             keepalive: !!(opts && opts.keepalive && body.length < 60000)
-        });
+        }, 20000);
         if (!res.ok) {
             const text = await res.text().catch(() => '');
             const err = new Error(this._friendlyHttp(res.status, text));
             err.status = res.status;
+            if ((res.status === 400 || res.status === 409)
+                && /FAILED_PRECONDITION|precondition|updateTime|already exists/i.test(text)) {
+                err.precondition = true;
+            }
             throw err;
         }
         return true;
@@ -390,6 +527,7 @@ const Sync = {
         /* Per-device tracking (2026-10-30): tracking keys never
            mark dirty. Unknown keys are ignored entirely. */
         if (/^ganime_tracking_/.test(key)) return;
+        if (/^ganime_(settings|mylist)_ts_/.test(key)) return;
         const now = Date.now();
         try {
             if (key === 'ganime_profiles_list' || key.startsWith('ganime_profiles_')) {
@@ -401,8 +539,48 @@ const Sync = {
             }
         } catch (e) {}
         this._dirty = true;
+        this._gen++;
         this._schedulePush();
     },
+
+    /* Single-flight queue: push/pull never run concurrently.
+       A second push requested while one is QUEUED coalesces
+       into it (opts merged, keepalive OR-ed); requested while
+       one is RUNNING it queues exactly one follow-up. Same
+       for syncNow. Pull during push therefore queues behind. */
+    _enqueue(kind, fn, opts) {
+        const slot = kind === 'push' ? '_queuedPush' : '_queuedSync';
+        if (this[slot]) {
+            if (opts && opts.keepalive) this[slot].opts.keepalive = true;
+            if (opts && opts.manual) this[slot].opts.manual = true;
+            return this[slot].promise;
+        }
+        const entry = { opts: Object.assign({}, opts || {}), promise: null };
+        const run = async () => {
+            if (this[slot] === entry) this[slot] = null;
+            return fn(entry.opts);
+        };
+        const tail = this._queueTail || Promise.resolve();
+        entry.promise = tail.then(run, run);
+        this._queueTail = entry.promise.then(() => {}, () => {});
+        this[slot] = entry;
+        return entry.promise;
+    },
+
+    /* Clear dirty only if no write landed during the run.
+       Returns true when a follow-up push was queued. */
+    _finishRun(genAtCollect, opts) {
+        if (this._gen === genAtCollect) {
+            this._dirty = false;
+            this._syncedGen = this._gen;
+            return false;
+        }
+        this._dirty = true;
+        this.pushOnly(opts || {}).catch(() => {});
+        return true;
+    },
+
+    _sleep(ms) { return new Promise(r => setTimeout(r, ms)); },
 
     _schedulePush() {
         if (this._pushTimer) clearTimeout(this._pushTimer);
@@ -467,6 +645,9 @@ const Sync = {
         if (!url || !/^https:\/\//i.test(url)) return null;
         const logo = (typeof a.logo === 'string' && /^https?:\/\//i.test(a.logo)) ? a.logo : '';
         return {
+            /* Unknown fields ride along (item 14): a field only a
+               newer build knows must not be stripped by collect. */
+            ...a,
             uid: String(a.id) + '::' + url,
             id: String(a.id || ''),
             name: String(a.name || ''),
@@ -483,18 +664,21 @@ const Sync = {
             /* Install timestamp (ms; 0 = pre-fix record). Drives
                the addon tombstone rule: an addon survives a
                tombstone only if installed after it. */
-            addedAt: (typeof a.addedAt === 'number' && isFinite(a.addedAt)) ? a.addedAt : 0
+            addedAt: (typeof a.addedAt === 'number' && isFinite(a.addedAt)) ? a.addedAt : 0,
+            updatedAt: (typeof a.updatedAt === 'number' && isFinite(a.updatedAt)) ? a.updatedAt : ((typeof a.addedAt === 'number' && isFinite(a.addedAt)) ? a.addedAt : 0)
         };
     },
 
     collectLocal() {
         const profiles = (Storage.getProfiles() || []).map(p => ({
+            ...p,
             id: String(p.id || ''),
             name: String(p.name || ''),
             avatarName: String(p.avatarName || ''),
             avatarUrl: (typeof p.avatarUrl === 'string' && /^https?:\/\//i.test(p.avatarUrl)) ? p.avatarUrl : '',
             isPrimary: !!p.isPrimary,
-            usePrimaryAddons: !!p.usePrimaryAddons
+            usePrimaryAddons: !!p.usePrimaryAddons,
+            updatedAt: (typeof p.updatedAt === 'number' && isFinite(p.updatedAt)) ? p.updatedAt : 0
         })).filter(p => p.id);
         const meta = this._meta();
         const byProfile = {};
@@ -512,6 +696,8 @@ const Sync = {
                in this browser's localStorage. */
             byProfile[pid] = {
                 settings: raw('ganime_settings_' + pid) || {},
+                settingsTs: raw('ganime_settings_ts_' + pid) || {},
+                mylistTs: raw('ganime_mylist_ts_' + pid) || {},
                 addons: (Array.isArray(addonsRaw) ? addonsRaw : []).map(a => this._cleanAddon(a)).filter(Boolean),
                 watched: raw('ganime_watched_' + pid) || {},
                 locallib: raw('ganime_locallib_' + pid) || {},
@@ -574,6 +760,8 @@ const Sync = {
             Object.keys(byProfile).forEach(pid => {
                 const s = byProfile[pid] || {};
                 try { localStorage.setItem('ganime_settings_' + pid, JSON.stringify(s.settings || {})); } catch (e) {}
+                try { localStorage.setItem('ganime_settings_ts_' + pid, JSON.stringify(s.settingsTs || {})); } catch (e) {}
+                try { localStorage.setItem('ganime_mylist_ts_' + pid, JSON.stringify(s.mylistTs || {})); } catch (e) {}
                 /* Addon preservation (2026-10-26 fix): a plain
                    replace would wipe this device's addons that
                    were added after the merged doc was collected
@@ -624,6 +812,10 @@ const Sync = {
             if (doc._profilesTs) {
                 const m = this._meta(); m.profiles = doc._profilesTs; this._saveMeta(m);
             }
+            /* Multi-tab (item 14): direct localStorage writes fire
+               'storage' in other tabs; also broadcast the profile
+               list so BroadcastChannel-only receivers refresh. */
+            try { if (typeof Storage !== 'undefined' && Storage._broadcast) Storage._broadcast(Storage._profilesKey()); } catch (e) {}
         } finally {
             this._applying = false;
         }
@@ -725,34 +917,50 @@ const Sync = {
     },
 
     /* ---------- Merge (both sides have data) ---------- */
-    /* Tombstone rule, watched: an episode survives a tombstone
-       only if some side holding it updated that title AFTER the
-       tombstone (a re-watch). A just-deleted episode has
-       updatedAt <= tombstone time (the toggle stamps updatedAt,
-       then the tombstone is recorded), so it drops. */
+    /* Tombstone rule, watched (item 14): an episode survives
+       only if its per-episode epTs is after the tombstone (an
+       explicit re-watch of THAT episode). */
     _mergeWatched(localW, cloudW, tomb) {
         const out = {};
         const ids = new Set(Object.keys(localW || {}).concat(Object.keys(cloudW || {})));
         ids.forEach(id => {
             const l = (localW || {})[id], c = (cloudW || {})[id];
             const t = (tomb || {})[id] || {};
+            /* Per-episode proof (item 14): an episode survives its
+               tombstone ONLY if its own epTs (stamped when that
+               episode was marked) is newer than the tombstone —
+               an explicit re-watch. Title-level updatedAt no
+               longer counts: marking a DIFFERENT episode advances
+               it, which used to revive the deleted episode.
+               Legacy entries without epTs therefore stay deleted;
+               re-marking the episode stamps epTs and revives it. */
+            const epTsOf = e => (e && e.epTs && typeof e.epTs === 'object') ? e.epTs : {};
+            const lTs = epTsOf(l), cTs = epTsOf(c);
             let eps = Array.from(new Set([].concat(
                 l ? (l.eps || []) : [], c ? (c.eps || []) : []))).sort((a, b) => a - b);
             eps = eps.filter(ep => {
                 const ts = t[ep];
                 if (!ts) return true;
-                if (l && (l.eps || []).includes(ep) && (l.updatedAt || 0) > ts) return true;
-                if (c && (c.eps || []).includes(ep) && (c.updatedAt || 0) > ts) return true;
+                if (l && (l.eps || []).includes(ep) && this._clampTs(lTs[ep] || 0) > ts) return true;
+                if (c && (c.eps || []).includes(ep) && this._clampTs(cTs[ep] || 0) > ts) return true;
                 return false;
             });
             if (!l && !c) return;
-            if (!l) { out[id] = { ...c, eps }; return; }
-            if (!c) { out[id] = { ...l, eps }; return; }
-            const useCloudMeta = (c.updatedAt || 0) > (l.updatedAt || 0);
+            /* Compaction: an entry with no surviving episodes is
+               dropped instead of retained forever (doc growth). */
+            if (!eps.length) return;
+            const epTs = {};
+            eps.forEach(ep => {
+                const v = Math.max(lTs[ep] || 0, cTs[ep] || 0);
+                if (v) epTs[ep] = v;
+            });
+            const base = this._mergeEntry(l || null, c || null) || {};
             out[id] = {
+                ...base,
                 eps,
-                meta: useCloudMeta ? (c.meta || l.meta || null) : (l.meta || c.meta || null),
-                updatedAt: Math.max(l.updatedAt || 0, c.updatedAt || 0)
+                epTs,
+                meta: base.meta || (l && l.meta) || (c && c.meta) || null,
+                updatedAt: Math.max((l && l.updatedAt) || 0, (c && c.updatedAt) || 0)
             };
         });
         return out;
@@ -770,27 +978,40 @@ const Sync = {
             const lAlive = l && (!ts || (l.updatedAt || 0) > ts);
             const cAlive = c && (!ts || (c.updatedAt || 0) > ts);
             if (!lAlive && !cAlive) return;
-            if (!lAlive) { out[id] = c; return; }
-            if (!cAlive) { out[id] = l; return; }
-            out[id] = (c.updatedAt || 0) > (l.updatedAt || 0) ? c : l;
+            if (!lAlive) { out[id] = { ...l, ...c }; return; }
+            if (!cAlive) { out[id] = { ...c, ...l }; return; }
+            out[id] = this._mergeEntry(l, c);
         });
         return out;
     },
 
     mergeDocs(local, cloud) {
-        const merged = JSON.parse(JSON.stringify(local));
+        /* Unknown top-level fields preserved (item 14): cloud
+           first, local over it, merged fields below win. */
+        const merged = { ...JSON.parse(JSON.stringify(cloud || {})), ...JSON.parse(JSON.stringify(local)) };
         merged.updatedAt = Date.now();
         /* Tombstones first: the merged doc carries the union, so
-           every device converges on the same delete history. */
-        const tomb = this._mergeDeleted(local.deleted, cloud.deleted);
+           every device converges on the same delete history.
+           Pruning (item 14) drops only pushed tombstones beyond
+           the age/count bound; cloud-side paths are pushed by
+           definition, local ones only at/below the watermark. */
+        const cloudPaths = new Set(this._tombstoneLeaves((cloud && cloud.deleted) || {}).map(l => l.path));
+        const tomb = this._pruneDeleted(this._mergeDeleted(local.deleted, cloud.deleted), {
+            watermark: this._deletedWatermark(), pushedPaths: cloudPaths
+        });
         merged.deleted = tomb;
-        /* Profiles: union by id, local wins on a same-id conflict
+        /* Profiles: union by id, newer updatedAt wins on conflict
            — then tombstoned profiles are dropped outright (ids
            are 'p' + timestamp, never reused, so a tombstoned
            profile can never be a legitimate re-creation). */
         const byId = {};
         (local.profiles || []).forEach(p => { byId[p.id] = p; });
-        (cloud.profiles || []).forEach(p => { if (!byId[p.id]) byId[p.id] = p; });
+        (cloud.profiles || []).forEach(p => {
+            /* Newer per-entry updatedAt wins (item 14); a rename
+               on another device is no longer lost to a stale
+               local copy. Unknown fields survive via _mergeEntry. */
+            byId[p.id] = byId[p.id] ? this._mergeEntry(byId[p.id], p) : p;
+        });
         const tombProfiles = tomb.profiles || {};
         merged.profiles = Object.keys(byId).map(k => byId[k]).filter(p => !tombProfiles[p.id]);
         if (!merged.activeProfileId && cloud.activeProfileId) merged.activeProfileId = cloud.activeProfileId;
@@ -805,7 +1026,9 @@ const Sync = {
         Object.keys(cloudBy).forEach(pid => {
             if (tombProfiles[pid]) return;
             const cs = cloudBy[pid] || {};
-            const ls = merged.byProfile[pid] || { settings: {}, addons: [], watched: {}, locallib: {}, mylist: [], _ts: {} };
+            const ls0 = merged.byProfile[pid] || { settings: {}, addons: [], watched: {}, locallib: {}, mylist: [], _ts: {} };
+            /* Unknown per-profile fields preserved from both sides. */
+            const ls = { ...cs, ...ls0 };
             const cTs = cs._ts || {}, lTs = ls._ts || {};
             /* Settings: per-key merge (2026-10-26 fix). The old
                whole-object replace lost keys: if device A set a
@@ -815,10 +1038,24 @@ const Sync = {
                are always kept, and on a conflicting key the side
                with the newer store timestamp wins. No timestamp
                on either side (legacy) keeps local on conflicts. */
-            if ((cTs.settings || 0) > (lTs.settings || 0)) ls.settings = Object.assign({}, ls.settings || {}, cs.settings || {});
-            else ls.settings = Object.assign({}, cs.settings || {}, ls.settings || {});
-            /* Addons: union by manifestUrl (or id), local wins on
-               content — then tombstoned addons drop unless
+            /* Per-key timestamps (item 14) refine the store-level
+               rule: each key goes to the side that changed THAT
+               key most recently; keys without per-key stamps fall
+               back to the store timestamp comparison. */
+            const lSetTs = ls0.settingsTs || {}, cSetTs = cs.settingsTs || {};
+            const mergedSettings = {}, mergedSettingsTs = {};
+            new Set(Object.keys(ls0.settings || {}).concat(Object.keys(cs.settings || {}))).forEach(k => {
+                const lt = this._clampTs(lSetTs[k] || 0) || (lTs.settings || 0);
+                const ct = this._clampTs(cSetTs[k] || 0) || (cTs.settings || 0);
+                const fromCloud = ct > lt;
+                mergedSettings[k] = fromCloud ? (cs.settings || {})[k] : (ls0.settings || {})[k];
+                const stamp = Math.max(lSetTs[k] || 0, cSetTs[k] || 0);
+                if (stamp) mergedSettingsTs[k] = stamp;
+            });
+            ls.settings = mergedSettings;
+            ls.settingsTs = mergedSettingsTs;
+            /* Addons: union by manifestUrl (or id), newer updatedAt
+               wins on content — then tombstoned addons drop unless
                re-installed after the tombstone (addedAt beats
                it). ORDER (2026-10-28 fix): the addon order is a
                property of the LIST, not of each addon — a plain
@@ -835,7 +1072,14 @@ const Sync = {
             const lAddons = ls.addons || [], cAddons = cs.addons || [];
             const byKey = new Map();
             lAddons.forEach(a => { const k = a.manifestUrl || a.id; if (k && !byKey.has(k)) byKey.set(k, a); });
-            cAddons.forEach(a => { const k = a.manifestUrl || a.id; if (k && !byKey.has(k)) byKey.set(k, a); });
+            cAddons.forEach(a => {
+                const k = a.manifestUrl || a.id;
+                if (!k) return;
+                /* Content newer-wins (item 14): enabled toggle /
+                   rename from the other device survives; order
+                   still follows the store timestamp below. */
+                byKey.set(k, byKey.has(k) ? this._mergeEntry(byKey.get(k), a) : a);
+            });
             const orderFrom = (cTs.addons || 0) > (lTs.addons || 0) ? cAddons : lAddons;
             const otherSide = orderFrom === cAddons ? lAddons : cAddons;
             const seenKeys = new Set(), ordered = [];
@@ -855,17 +1099,26 @@ const Sync = {
             ls.watched = this._mergeWatched(ls.watched || {}, cs.watched || {}, ((tomb.watched || {})[pid]) || {});
             ls.locallib = this._mergeLocallib(ls.locallib || {}, cs.locallib || {}, ((tomb.locallib || {})[pid]) || {});
             /* My List: union, then tombstoned titles drop unless
-               the side holding the title wrote its My List AFTER
-               the tombstone (a re-add advances the store
-               timestamp; a stale copy's timestamp predates it). */
+               re-added after the tombstone (per-title mylistTs). */
             const tombMylist = ((tomb.mylist || {})[pid]) || {};
-            const unionList = Array.from(new Set([].concat(ls.mylist || [], cs.mylist || [])));
+            const unionList = Array.from(new Set([].concat(ls0.mylist || [], cs.mylist || [])));
+            /* Per-title proof (item 14): only a mylistTs stamp for
+               THIS title after the tombstone (explicit re-add)
+               revives it; another title's add advancing the store
+               timestamp no longer does. Legacy lists without
+               stamps stay deleted until re-added. */
+            const lMyTs = ls0.mylistTs || {}, cMyTs = cs.mylistTs || {};
             ls.mylist = unionList.filter(title => {
                 const t = tombMylist[title];
                 if (!t) return true;
-                if ((ls.mylist || []).includes(title) && (lTs.mylist || 0) > t) return true;
-                if ((cs.mylist || []).includes(title) && (cTs.mylist || 0) > t) return true;
+                if ((ls0.mylist || []).includes(title) && this._clampTs(lMyTs[title] || 0) > t) return true;
+                if ((cs.mylist || []).includes(title) && this._clampTs(cMyTs[title] || 0) > t) return true;
                 return false;
+            });
+            ls.mylistTs = {};
+            ls.mylist.forEach(title => {
+                const v = Math.max(lMyTs[title] || 0, cMyTs[title] || 0);
+                if (v) ls.mylistTs[title] = v;
             });
             /* Tracking is PER-DEVICE (2026-10-30): never merged,
                never read from the cloud. Each device keeps its
@@ -874,6 +1127,7 @@ const Sync = {
                in the merged doc. */
             delete ls.tracking;
             ls._ts = {
+                ...cTs, ...lTs,
                 settings: Math.max(lTs.settings || 0, cTs.settings || 0),
                 addons: Math.max(lTs.addons || 0, cTs.addons || 0),
                 watched: Math.max(lTs.watched || 0, cTs.watched || 0),
@@ -897,32 +1151,53 @@ const Sync = {
        the push is SKIPPED with dirty left set — a retry on the
        next write or boot is strictly safer than a clobber. A
        missing cloud doc (first push) just puts the local doc. */
-    async pushOnly(opts) {
+    pushOnly(opts) {
+        return this._enqueue('push', o => this._pushOnlyInner(o), opts);
+    },
+
+    async _pushOnlyInner(opts) {
         if (!this._ready()) return { status: 'skipped' };
         if (!this._dirty && this._bootDone) return { status: 'clean' };
         const auth = this._auth();
         const token = await this._token();
         if (!token) return { status: 'no-token' };
-        const local = this.collectLocal();
-        if (this._normalizeProfiles(local)) this.applyDoc(local);
         try {
-            let toPut = local;
-            let cloud = null;
-            try {
-                cloud = await this._getCloud(auth.uid, token);
-            } catch (e) {
-                throw e;
+            /* Bounded precondition retry: on conflict, re-fetch,
+               re-collect (fresh local), re-merge, retry. Fetch
+               error aborts with NO patch (dirty stays set). */
+            for (let attempt = 0; attempt < 3; attempt++) {
+                const meta = await this._getCloudMeta(auth.uid, token);
+                const genAtCollect = this._gen;
+                const collectAt = Date.now();
+                const local = this.collectLocal();
+                if (this._normalizeProfiles(local)) this.applyDoc(local);
+                let toPut = local;
+                if (meta.doc) {
+                    this._normalizeProfiles(meta.doc);
+                    toPut = this.mergeDocs(local, meta.doc);
+                }
+                try {
+                    await this._putCloud(auth.uid, token, toPut, Object.assign({}, opts, {
+                        updateTime: meta.updateTime || undefined,
+                        expectAbsent: !meta.doc
+                    }));
+                } catch (e) {
+                    if (e && e.precondition && attempt < 2) { await this._sleep(300 * (attempt + 1)); continue; }
+                    throw e;
+                }
+                /* Apply merged doc only if no newer local write
+                   landed during GET/PATCH; otherwise the queued
+                   follow-up re-merges and applies, so the newer
+                   write is never overwritten by this snapshot. */
+                if (this._gen === genAtCollect
+                    && JSON.stringify(toPut) !== JSON.stringify(local)) this.applyDoc(toPut);
+                this._afterPush(toPut, collectAt);
+                this._finishRun(genAtCollect, opts);
+                this.lastError = '';
+                this._setLast('synced', 'Cloud copy updated');
+                return { status: 'pushed' };
             }
-            if (cloud) {
-                if (this._normalizeProfiles(cloud)) { /* reflected in the merged put below */ }
-                toPut = this.mergeDocs(local, cloud);
-                if (JSON.stringify(toPut) !== JSON.stringify(local)) this.applyDoc(toPut);
-            }
-            await this._putCloud(auth.uid, token, toPut, opts);
-            this._dirty = false;
-            this.lastError = '';
-            this._setLast('synced', 'Cloud copy updated');
-            return { status: 'pushed' };
+            throw new Error('Cloud sync kept conflicting with another device. Your local data is untouched and will retry.');
         } catch (e) {
             this.lastError = (e && e.message) || 'Sync failed';
             this._setLast('error', this.lastError);
@@ -931,8 +1206,11 @@ const Sync = {
     },
 
     /* ---------- Full sync: pull / push / merge ---------- */
-    async syncNow(opts) {
-        const manual = !!(opts && opts.manual);
+    syncNow(opts) {
+        return this._enqueue('sync', o => this._syncNowInner(o), opts);
+    },
+
+    async _syncNowInner(opts) {
         if (!this._ready()) {
             const a = this._auth();
             if (a && a.isGuest) return { status: 'guest', message: 'Guest mode does not sync — sign in to sync.' };
@@ -941,57 +1219,61 @@ const Sync = {
         const auth = this._auth();
         const token = await this._token();
         if (!token) return { status: 'no-token', message: 'Could not get a fresh sign-in token. Try signing in again.' };
-        const local = this.collectLocal();
-        /* Duplicate-primary cleanup also applies to the local doc
-           itself (covers the cloud-empty first-push case): a
-           cleaned local doc is written back locally first, so the
-           device and the cloud converge on the same profile list. */
-        if (this._normalizeProfiles(local)) this.applyDoc(local);
-        const localHasProfiles = (local.profiles || []).length > 0;
-        let cloud = null;
         try {
-            cloud = await this._getCloud(auth.uid, token);
-        } catch (e) {
-            this.lastError = (e && e.message) || 'Sync failed';
-            this._setLast('error', this.lastError);
-            return { status: 'error', message: this.lastError };
-        }
-        let cloudCleaned = false;
-        if (cloud) cloudCleaned = this._normalizeProfiles(cloud);
-        try {
-            if (!cloud) {
-                if (!localHasProfiles) {
-                    this._setLast('empty', 'Nothing to sync yet');
-                    return { status: 'empty', message: 'Nothing to sync yet — create a profile first.' };
+            for (let attempt = 0; attempt < 3; attempt++) {
+                const meta = await this._getCloudMeta(auth.uid, token);
+                const cloud = meta.doc;
+                const genAtCollect = this._gen;
+                const collectAt = Date.now();
+                const local = this.collectLocal();
+                if (this._normalizeProfiles(local)) this.applyDoc(local);
+                const localHasProfiles = (local.profiles || []).length > 0;
+                let cloudCleaned = false;
+                if (cloud) cloudCleaned = this._normalizeProfiles(cloud);
+                const putOpts = {
+                    updateTime: meta.updateTime || undefined,
+                    expectAbsent: !cloud
+                };
+                try {
+                    if (!cloud) {
+                        if (!localHasProfiles) {
+                            this._setLast('empty', 'Nothing to sync yet');
+                            return { status: 'empty', message: 'Nothing to sync yet — create a profile first.' };
+                        }
+                        await this._putCloud(auth.uid, token, local, putOpts);
+                        this._afterPush(local, collectAt);
+                        this._finishRun(genAtCollect, {});
+                        this.lastError = '';
+                        this._setLast('synced', 'First cloud copy created');
+                        return { status: 'pushed', message: 'First cloud copy created.' };
+                    }
+                    if (!localHasProfiles) {
+                        if (this._gen !== genAtCollect) continue;
+                        this.applyDoc(cloud);
+                        if (cloudCleaned) {
+                            try { await this._putCloud(auth.uid, token, this.collectLocal(), putOpts); }
+                            catch (e) { if (e && e.precondition) throw e; }
+                        }
+                        this._finishRun(genAtCollect, {});
+                        this.lastError = '';
+                        this._setLast('synced', 'Downloaded from cloud');
+                        return { status: 'pulled', message: 'Your profiles and data were downloaded from the cloud.', pulled: true };
+                    }
+                    const merged = this.mergeDocs(local, cloud);
+                    const localChanged = JSON.stringify(merged) !== JSON.stringify(local);
+                    const cloudChanged = JSON.stringify(merged) !== JSON.stringify(cloud);
+                    if (cloudChanged) { await this._putCloud(auth.uid, token, merged, putOpts); this._afterPush(merged, collectAt); }
+                    if (localChanged && this._gen === genAtCollect) this.applyDoc(merged);
+                    this._finishRun(genAtCollect, {});
+                    this.lastError = '';
+                    this._setLast('synced', localChanged || cloudChanged ? 'Merged and synced' : 'Already in sync');
+                    return { status: 'merged', message: (localChanged || cloudChanged) ? 'Merged this device with the cloud.' : 'Already in sync.' };
+                } catch (e) {
+                    if (e && e.precondition && attempt < 2) { await this._sleep(300 * (attempt + 1)); continue; }
+                    throw e;
                 }
-                await this._putCloud(auth.uid, token, local);
-                this._dirty = false;
-                this.lastError = '';
-                this._setLast('synced', 'First cloud copy created');
-                return { status: 'pushed', message: 'First cloud copy created.' };
             }
-            if (!localHasProfiles) {
-                this.applyDoc(cloud);
-                /* If the cloud doc itself had duplicates, push the
-                   cleaned copy straight back so every device
-                   converges now, not on the next manual sync. */
-                if (cloudCleaned) {
-                    try { await this._putCloud(auth.uid, token, this.collectLocal()); } catch (e) {}
-                }
-                this._dirty = false;
-                this.lastError = '';
-                this._setLast('synced', 'Downloaded from cloud');
-                return { status: 'pulled', message: 'Your profiles and data were downloaded from the cloud.', pulled: true };
-            }
-            const merged = this.mergeDocs(local, cloud);
-            const localChanged = JSON.stringify(merged) !== JSON.stringify(local);
-            const cloudChanged = JSON.stringify(merged) !== JSON.stringify(cloud);
-            if (localChanged) this.applyDoc(merged);
-            if (cloudChanged) await this._putCloud(auth.uid, token, merged);
-            this._dirty = false;
-            this.lastError = '';
-            this._setLast('synced', localChanged || cloudChanged ? 'Merged and synced' : 'Already in sync');
-            return { status: 'merged', message: (localChanged || cloudChanged) ? 'Merged this device with the cloud.' : 'Already in sync.' };
+            throw new Error('Cloud sync kept conflicting with another device. Your local data is untouched and will retry.');
         } catch (e) {
             this.lastError = (e && e.message) || 'Sync failed';
             this._setLast('error', this.lastError);

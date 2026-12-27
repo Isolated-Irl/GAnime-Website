@@ -63,6 +63,14 @@ const Player = {
     _skipIntervals: [],
     _autoSkippedKeys: null,
     _autoMarked: false,
+    /* Reached-position guard (Phase 1.1): seconds actually played
+       this session (small positive timeupdate deltas only — seek
+       jumps add nothing), plus _playedBase = resume position
+       restored at open (already-reached credit from earlier
+       sessions). Auto-mark needs base+played >= 50% of duration. */
+    _playedSecs: 0,
+    _playedBase: 0,
+    _lastTickCur: null,
     _rawUrl: '',
     _sourcesOpen: false,
     _srcFilter: 'all',
@@ -80,11 +88,22 @@ const Player = {
     _waitHandler: null,
     _idleTimer: null,
     _jumpingEp: false,
+    /* Generation token (Phase 4.10): incremented on every open,
+       close and episode jump. Every async continuation captures
+       its generation and no-ops if a newer one owns the player,
+       so close-mid-jump cannot reopen and stale stream/AniSkip/
+       subtitle results cannot swap into a newer episode. */
+    _gen: 0,
+    _jumpSeq: 0,
+    _resumeGuardCancel: null,
     _timeHandler: null,
     _endedHandler: null,
     _tracksHandler: null,
     _metaHandler: null,
     _errorHandler: null,
+
+    _claimGen() { this._gen = (this._gen || 0) + 1; return this._gen; },
+    _genLive(gen) { return gen != null && gen === this._gen; },
 
     _settings() {
         return (typeof Storage !== 'undefined' && Storage.getSettings()) || {};
@@ -609,6 +628,8 @@ const Player = {
 
     async open(url, label, streamObj) {
         if (!url || !/^https?:\/\//i.test(url)) return;
+        const gen = this._claimGen();
+        this._jumpSeq = (this._jumpSeq || 0) + 1;
         this._scrollY = window.scrollY;
         this.currentUrl = url;
         this.currentLabel = label || 'Stream';
@@ -643,7 +664,7 @@ const Player = {
             } else if (this._isIOS()) {
                 /* iPad: the API exists but may silently refuse. */
                 setTimeout(() => {
-                    if (!document.fullscreenElement && !document.webkitFullscreenElement && this.currentUrl === url) this._setPseudoFs(true);
+                    if (!document.fullscreenElement && !document.webkitFullscreenElement && this._genLive(gen) && this.currentUrl === url) this._setPseudoFs(true);
                 }, 450);
             }
             if (this._isIOS() && !this._isStandalone()) this._maybeShowIosHint();
@@ -744,6 +765,9 @@ const Player = {
         overlay.classList.add('gp-seek-hidden');
         this._wakeTopBar();
         this._autoMarked = false;
+        this._playedSecs = 0;
+        this._playedBase = 0;
+        this._lastTickCur = null;
         this._skipIntervals = [];
         this._autoSkippedKeys = new Set();
         this._aniskipFetched = false;
@@ -787,6 +811,24 @@ const Player = {
         container.appendChild(mp);
         this.movi = mp;
 
+        /* P2 lazy movi: inject the CDN module only now that the
+           player is opening (was eager in index.html). Idempotent
+           across opens; failure falls through to the timeout. */
+        try {
+            if (!window.customElements || !customElements.get('movi-player')) {
+                if (!this._moviScriptPromise) {
+                    this._moviScriptPromise = new Promise(resolve => {
+                        const sc = document.createElement('script');
+                        sc.type = 'module';
+                        sc.src = 'https://cdn.jsdelivr.net/npm/movi-player@0.4.1/dist/element.js';
+                        sc.onload = () => resolve(true);
+                        sc.onerror = () => { this._moviScriptPromise = null; resolve(false); };
+                        document.head.appendChild(sc);
+                    });
+                }
+                await Promise.race([this._moviScriptPromise, new Promise(res => setTimeout(res, 8000))]);
+            }
+        } catch (e) {}
         /* Wait for the element definition (module script), but do
            not stall forever if the CDN is slow. */
         try {
@@ -797,7 +839,7 @@ const Player = {
                 ]);
             }
         } catch (e) {}
-        try { this._syncMoviTheme(); setTimeout(() => this._syncMoviTheme(), 900); } catch (e) {}
+        try { this._syncMoviTheme(); setTimeout(() => { if (this._genLive(gen)) this._syncMoviTheme(); }, 900); } catch (e) {}
         /* Torrentio resolve: /resolve/ links are redirects the
            browser player cannot follow (generic "can't load"
            error), while direct links play fine. Resolve first
@@ -825,37 +867,75 @@ const Player = {
         }
         /* Closed while waiting for the CDN? Do not start playback
            on a torn-down player. */
-        if (!this.movi || this.currentUrl !== url) return;
+        if (!this._genLive(gen) || !this.movi || this.currentUrl !== url) return;
 
         const profile = Storage.getActiveProfileId();
         const episode = ep || 0;
         const resume = t && !settings.privateViewing ? Storage.resumePositions()[t.id] : null;
         let restore = resume?.ep === episode ? resume.seconds : 0;
+        /* Resume position was reached in an earlier session, so it
+           counts toward the auto-mark played credit (capped in
+           _onTimeUpdate); a fresh seek this session does not. */
+        this._playedBase = restore || 0;
+        /* Resume guard (Phase 4.10): the stored spot is only
+           overwritten after the seek is VERIFIED — rendered
+           position actually reaches near the target. Until then
+           position saves are suppressed entirely (saved spot
+           stays the old reached position), so a failed/unseekable
+           restore cannot be clobbered by early near-zero saves.
+           An explicit user seek cancels the guard (user intent
+           wins); reaching >=85%/ended still clears as before. */
+        const restoreTarget = restore || 0;
+        let resumeVerified = !restoreTarget;
+        let seekAttemptedAt = 0;
+        const verifyResume = () => {
+            if (resumeVerified || !restoreTarget) return true;
+            const cur = mp.currentTime || 0;
+            if (cur >= restoreTarget - 3) { resumeVerified = true; return true; }
+            /* Seek clearly failed (still far below target well
+               after the attempt): drop the played-credit base —
+               that position was not reached this session — but
+               keep suppressing saves so the old spot survives. */
+            if (seekAttemptedAt && Date.now() - seekAttemptedAt > 20000 && cur < restoreTarget - 30) {
+                this._playedBase = 0;
+            }
+            return false;
+        };
+        this._resumeGuardCancel = () => { resumeVerified = true; };
         let lastSave = 0;
         const record = (ended = false, force = false) => {
+            if (!this._genLive(gen) || this.movi !== mp) return;
             if (!t || profile !== Storage.getActiveProfileId() || this._settings().privateViewing) return;
             const seconds = mp.currentTime;
-            if (ended || (mp.duration > 60 && seconds >= mp.duration * 0.85)) Storage.saveResume(t, episode, 0);
-            else if (!restore && seconds >= 1 && (force || Date.now() - lastSave >= 5000)) {
+            const verified = verifyResume();
+            if ((ended && verified) || (mp.duration > 60 && seconds >= mp.duration * 0.85)) Storage.saveResume(t, episode, 0);
+            else if (verified && seconds >= 1 && (force || Date.now() - lastSave >= 5000)) {
                 Storage.saveResume(t, episode, seconds);
                 lastSave = Date.now();
             }
         };
         this._flushResume = () => record(false, true);
-        const onTime = () => { const _ov3 = document.getElementById('playerOverlay'); if (_ov3 && this.movi && (this.movi.currentTime || 0) > 0.05) { _ov3.classList.remove('gp-seek-hidden'); _ov3.classList.remove('gp-buffering'); } this._onTimeUpdate(t, ep, settings); record(); };
-        const onEnded = () => { this._onTimeUpdate(t, ep, settings, true); record(true); };
-        const onTracks = () => this._onTracksReady();
+        const onTime = () => { if (!this._genLive(gen) || this.movi !== mp) return; const _ov3 = document.getElementById('playerOverlay'); if (_ov3 && this.movi && (this.movi.currentTime || 0) > 0.05) { _ov3.classList.remove('gp-seek-hidden'); _ov3.classList.remove('gp-buffering'); } this._onTimeUpdate(t, ep, settings, false, gen); record(); };
+        const onEnded = () => { if (!this._genLive(gen) || this.movi !== mp) return; this._onTimeUpdate(t, ep, settings, true, gen); record(true); };
+        const onTracks = () => { if (this._genLive(gen) && this.movi === mp) this._onTracksReady(null, gen); };
         const onMeta = () => {
+            if (!this._genLive(gen) || this.movi !== mp) return;
             if (restore && Number.isFinite(mp.duration) && mp.duration > 0) {
                 if (restore < mp.duration && !this._settings().privateViewing) {
-                    try { mp.currentTime = restore; } catch (e) { /* source is not seekable */ }
+                    seekAttemptedAt = Date.now();
+                    try { mp.currentTime = restore; } catch (e) { /* source is not seekable; guard keeps old spot */ }
+                    verifyResume();
+                } else {
+                    /* Target beyond duration / private: nothing to
+                       restore, saves may proceed normally. */
+                    resumeVerified = true;
                 }
                 restore = 0;
             }
-            this._fetchAniskipOnce(t, ep);
-            this._onTracksReady();
+            this._fetchAniskipOnce(t, ep, gen);
+            this._onTracksReady(null, gen);
         };
-        const onErr = () => this.showError();
+        const onErr = () => { if (this._genLive(gen) && this.movi === mp) this.showError(); };
         this._timeHandler = onTime; this._endedHandler = onEnded;
         this._tracksHandler = onTracks; this._metaHandler = onMeta; this._errorHandler = onErr;
         try { mp.addEventListener('timeupdate', onTime); } catch (e) {}
@@ -879,9 +959,9 @@ const Player = {
            centre button stuck on pause, and seek-to-0 left the centre
            hidden (gate needs time > 0.05). Pause and seeked both clear
            the hidden/buffering classes, so controls are reachable. */
-        this._pauseHandler = () => { record(false, true); const _ov5 = document.getElementById('playerOverlay'); if (_ov5) { _ov5.classList.remove('gp-seek-hidden'); _ov5.classList.remove('gp-buffering'); } this._wakeTopBar(); this._updateSeekPlayBtn(); };
+        this._pauseHandler = () => { if (!this._genLive(gen) || this.movi !== mp) return; record(false, true); const _ov5 = document.getElementById('playerOverlay'); if (_ov5) { _ov5.classList.remove('gp-seek-hidden'); _ov5.classList.remove('gp-buffering'); } this._wakeTopBar(); this._updateSeekPlayBtn(); };
         try { mp.addEventListener('pause', this._pauseHandler); } catch (e) {}
-        this._seekedHandler = () => { const _ov6 = document.getElementById('playerOverlay'); if (_ov6) { _ov6.classList.remove('gp-seek-hidden'); _ov6.classList.remove('gp-buffering'); } };
+        this._seekedHandler = () => { if (!this._genLive(gen) || this.movi !== mp) return; verifyResume(); const _ov6 = document.getElementById('playerOverlay'); if (_ov6) { _ov6.classList.remove('gp-seek-hidden'); _ov6.classList.remove('gp-buffering'); } };
         try { mp.addEventListener('seeked', this._seekedHandler); } catch (e) {}
         this._waitHandler = () => { const _ov4 = document.getElementById('playerOverlay'); if (_ov4) _ov4.classList.add('gp-buffering'); };
         try { mp.addEventListener('waiting', this._waitHandler); } catch (e) {}
@@ -898,8 +978,8 @@ const Player = {
            are appended as <track> children (best effort — whether
            movi picks up late-added tracks is UNPROVEN, see README).
            Stream-owned tracks above are the safe path. */
-        this.loadAddonSubs(t, ep);
-        this._waitTracksReady();
+        this.loadAddonSubs(t, ep, gen);
+        this._waitTracksReady(gen);
     },
 
     /* ---------- movi tracks (no invented API) ---------- */
@@ -963,21 +1043,26 @@ const Player = {
 
     /* Poll for tracks-ready. NO fixed timer for auto-select:
        poll every 250ms until tracks appear or 15s pass. */
-    _waitTracksReady() {
+    _waitTracksReady(gen) {
+        if (gen == null) gen = this._gen;
         clearInterval(this._tracksPoll);
         let waited = 0;
         this._tracksPoll = setInterval(async () => {
+            if (!this._genLive(gen)) { clearInterval(this._tracksPoll); this._tracksPoll = null; return; }
             waited += 250;
             const tr = await this._collectTracks();
+            if (!this._genLive(gen)) return;
             if ((tr.audio.length || tr.subs.length) || waited >= 15000) {
                 clearInterval(this._tracksPoll); this._tracksPoll = null;
-                this._onTracksReady(tr);
+                this._onTracksReady(tr, gen);
             }
         }, 250);
     },
 
-    async _onTracksReady(pre) {
+    async _onTracksReady(pre, gen) {
+        if (gen == null) gen = this._gen;
         const tr = pre || await this._collectTracks();
+        if (!this._genLive(gen)) return;
         if (!tr.audio.length && !tr.subs.length && !this.movi) return;
         if (this._tracksReadyDone) {
             /* Latch fix (audit bundle): the first call could fire
@@ -1116,7 +1201,9 @@ const Player = {
         });
     },
 
-    async _fetchAniskipOnce(t, ep) {
+    async _fetchAniskipOnce(t, ep, gen) {
+        if (gen == null) gen = this._gen;
+        if (!this._genLive(gen)) return;
         if (this._aniskipFetched || !t || !t.malId || !ep || ep < 1) return;
         const mp = this.movi;
         const dur = mp ? (mp.duration || 0) : 0;
@@ -1124,10 +1211,14 @@ const Player = {
         this._aniskipFetched = true;
         const settings = this._settings();
         if (settings.aniskipEnabled === false) { this._skipIntervals = []; return; }
-        this._skipIntervals = await this.fetchAniSkip(t.malId, ep, dur);
+        const intervals = await this.fetchAniSkip(t.malId, ep, dur);
+        /* Stale AniSkip for a previous episode/session: drop. */
+        if (!this._genLive(gen)) return;
+        this._skipIntervals = intervals;
     },
 
-    _onTimeUpdate(t, ep, settings, ended) {
+    _onTimeUpdate(t, ep, settings, ended, gen) {
+        if (gen != null && !this._genLive(gen)) return;
         const mp = this.movi;
         if (!mp) return;
         /* Fresh settings every tick (improvement over the old
@@ -1136,6 +1227,16 @@ const Player = {
         settings = this._settings();
         const cur = mp.currentTime || 0;
         const dur = mp.duration || 0;
+        /* Played-seconds accumulation for the auto-mark guard:
+           only small positive deltas count (normal playback,
+           incl. faster rates); seek/AniSkip/resume jumps add
+           nothing, backward seeks add nothing. */
+        if (this._lastTickCur != null && cur > this._lastTickCur) {
+            const delta = cur - this._lastTickCur;
+            const rate = Number(mp.playbackRate) || 1;
+            if (delta <= Math.max(2, rate * 2)) this._playedSecs += delta;
+        }
+        this._lastTickCur = cur;
         const btn = document.getElementById('aniskipBtn');
         if (btn) {
             const activeSkip = (this._skipIntervals || []).find(sk => cur >= sk.start && cur < sk.end - 1);
@@ -1162,25 +1263,26 @@ const Player = {
                 btn.style.display = 'none';
             }
         }
-        /* 85% auto-mark: series episodes only (movies open with
-           episode 0, so they never reach this), never in Private
-           Viewing, never un-marking an existing mark. */
-        if (!this._autoMarked && !settings.privateViewing && t && ep >= 1 && dur > 60 && (cur / dur) >= 0.85) {
+        /* Auto-mark (Phase 1.1, add-only): never in Private
+           Viewing, never un-marking. Movies open with episode 0
+           from the hero Play button, so they mark episode 1
+           (same as the movie card's eye). Requires the position
+           to be REACHED: at/after 85% (or a credible ended at
+           >=80%) AND played credit — resume base + seconds
+           actually played this session — of at least 50% of the
+           duration, so seeking straight to the end marks
+           nothing. If credit is short at 85% we keep checking:
+           seeking back and actually watching still marks. */
+        const markEp = ep >= 1 ? ep : (t && t.type === 'Movie' ? 1 : 0);
+        const reached = dur > 60 && ((cur / dur) >= 0.85 || (ended && (cur / dur) >= 0.8));
+        const credit = Math.min(this._playedBase || 0, dur * 0.85) + (this._playedSecs || 0);
+        if (!this._autoMarked && !settings.privateViewing && t && markEp >= 1 && reached && credit >= dur * 0.5) {
             this._autoMarked = true;
-            let watched = [];
-            try { watched = (Storage.getWatched()[t.id] || {}).eps || []; } catch (e) {}
-            if (!watched.includes(ep) && typeof App !== 'undefined') {
-                App.toggleWatchedEp(t.id, ep);
-                this._showMsg('Marked Episode ' + ep + ' as watched ✓', 4000);
+            if (typeof App !== 'undefined' && App.markWatchedEp(t.id, markEp)) {
+                this._showMsg(t.type === 'Movie' && ep < 1
+                    ? 'Marked as watched ✓'
+                    : 'Marked Episode ' + markEp + ' as watched ✓', 4000);
             }
-        }
-        if (ended && !this._autoMarked && !settings.privateViewing && t && ep >= 1 && dur > 60) {
-            /* Ended without crossing 85% in a timeupdate tick:
-               the file finished, so it counts. */
-            this._autoMarked = true;
-            let watched = [];
-            try { watched = (Storage.getWatched()[t.id] || {}).eps || []; } catch (e) {}
-            if (!watched.includes(ep) && typeof App !== 'undefined') App.toggleWatchedEp(t.id, ep);
         }
     },
 
@@ -1233,7 +1335,8 @@ const Player = {
         return el;
     },
 
-    async loadAddonSubs(t, ep) {
+    async loadAddonSubs(t, ep, gen) {
+        if (gen == null) gen = this._gen;
         this._subsToken = (this._subsToken || 0) + 1;
         const token = this._subsToken;
         const urlAtStart = this.currentUrl;
@@ -1267,7 +1370,7 @@ const Player = {
                 } catch (e) {}
             }
         }));
-        if (token !== this._subsToken || this.currentUrl !== urlAtStart) return;
+        if (token !== this._subsToken || !this._genLive(gen) || this.currentUrl !== urlAtStart) return;
         this._subsLoading = false;
         if (!found.length) return;
         this._mergeSubs(found);
@@ -1301,6 +1404,7 @@ const Player = {
     },
 
     seekBy(sec) {
+        if (this._resumeGuardCancel) this._resumeGuardCancel();
         const mp = this.movi;
         if (!mp) return;
         try {
@@ -1372,7 +1476,9 @@ const Player = {
     nextEpisode() {
         const st = (typeof App !== 'undefined' && App.streamsState) || null;
         const tNow = st && typeof App !== 'undefined' && App.titleCache ? App.titleCache[st.titleId] : null;
-        if (!st || !tNow || tNow.type === 'Movie' || !tNow.eps || !(st.episode < tNow.eps)) return;
+        const total = (typeof App !== 'undefined' && App.episodeTotal) ? App.episodeTotal(tNow) : (tNow && tNow.eps) || 0;
+        if (!st || !tNow || tNow.type === 'Movie' || !total || !(st.episode < total)) return;
+        if (App.isUpcomingEp && App.isUpcomingEp(tNow, st.episode + 1, App.epDataFor ? App.epDataFor(st.episode + 1) : null)) return;
         this.jumpEpisode(st.episode + 1);
     },
 
@@ -1390,7 +1496,17 @@ const Player = {
          at all, falls back honestly to the link page. */
     async jumpEpisode(targetEp) {
         const st = (typeof App !== 'undefined' && App.streamsState) || null;
-        if (!st || !st.titleId || typeof App === 'undefined' || this._jumpingEp) return;
+        if (!st || !st.titleId || typeof App === 'undefined') return;
+        const jumpT = App.titleById ? App.titleById(st.titleId) : null;
+        if (jumpT && App.isUpcomingEp && App.isUpcomingEp(jumpT, targetEp, App.epDataFor ? App.epDataFor(targetEp) : null)) return;
+        /* Claim a generation (Phase 4.10): a rapid second jump
+           supersedes this one (last wins); close() claims a newer
+           generation too, so a jump resolving after close is a
+           no-op instead of reopening the player. State below is
+           only mutated in the atomic swap once candidates exist
+           and this generation is still live. */
+        const jumpToken = (this._jumpSeq = (this._jumpSeq || 0) + 1);
+        const jumpLive = () => jumpToken === this._jumpSeq;
         this._jumpingEp = true;
         this.closeEpisodes();
         this._showMsg('Loading Episode ' + targetEp + '…', 0);
@@ -1412,6 +1528,7 @@ const Player = {
             if (!t || !addons.length) throw new Error('No addons');
             let ids = { tt: null, kitsu: null, anilist: t.anilistId || null, mal: t.malId || null, season: null, epOffset: 0 };
             try { ids = await Promise.race([App.resolveAddonIds(t), new Promise(res => setTimeout(() => res(ids), 6000))]); } catch (e) {}
+            if (!jumpLive()) return;
             const sortedAddons = addons.slice().sort((a, b) => {
                 const ap = (preferredAddonUid && a.uid === preferredAddonUid) || (preferredAddonName && a.name === preferredAddonName) ? 0 : 1;
                 const bp = (preferredAddonUid && b.uid === preferredAddonUid) || (preferredAddonName && b.name === preferredAddonName) ? 0 : 1;
@@ -1432,17 +1549,15 @@ const Player = {
                 return { addon, idx: addons.indexOf(addon) >= 0 ? addons.indexOf(addon) : 0, streams: merged };
             }));
             const settled = await Promise.race([fetchAll, new Promise(res => setTimeout(() => res(null), 12000))]);
+            if (!jumpLive()) return;
             if (!settled) throw new Error('Jump fetch timed out');
-            const newGroups = settled.filter(r => r.status === 'fulfilled').map(r => r.value);
-            st.episode = targetEp;
-            st.groups = newGroups.sort((a, b) => a.idx - b.idx);
-            st.loading = false;
-            this._srcList = [];
-            if (typeof App.persistRoute === 'function') App.persistRoute();
-            if (typeof App.syncHash === 'function') App.syncHash();
+            const newGroups = settled.filter(r => r.status === 'fulfilled').map(r => r.value).sort((a, b) => a.idx - b.idx);
             const candidates = [];
-            st.groups.forEach(g => { (g.streams || []).filter(x => x && x.url).forEach(x => candidates.push({ addon: g.addon, stream: x })); });
-            if (!candidates.length) { this._jumpingEp = false; this.close(); App.openStreams(st.titleId, targetEp); return; }
+            newGroups.forEach(g => { (g.streams || []).filter(x => x && x.url).forEach(x => candidates.push({ addon: g.addon, stream: x })); });
+            if (!candidates.length) {
+                if (!jumpLive()) return;
+                this._jumpingEp = false; this.close(); App.openStreams(st.titleId, targetEp); return;
+            }
             let best = candidates[0], bestScore = -999;
             candidates.forEach(item => {
                 const x = item.stream;
@@ -1456,15 +1571,30 @@ const Player = {
                 if (typeof App.isStreamSupported === 'function' && App.isStreamSupported(x)) score += 5;
                 if (score > bestScore) { bestScore = score; best = item; }
             });
+            if (!jumpLive()) return;
+            /* Atomic swap under this generation: episode, groups,
+               route and stream change together; open() claims the
+               next generation for the new session (AniSkip/mark/
+               resume state reset inside open). */
+            st.episode = targetEp;
+            st.groups = newGroups;
+            st.loading = false;
+            this._srcList = [];
+            if (typeof App.persistRoute === 'function') App.persistRoute();
+            if (typeof App.syncHash === 'function') App.syncHash();
             this._jumpingEp = false;
             const newLabel = (t.title || 'Stream') + ' · Episode ' + targetEp;
             this.destroyInstance();
+            const openedGen = this._gen + 1;
             await this.open(best.stream.url, newLabel, best.stream);
-            this._showMsg('Episode ' + targetEp + ' · ' + this._escLabel(best.addon.name), 2500);
+            if (this._genLive(openedGen)) this._showMsg('Episode ' + targetEp + ' · ' + this._escLabel(best.addon.name), 2500);
         } catch (e) {
+            if (!jumpLive()) return;
             this._jumpingEp = false;
             this.close();
             App.openStreams(st.titleId, targetEp);
+        } finally {
+            if (jumpLive()) this._jumpingEp = false;
         }
     },
 
@@ -1506,9 +1636,10 @@ const Player = {
         /* Probe kick: result lands via textContent (never
            innerHTML), so a hostile link cannot inject markup. */
         const u = this.currentUrl;
+        const gen = this._gen;
         if (u && this._probing !== u) {
             this._probing = u;
-            this._probe(u).then(txt => { const el = document.getElementById('gpProbe'); if (el) el.textContent = txt; });
+            this._probe(u).then(txt => { if (!this._genLive(gen)) return; const el = document.getElementById('gpProbe'); if (el) el.textContent = txt; });
         }
     },
 
@@ -1526,7 +1657,7 @@ const Player = {
         try {
             const st = (typeof App !== 'undefined' && App.streamsState) || {};
             const t = st.titleId && typeof App !== 'undefined' ? App.titleById(st.titleId) : null;
-            const total = (t && t.eps) || 1;
+            const total = ((typeof App !== 'undefined' && App.episodeTotal && t) ? App.episodeTotal(t) : (t && t.eps)) || 1;
             const curEp = st.episode || 1;
             let chunk = 12;
             if (total > 300) chunk = 100; else if (total > 96) chunk = 24;
@@ -1568,7 +1699,7 @@ const Player = {
         if (!pop || !this._episodesOpen) return;
         const st = (typeof App !== 'undefined' && App.streamsState) || {};
         const t = st.titleId && typeof App !== 'undefined' ? App.titleById(st.titleId) : null;
-        const total = (t && t.eps) || 1;
+        const total = ((typeof App !== 'undefined' && App.episodeTotal && t) ? App.episodeTotal(t) : (t && t.eps)) || 1;
         const curEp = st.episode || 1;
         let watched = [];
         try { watched = (t && typeof Storage !== 'undefined' && (Storage.getWatched()[t.id] || {}).eps) || []; } catch (e) {}
@@ -1588,10 +1719,11 @@ const Player = {
             try {
                 if (typeof App !== 'undefined' && App.epDataFor) { const d = App.epDataFor(n); if (d && d.title) epTitle = ' · ' + d.title; }
             } catch (e) {}
+            const upcoming = !!(t && typeof App !== 'undefined' && App.isUpcomingEp && App.isUpcomingEp(t, n, App.epDataFor ? App.epDataFor(n) : null));
             rows.push(`
-                <button class="gp-movi-row ${isCur ? 'active' : ''}" onclick="Player.jumpEpisode(${n})">
+                <button class="gp-movi-row ${isCur ? 'active' : ''}" ${upcoming ? 'disabled' : `onclick="Player.jumpEpisode(${n})"`}>
                     <span>${isCur ? '▶ ' : ''}Episode ${n}${this._escLabel(epTitle)}</span>
-                    ${watched.includes(n) ? '<span class="gp-tag">👁 Watched ✓</span>' : ''}
+                    ${upcoming ? '<span class="gp-tag">◷ Upcoming</span>' : (watched.includes(n) ? '<span class="gp-tag">👁 Watched ✓</span>' : '')}
                 </button>`);
         }
         pop.innerHTML = `
@@ -1767,6 +1899,7 @@ const Player = {
     destroyInstance() {
         if (this._flushResume) this._flushResume();
         this._flushResume = null;
+        this._resumeGuardCancel = null;
         clearInterval(this._tracksPoll);
         this._tracksPoll = null;
         clearTimeout(this._idleTimer);
@@ -1794,6 +1927,10 @@ const Player = {
     },
 
     close() {
+        /* Invalidate every in-flight async continuation (jump,
+           AniSkip, subs, resolve) before teardown. */
+        this._claimGen();
+        this._jumpSeq = (this._jumpSeq || 0) + 1;
         this._setPseudoFs(false);
         if (document.fullscreenElement && document.exitFullscreen) {
             try { const p = document.exitFullscreen(); if (p && p.catch) p.catch(() => {}); } catch (e) {}

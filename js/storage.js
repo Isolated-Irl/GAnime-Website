@@ -10,16 +10,139 @@ const Storage = {
         ACTIVE_PROFILE: 'ganime_active_profile_id'
     },
 
-    _read(key, fallback) {
+    /* ---------- Multi-tab invalidation (Phase 5 item 14) ----------
+       Two tabs share one localStorage but each holds rendered UI
+       state; without invalidation tab B keeps showing tab A's
+       old watched/library/settings until a manual reload, and
+       its next read-modify-write can clobber A's change.
+       Fix: every relevant write broadcasts its KEY (never the
+       value — receivers re-read localStorage, the single truth)
+       over BroadcastChannel, and a 'storage' listener covers
+       writes that bypass Storage._write (Sync.applyDoc writes
+       several keys directly). Receivers only re-render; they
+       never write in response, so no reload/write loop can
+       form. Own-tab messages are ignored by tab id (storage
+       events never fire in the writing tab anyway). Keys are
+       coalesced for 60ms so a burst (applyDoc, mark-all) is
+       one refresh. Classification is scope-aware: profile-list
+       and active keys carry the account owner suffix, per-
+       profile stores carry the pid; App decides relevance. */
+    _tabId: 'tab-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10),
+    _bc: null,
+    _bcBound: false,
+    _extListeners: [],
+    _extPending: null,
+    _extTimer: null,
+
+    _classifyKey(key) {
+        if (!key || typeof key !== 'string') return null;
+        if (key === this.KEYS.AUTH) return { kind: 'auth', key };
+        if (key === 'ganime_ep_design') return { kind: 'epdesign', key };
+        let m = key.match(/^ganime_profiles_(.+)$/);
+        if (m) return { kind: 'profiles', owner: m[1], key };
+        m = key.match(/^ganime_active_(.+)$/);
+        if (m) return { kind: 'active', owner: m[1], key };
+        m = key.match(/^ganime_deleted_(.+)$/);
+        if (m) return { kind: 'deleted', owner: m[1], key };
+        m = key.match(/^ganime_resume_web_(.+)$/);
+        if (m) return { kind: 'resume', pid: m[1], key };
+        m = key.match(/^ganime_(settings|addons|watched|locallib|mylist|unwatched)_(.+)$/);
+        if (m && !/^ts_/.test(m[2])) return { kind: m[1], pid: m[2], key };
+        return null;
+    },
+
+    _bindMultiTab() {
+        if (this._bcBound) return;
+        this._bcBound = true;
         try {
-            const raw = localStorage.getItem(key);
+            if (typeof BroadcastChannel !== 'undefined') {
+                this._bc = new BroadcastChannel('ganime-invalidate');
+                this._bc.onmessage = ev => {
+                    const d = ev && ev.data;
+                    if (!d || d.type !== 'ganime-invalidate' || d.tabId === this._tabId) return;
+                    this._queueExternal(d.key);
+                };
+            }
+        } catch (e) { this._bc = null; }
+        try {
+            if (typeof window !== 'undefined' && window.addEventListener) {
+                window.addEventListener('storage', ev => {
+                    if (!ev) return;
+                    if (ev.key === null) { this._queueExternal(null); return; }
+                    this._queueExternal(ev.key);
+                });
+            }
+        } catch (e) {}
+    },
+
+    _queueExternal(key) {
+        if (key !== null && !this._classifyKey(key)) return;
+        if (!this._extPending) this._extPending = new Set();
+        this._extPending.add(key);
+        if (this._extTimer) return;
+        this._extTimer = setTimeout(() => {
+            this._extTimer = null;
+            const keys = Array.from(this._extPending || []);
+            this._extPending = null;
+            const changes = keys.map(k => k === null ? { kind: 'all', key: null } : this._classifyKey(k)).filter(Boolean);
+            if (!changes.length) return;
+            this._extListeners.slice().forEach(fn => { try { fn(changes); } catch (e) {} });
+        }, 60);
+    },
+
+    /* App registers its refresh handler here. Binding happens
+       lazily so storage.js stays loadable in tests/workers. */
+    onExternalChange(fn) {
+        if (typeof fn !== 'function') return;
+        this._extListeners.push(fn);
+        this._bindMultiTab();
+    },
+
+    _broadcast(key) {
+        if (!this._classifyKey(key)) return;
+        this._bindMultiTab();
+        try {
+            if (this._bc) this._bc.postMessage({ type: 'ganime-invalidate', tabId: this._tabId, key, at: Date.now() });
+        } catch (e) {}
+    },
+
+    _applyingSync() {
+        try { return typeof Sync !== 'undefined' && !!Sync._applying; } catch (e) { return false; }
+    },
+
+    /* P2 corrupt-JSON quarantine: a parse failure backs the
+       raw value up under ganime_quarantine_<key>_<ts> (once per
+       distinct raw value) instead of silently returning the
+       fallback and letting the next write wipe the evidence.
+       Original key is left untouched on read. */
+    _quarantine(key, raw) {
+        try {
+            const marker = 'ganime_quarantine_' + key;
+            if (localStorage.getItem(marker) === raw) return;
+            localStorage.setItem(marker, raw);
+            localStorage.setItem(marker + '_' + Date.now(), raw);
+            console.warn('[GAnime] corrupt JSON quarantined for ' + key);
+        } catch (e) {}
+    },
+
+    _read(key, fallback) {
+        let raw = null;
+        try {
+            raw = localStorage.getItem(key);
             return raw ? JSON.parse(raw) : fallback;
         } catch (e) {
+            if (raw) this._quarantine(key, raw);
             return fallback;
         }
     },
 
     _write(key, value) {
+        /* Never silently wipe a corrupt value: quarantine the
+           existing raw bytes before overwriting them. */
+        try {
+            const existing = localStorage.getItem(key);
+            if (existing) { try { JSON.parse(existing); } catch (e) { this._quarantine(key, existing); } }
+        } catch (e) {}
         try {
             localStorage.setItem(key, JSON.stringify(value));
         } catch (e) {
@@ -41,10 +164,13 @@ const Storage = {
         try {
             if (typeof Sync !== 'undefined' && Sync.markDirty
                 && (key.startsWith('ganime_profiles_')
-                    || /^ganime_(settings|addons|watched|locallib|mylist)_/.test(key))) {
+                    || /^ganime_(settings|addons|watched|locallib|mylist)_/.test(key))
+                && !/^ganime_(settings|mylist)_ts_/.test(key)) {
                 Sync.markDirty(key);
             }
         } catch (e) {}
+        /* Multi-tab: tell other tabs which store changed. */
+        try { this._broadcast(key); } catch (e) {}
     },
 
     /* --- Auth --- */
@@ -56,6 +182,7 @@ const Storage = {
     },
     clearAuthState() {
         localStorage.removeItem(this.KEYS.AUTH);
+        try { this._broadcast(this.KEYS.AUTH); } catch (e) {}
     },
 
     /* --- Profiles: namespaced per session owner (2026-10-26 fix) ---
@@ -136,7 +263,25 @@ const Storage = {
         return list || [];
     },
     saveProfiles(profiles) {
-        this._write(this._profilesKey(), profiles);
+        /* Per-entry updatedAt (item 14): stamp ONLY profiles whose
+           content actually changed, so the sync merge can pick
+           the newer rename/avatar instead of local-always-wins.
+           Skipped during a cloud apply — pulled profiles keep
+           their origin timestamps, never a fabricated local now. */
+        let list = profiles;
+        if (Array.isArray(profiles) && !this._applyingSync()) {
+            const prev = {};
+            (this._read(this._profilesKey(), []) || []).forEach(p => { if (p && p.id) prev[p.id] = p; });
+            const strip = p => { const c = Object.assign({}, p); delete c.updatedAt; return JSON.stringify(c); };
+            const now = Date.now();
+            list = profiles.map(p => {
+                if (!p || !p.id) return p;
+                const old = prev[p.id];
+                if (old && strip(old) === strip(p)) return Object.assign({}, p, { updatedAt: old.updatedAt || p.updatedAt || 0 });
+                return Object.assign({}, p, { updatedAt: now });
+            });
+        }
+        this._write(this._profilesKey(), list);
     },
     getProfile(id) {
         return this.getProfiles().find(p => p.id === id) || null;
@@ -162,12 +307,14 @@ const Storage = {
     setActiveProfileId(id) {
         if (id) localStorage.setItem(this._activeKey(), id);
         else localStorage.removeItem(this._activeKey());
+        try { this._broadcast(this._activeKey()); } catch (e) {}
         /* Phase 2: the active profile is part of the cloud doc, so
            a profile switch schedules a push too. */
         try { if (typeof Sync !== 'undefined' && Sync.markDirty) Sync.markDirty(this._profilesKey()); } catch (e) {}
     },
     clearActiveProfileId() {
         localStorage.removeItem(this._activeKey());
+        try { this._broadcast(this._activeKey()); } catch (e) {}
     },
     getActiveProfile() {
         return this.getProfile(this.getActiveProfileId()) || this.getProfiles()[0];
@@ -188,7 +335,30 @@ const Storage = {
            falling back to white after a reload. */
         const key = this._settingsKey(profileId);
         const current = this._read(key, {});
-        this._write(key, { ...current, ...settings });
+        const merged = { ...current, ...settings };
+        /* Per-key timestamps (item 14): concurrent edits to
+           DIFFERENT keys on two devices must both survive; the
+           merge needs to know which side changed which key when.
+           Sidecar ganime_settings_ts_<pid> {key: ms}; only keys
+           whose stored value actually changes are stamped, and
+           never during a cloud apply (origin ts ride the doc). */
+        if (!this._applyingSync()) {
+            try {
+                const pid = profileId || this.getActiveProfileId();
+                const tsKey = 'ganime_settings_ts_' + pid;
+                const ts = this._read(tsKey, {}) || {};
+                const defaults = (typeof Config !== 'undefined' && Config.DEFAULT_SETTINGS) || {};
+                const now = Date.now();
+                let changed = false;
+                Object.keys(merged).forEach(k => {
+                    if (JSON.stringify(current[k]) === JSON.stringify(merged[k])) return;
+                    if (!(k in current) && JSON.stringify(defaults[k]) === JSON.stringify(merged[k])) return;
+                    ts[k] = now; changed = true;
+                });
+                if (changed) this._write(tsKey, ts);
+            } catch (e) {}
+        }
+        this._write(key, merged);
     },
     updateSetting(key, value, profileId) {
         const settings = this.getSettings(profileId);
@@ -212,7 +382,27 @@ const Storage = {
         return this._read('ganime_addons_' + this.getAddonOwnerId(profileId), []);
     },
     saveAddons(addons, profileId) {
-        this._write('ganime_addons_' + this.getAddonOwnerId(profileId), addons);
+        /* Per-entry updatedAt (item 14): an enabled-toggle or
+           rename on another device must beat a stale local copy
+           in the merge. Stamp only changed addons; cloud applies
+           keep origin timestamps. */
+        let list = addons;
+        if (Array.isArray(addons) && !this._applyingSync()) {
+            const owner = this.getAddonOwnerId(profileId);
+            const prev = {};
+            (this._read('ganime_addons_' + owner, []) || []).forEach(a => {
+                const k = a && (a.manifestUrl || a.id); if (k) prev[k] = a;
+            });
+            const strip = a => { const c = Object.assign({}, a); delete c.updatedAt; return JSON.stringify(c); };
+            const now = Date.now();
+            list = addons.map(a => {
+                if (!a) return a;
+                const old = prev[a.manifestUrl || a.id];
+                if (old && strip(old) === strip(a)) return Object.assign({}, a, { updatedAt: old.updatedAt || a.updatedAt || a.addedAt || 0 });
+                return Object.assign({}, a, { updatedAt: now });
+            });
+        }
+        this._write('ganime_addons_' + this.getAddonOwnerId(profileId), list);
     },
 
     /* --- Stream ID map (global: ganime_idmap) ---
@@ -272,8 +462,8 @@ const Storage = {
         const out = {};
         Object.keys(raw || {}).forEach(id => {
             const v = raw[id];
-            if (Array.isArray(v)) out[id] = { eps: v.slice(), meta: null, updatedAt: 0 };
-            else if (v && Array.isArray(v.eps)) out[id] = { eps: v.eps.slice(), meta: v.meta || null, updatedAt: v.updatedAt || 0 };
+            if (Array.isArray(v)) out[id] = { eps: v.slice(), meta: null, updatedAt: 0, epTs: {} };
+            else if (v && Array.isArray(v.eps)) out[id] = { ...v, eps: v.eps.slice(), meta: v.meta || null, updatedAt: v.updatedAt || 0, epTs: (v.epTs && typeof v.epTs === 'object') ? { ...v.epTs } : {} };
         });
         return out;
     },
@@ -293,9 +483,19 @@ const Storage = {
                 });
             }
         } catch (e) {}
+        /* Per-episode timestamps (item 14): title-level updatedAt
+           advances when ANY episode changes, which used to revive
+           a tombstoned episode on merge. epTs proves which
+           episode was (re)watched when; only an epTs newer than
+           the tombstone resurrects that episode. */
+        const nowW = Date.now();
+        const epTs = (entry.epTs && typeof entry.epTs === 'object') ? { ...entry.epTs } : {};
+        nextEps.forEach(ep => { if (!(entry.eps || []).includes(ep) || !epTs[ep]) epTs[ep] = nowW; });
+        Object.keys(epTs).forEach(ep => { if (!nextEps.includes(Number(ep))) delete epTs[ep]; });
+        entry.epTs = epTs;
         entry.eps = nextEps;
         if (meta) entry.meta = { ...(entry.meta || {}), ...meta };
-        entry.updatedAt = Date.now();
+        entry.updatedAt = nowW;
         map[titleId] = entry;
         this._write(this._watchedKey(pid), map);
         // Any fresh watch clears a local unwatch flag for the title.
@@ -330,6 +530,9 @@ const Storage = {
                the other device's copy on the next sync. */
             try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('watched', pid, titleId, ep); } catch (e) {}
         } else entry.eps.push(ep);
+        const epTsT = (entry.epTs && typeof entry.epTs === 'object') ? { ...entry.epTs } : {};
+        if (entry.eps.includes(ep)) epTsT[ep] = Date.now(); else delete epTsT[ep];
+        entry.epTs = epTsT;
         if (meta) entry.meta = { ...(entry.meta || {}), ...meta };
         entry.updatedAt = Date.now();
         map[titleId] = entry;
@@ -461,6 +664,7 @@ const Storage = {
     },
     saveEpDesign(design) {
         localStorage.setItem('ganime_ep_design', design);
+        try { this._broadcast('ganime_ep_design'); } catch (e) {}
         try { if (typeof Sync !== 'undefined' && Sync.markDirty) Sync.markDirty(this._profilesKey()); } catch (e) {}
     },
 
@@ -471,13 +675,23 @@ const Storage = {
     toggleMyList(titleId, profileId) {
         const pid = profileId || this.getActiveProfileId();
         let list = this.getMyList(pid);
+        /* Per-title add timestamps (item 14): the store-level
+           timestamp advances when ANY title is added, which used
+           to revive a tombstoned title still sitting in a stale
+           list. Sidecar ganime_mylist_ts_<pid> {titleId: ms}
+           proves this title itself was re-added after deletion. */
+        const tsKey = 'ganime_mylist_ts_' + pid;
+        const ts = this._read(tsKey, {}) || {};
         if (list.includes(titleId)) {
             list = list.filter(id => id !== titleId);
+            delete ts[titleId];
             /* Sync tombstone (2026-10-26): see toggleWatched. */
             try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('mylist', pid, titleId); } catch (e) {}
         } else {
             list.push(titleId);
+            ts[titleId] = Date.now();
         }
+        this._write(tsKey, ts);
         this._write('ganime_mylist_' + pid, list);
         return list;
     }

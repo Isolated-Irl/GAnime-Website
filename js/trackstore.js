@@ -29,6 +29,8 @@ const TrackStore = {
     _db: null,
     _ready: null,
     _lsPrefix: 'ganime_ts_',
+    _titleWrites: 0,
+    _pruningTitles: false,
 
     init() {
         if (this._ready) return this._ready;
@@ -78,10 +80,30 @@ const TrackStore = {
         } catch (e) { return null; }
     },
     _lsPut(key, value) {
+        const payload = JSON.stringify(value);
         try {
-            localStorage.setItem(key, JSON.stringify(value));
+            localStorage.setItem(key, payload);
             return true;
         } catch (e) {
+            const quota = e && (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' || e.code === 22 || e.code === 1014);
+            if (quota) {
+                /* Evict oldest hydrated titles (disposable cache),
+                   never lists/outbox/pending, then retry once. */
+                try {
+                    const rows = [];
+                    for (let i = 0; i < localStorage.length; i++) {
+                        const k = localStorage.key(i);
+                        if (k && k.indexOf(this._lsPrefix + 'title_') === 0 && k !== key) {
+                            const row = this._lsGet(k);
+                            rows.push([k, (row && (row.lastAccess || row.fetchedAt)) || 0]);
+                        }
+                    }
+                    rows.sort((a, b) => a[1] - b[1]).slice(0, Math.max(10, Math.ceil(rows.length / 4)))
+                        .forEach(([k]) => { try { localStorage.removeItem(k); } catch (e2) {} });
+                    localStorage.setItem(key, payload);
+                    return true;
+                } catch (e2) {}
+            }
             try { console.warn('[GAnime] TrackStore write failed for ' + key + ': ' + (e && e.message)); } catch (e2) {}
             return false;
         }
@@ -179,7 +201,8 @@ const TrackStore = {
     },
     async putList(provider, pid, lists) {
         await this.init();
-        const row = { lists: this.slimLists(lists), at: Date.now() };
+        const now = Date.now();
+        const row = { lists: this.slimLists(lists), at: now, fetchedAt: now, ttl: 60 * 1000 };
         const key = provider + ':' + pid;
         try {
             if (this._db) await this._idb('lists', 'readwrite', os => os.put(row, key));
@@ -211,10 +234,52 @@ const TrackStore = {
             return this._lsGet(this._lsPrefix + 'title_' + key);
         } catch (e) { return null; }
     },
+    _titleTtlMs(media) {
+        if (!media) return 24 * 60 * 60 * 1000;
+        if (media.status === 'RELEASING' || media.nextEp || media.nextRelease) return 6 * 60 * 60 * 1000;
+        if (media.status === 'NOT_YET_RELEASED') return 24 * 60 * 60 * 1000;
+        if (media.status === 'FINISHED' || media.status === 'CANCELLED') return 7 * 24 * 60 * 60 * 1000;
+        return 24 * 60 * 60 * 1000;
+    },
+
+    /* Bounded hydrated-title cache: cap rows (mal+anilist keys
+       duplicate each title) and evict least-recently fetched.
+       Runs occasionally, never blocks the caller on failure. */
+    async _pruneTitles() {
+        if (this._pruningTitles) return;
+        this._pruningTitles = true;
+        const MAX_ROWS = 1000;
+        try {
+            if (this._db) {
+                const keys = await this._idb('titles', 'readonly', os => os.getAllKeys());
+                if (!keys || keys.length <= MAX_ROWS) return;
+                const rows = await this._idb('titles', 'readonly', os => os.getAll());
+                const ranked = keys.map((key, i) => [key, (rows[i] && (rows[i].lastAccess || rows[i].fetchedAt)) || 0])
+                    .sort((a, b) => a[1] - b[1]);
+                for (const [key] of ranked.slice(0, keys.length - MAX_ROWS)) {
+                    await this._idb('titles', 'readwrite', os => os.delete(key));
+                }
+            } else {
+                const rows = [];
+                for (let i = 0; i < localStorage.length; i++) {
+                    const k = localStorage.key(i);
+                    if (k && k.indexOf(this._lsPrefix + 'title_') === 0) {
+                        const row = this._lsGet(k);
+                        rows.push([k, (row && (row.lastAccess || row.fetchedAt)) || 0]);
+                    }
+                }
+                if (rows.length <= MAX_ROWS) return;
+                rows.sort((a, b) => a[1] - b[1]).slice(0, rows.length - MAX_ROWS)
+                    .forEach(([k]) => this._lsDel(k));
+            }
+        } catch (e) {} finally { this._pruningTitles = false; }
+    },
+
     async putTitle(media) {
         await this.init();
         if (!media) return;
-        const row = { media: media, fetchedAt: Date.now() };
+        const now = Date.now();
+        const row = { media: media, fetchedAt: now, ttl: this._titleTtlMs(media), lastAccess: now };
         const keys = [];
         if (media.malId) keys.push('mal:' + media.malId);
         if (media.anilistId) keys.push('anilist:' + media.anilistId);
@@ -227,6 +292,7 @@ const TrackStore = {
         } catch (e) {
             try { console.warn('[GAnime] TrackStore putTitle failed: ' + (e && e.message)); } catch (e2) {}
         }
+        if (++this._titleWrites % 50 === 0) this._pruneTitles();
     },
 
     /* ---------- Outbox (Phase 6 fills this in) ---------- */
@@ -291,7 +357,7 @@ const TrackStore = {
                 const out = [];
                 for (const k of (keys || [])) {
                     const v = await this._idb('pending', 'readonly', os => os.get(k));
-                    if (v) out.push({ titleId: k, progress: v.progress, status: v.status, at: v.at });
+                    if (v) out.push({ ...v, key: k, titleId: v.titleId || k });
                 }
                 return out;
             }
@@ -300,11 +366,82 @@ const TrackStore = {
                 const k = localStorage.key(i);
                 if (k && k.indexOf(this._lsPrefix + 'pending_') === 0) {
                     const v = this._lsGet(k);
-                    if (v) out.push({ titleId: k.slice((this._lsPrefix + 'pending_').length), progress: v.progress, status: v.status, at: v.at });
+                    if (v) out.push({ ...v, key: k.slice((this._lsPrefix + 'pending_').length), titleId: v.titleId || k.slice((this._lsPrefix + 'pending_').length) });
                 }
             }
             return out;
         } catch (e) { return []; }
+    },
+
+
+    /* ---------- Deletion (reset / profile delete) ---------- */
+    /* Reset All Local Data: drop the whole database (lists,
+       titles, outbox, pending) plus every localStorage fallback
+       row, so nothing survives to push after the reset. */
+    async clearAll() {
+        try { if (this._db) this._db.close(); } catch (e) {}
+        this._db = null; this._ready = null;
+        try {
+            if (typeof indexedDB !== 'undefined') {
+                await new Promise(resolve => {
+                    let done = false;
+                    const finish = () => { if (!done) { done = true; resolve(); } };
+                    try {
+                        const req = indexedDB.deleteDatabase(this.DB_NAME);
+                        req.onsuccess = finish; req.onerror = finish; req.onblocked = finish;
+                        setTimeout(finish, 2000);
+                    } catch (e) { finish(); }
+                });
+            }
+        } catch (e) {}
+        try {
+            const keys = [];
+            for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                if (k && k.indexOf(this._lsPrefix) === 0) keys.push(k);
+            }
+            keys.forEach(k => this._lsDel(k));
+        } catch (e) {}
+    },
+
+    /* Profile delete: remove only that profile's rows. Lists are
+       keyed provider:pid; outbox/pending rows carry uid+pid
+       (stamped at enqueue). When uid is given it must match too —
+       the same pid under another account is a different profile.
+       Legacy unscoped rows are left alone — they cannot be
+       attributed to a profile/account safely. */
+    async deleteProfileData(pid, uid) {
+        if (!pid) return;
+        await this.init();
+        try {
+            if (this._db) {
+                const listKeys = await this._idb('lists', 'readonly', os => os.getAllKeys());
+                for (const k of (listKeys || [])) {
+                    if (String(k).endsWith(':' + pid)) await this._idb('lists', 'readwrite', os => os.delete(k));
+                }
+                const outbox = await this._idb('outbox', 'readonly', os => os.getAll()) || [];
+                for (const item of outbox) {
+                    if (item && item.pid === pid && (!uid || item.uid === uid)) await this._idb('outbox', 'readwrite', os => os.delete(item.id));
+                }
+                const pendKeys = await this._idb('pending', 'readonly', os => os.getAllKeys());
+                for (const k of (pendKeys || [])) {
+                    const v = await this._idb('pending', 'readonly', os => os.get(k));
+                    if (v && v.pid === pid && (!uid || v.uid === uid)) await this._idb('pending', 'readwrite', os => os.delete(k));
+                }
+            } else {
+                const keys = [];
+                for (let i = 0; i < localStorage.length; i++) {
+                    const k = localStorage.key(i);
+                    if (!k || k.indexOf(this._lsPrefix) !== 0) continue;
+                    if (k.indexOf(this._lsPrefix + 'lists_') === 0 && k.endsWith('_' + pid)) keys.push(k);
+                    else if (k.indexOf(this._lsPrefix + 'outbox_') === 0 || k.indexOf(this._lsPrefix + 'pending_') === 0) {
+                        const row = this._lsGet(k);
+                        if (row && row.pid === pid && (!uid || row.uid === uid)) keys.push(k);
+                    }
+                }
+                keys.forEach(k => this._lsDel(k));
+            }
+        } catch (e) {}
     },
 
     /* ---------- One-time migration from the old token blob ---------- */

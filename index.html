@@ -2,7 +2,19 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <!-- Phase 5.13 CSP fallback for non-Pages hosting (meta cannot
+         set frame-ancestors; _headers carries the full policy). -->
+    <meta http-equiv="Content-Security-Policy" content="base-uri 'self'; object-src 'none'; form-action 'self' https://anilist.co https://simkl.com https://myanimelist.net">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <!-- P2 PWA: installable on iPad/Android home screen. -->
+    <link rel="manifest" href="manifest.webmanifest">
+    <meta name="theme-color" content="#0d0d0d">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="GAnime">
+    <link rel="apple-touch-icon" href="icons/icon-180.png">
+    <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
     <title>GAnime</title>
     <link rel="stylesheet" href="css/style.css">
     <!-- Theme pre-paint (2026-10-24): the splash logo's gradient
@@ -233,14 +245,21 @@
     <script src="js/storage.js"></script>
     <script src="js/trackstore.js"></script>
     <script src="js/firestore.js"></script>
-    <!-- MOVI-ONLY TEST BUILD (2026-10-25): the legacy player scripts are
-         REMOVED here on purpose. movi handles HLS/DASH/MKV itself per its
-         docs (Shaka pipeline for .m3u8/.mpd, WebCodecs/WASM for MKV).
-         This file is otherwise identical to the original index.html. -->
-    <script type="module" src="https://cdn.jsdelivr.net/npm/movi-player@0.4.1/dist/element.js"></script>
+    <!-- P2: movi-player loads lazily on first player open
+         (Player._ensureMovi in js/player.js), not eagerly on
+         every page load. -->
     <script src="js/anilist.js"></script>
     <script src="js/addons.js"></script>
     <script src="js/player.js"></script>
     <script src="js/app.js"></script>
+    <script>
+    /* P2 PWA service worker: app-shell cache only, network-first.
+       Registration failure (file://, old browser) is non-fatal. */
+    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+        window.addEventListener('load', function () {
+            navigator.serviceWorker.register('sw.js').catch(function () {});
+        });
+    }
+    </script>
 </body>
 </html>

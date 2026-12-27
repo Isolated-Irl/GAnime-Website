@@ -106,12 +106,12 @@ const Addons = {
        Stremio ids are colon forms (tt123:1:2, kitsu:47:1:2) and
        addon routers match them literally; percent-encoding the
        colons makes the lookup silently miss (empty stream list). */
-    async getStreams(addon, type, id) {
+    async getStreams(addon, type, id, timeoutMs) {
         /* Colon-preserving encoding: identical output for every real
            Stremio id (tt123:1:2), but a space/?/#/ in an id can no
            longer break the request path. */
         const safeId = encodeURIComponent(String(id)).replace(/%3A/gi, ':');
-        const res = await this._fetchTimeout(addon.baseUrl + '/stream/' + type + '/' + safeId + '.json', {}, 25000);
+        const res = await this._fetchTimeout(addon.baseUrl + '/stream/' + type + '/' + safeId + '.json', {}, timeoutMs || 25000);
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const j = await res.json();
         return (j && j.streams) || [];

@@ -21,34 +21,85 @@ const AniList = {
         nextAiringEpisode { episode airingAt }
     `,
 
-    async _post(query, variables) {
-        /* Retry ONCE on 429 only (Retry-After if present, else ~2s).
-           Never retry on 400/401/404. */
-        let res = null;
-        for (let attempt = 0; attempt < 2; attempt++) {
-            res = await fetch(this.ENDPOINT, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-                body: JSON.stringify({ query, variables: variables || {} }),
-                signal: AbortSignal.timeout(12000)
-            });
-            if (res.status !== 429 || attempt === 1) break;
-            const ra = parseInt(res.headers && res.headers.get ? (res.headers.get('Retry-After') || '') : '', 10);
-            if (ra > 5) break;
-            await new Promise(r => setTimeout(r, (isNaN(ra) ? 2 : Math.max(ra, 0)) * 1000));
-        }
-        if (!res.ok) {
-            let detail = '';
-            try {
-                const errJson = await res.json();
-                if (errJson && errJson.errors && errJson.errors[0]) detail = ': ' + errJson.errors[0].message;
-            } catch (e) { /* body not JSON — status alone will do */ }
-            throw new Error('AniList ' + res.status + detail);
-        }
-        const json = await res.json();
-        if (json.errors) throw new Error('AniList: ' + (json.errors[0] && json.errors[0].message || 'query error'));
-        return json.data;
+    /* Item 11 gateway: spacing for mutations/search, identical
+       in-flight read coalescing, clamped Retry-After block,
+       per-host circuit breaker, timeouts, and safe retry for
+       READS ONLY. Mutations are never auto-retried: a 429/5xx
+       may already have applied server-side. */
+    _gw: { chain: Promise.resolve(), lastStart: 0, blockedUntil: 0, inflight: new Map(), failures: 0, breakerUntil: 0, spacingMs: 700, timeoutMs: 12000, maxBlockMs: 30000, breakerThreshold: 3, breakerMs: 30000 },
+    _gwSleep(ms) { return new Promise(r => setTimeout(r, ms)); },
+    _gwIsMutation(query) { return /^\s*mutation\b/.test(String(query || '')); },
+    _gwIsSearch(query) { return /\bsearch\s*:/.test(String(query || '')); },
+    async _gwWaitTurn(spaced) {
+        const gw = this._gw;
+        const turn = gw.chain.then(async () => {
+            const now = Date.now();
+            if (gw.breakerUntil > now) { const e = new Error('AniList temporarily unavailable (circuit breaker)'); e.status = 0; e.circuitOpen = true; throw e; }
+            let wait = Math.max(0, gw.blockedUntil - now);
+            if (spaced) wait = Math.max(wait, gw.lastStart + gw.spacingMs - now, 0);
+            if (wait > 0) await this._gwSleep(wait);
+            gw.lastStart = Date.now();
+        });
+        gw.chain = turn.catch(() => {});
+        return turn;
     },
+    _gwNoteFailure() {
+        const gw = this._gw;
+        gw.failures++;
+        if (gw.failures >= gw.breakerThreshold) { gw.breakerUntil = Date.now() + gw.breakerMs; gw.failures = 0; }
+    },
+    async _gateway(query, variables, accessToken, opts) {
+        const mutation = this._gwIsMutation(query);
+        const spaced = mutation || this._gwIsSearch(query);
+        const sleep = (opts && opts.sleep) || (ms => this._gwSleep(ms));
+        const key = mutation ? null : JSON.stringify([query, variables || {}, accessToken || '']);
+        if (key && this._gw.inflight.has(key)) return this._gw.inflight.get(key);
+        const run = (async () => {
+            const maxAttempts = mutation ? 1 : 3;
+            let lastErr = null;
+            for (let attempt = 0; attempt < maxAttempts; attempt++) {
+                if (attempt > 0) await sleep(lastErr && lastErr._retryMs != null ? lastErr._retryMs : [1000, 2000][attempt - 1]);
+                await this._gwWaitTurn(spaced);
+                let res;
+                try {
+                    const headers = { 'Content-Type': 'application/json', 'Accept': 'application/json' };
+                    if (accessToken) headers.Authorization = 'Bearer ' + accessToken;
+                    res = await fetch(this.ENDPOINT, { method: 'POST', headers, body: JSON.stringify({ query, variables: variables || {} }), signal: AbortSignal.timeout(this._gw.timeoutMs) });
+                } catch (e) {
+                    if (attempt + 1 >= maxAttempts) this._gwNoteFailure();
+                    lastErr = e; lastErr._retryMs = null;
+                    if (attempt + 1 < maxAttempts) continue;
+                    throw e;
+                }
+                if (res.status === 429) {
+                    const ra = parseInt(res.headers && res.headers.get ? (res.headers.get('Retry-After') || '') : '', 10);
+                    const blockMs = Math.min(Math.max(isNaN(ra) ? 2000 : ra * 1000, 0), this._gw.maxBlockMs);
+                    this._gw.blockedUntil = Date.now() + blockMs;
+                    const err = new Error('AniList 429'); err.status = 429; err._retryMs = blockMs; lastErr = err;
+                    if (attempt + 1 < maxAttempts) continue;
+                    throw err;
+                }
+                if (res.status >= 500) { if (attempt + 1 >= maxAttempts) this._gwNoteFailure(); } else this._gw.failures = 0;
+                if (!res.ok) {
+                    let detail = '';
+                    try { const j = await res.json(); if (j && j.errors && j.errors[0]) detail = ': ' + j.errors[0].message; } catch (e) {}
+                    const err = new Error('AniList ' + res.status + detail); err.status = res.status; err._retryMs = null; lastErr = err;
+                    if (res.status >= 500 && attempt + 1 < maxAttempts) continue;
+                    throw err;
+                }
+                const json = await res.json();
+                if (json.errors) throw new Error('AniList: ' + ((json.errors[0] && json.errors[0].message) || 'query error'));
+                return json.data;
+            }
+            throw lastErr || new Error('AniList request failed');
+        })();
+        if (key) {
+            this._gw.inflight.set(key, run);
+            run.then(() => this._gw.inflight.delete(key), () => this._gw.inflight.delete(key));
+        }
+        return run;
+    },
+    async _post(query, variables) { return this._gateway(query, variables, null); },
 
     async _page(mediaArgs, variables, perPage, page) {
         const decl = variables && variables.decl ? ', ' + variables.decl : '';
@@ -335,8 +386,26 @@ const AniList = {
         return media.map(m => this.mapMedia(m));
     },
 
+    /* Hydrated-title TTL is status-aware: airing titles change
+       weekly (next episode/score/total), finished titles are
+       stable. Legacy TrackStore rows without ttl use this too. */
+    titleTtlMs(media) {
+        if (!media) return 24 * 60 * 60 * 1000;
+        if (media.status === 'RELEASING' || media.nextEp || media.nextRelease) return 6 * 60 * 60 * 1000;
+        if (media.status === 'NOT_YET_RELEASED') return 24 * 60 * 60 * 1000;
+        if (media.status === 'FINISHED' || media.status === 'CANCELLED') return 7 * 24 * 60 * 60 * 1000;
+        return 24 * 60 * 60 * 1000;
+    },
+
+    _hydratedTitleFresh(row) {
+        if (!row || !row.media || !row.fetchedAt) return false;
+        const ttl = Number(row.ttl) || this.titleTtlMs(row.media);
+        if (row.media.nextRelease && new Date(row.media.nextRelease).getTime() <= Date.now()) return false;
+        return Date.now() - row.fetchedAt < ttl;
+    },
+
     /* Batch-hydrate MAL IDs into full GAnime titles (50 a page).
-       TRACKSTORE-FIRST: fresh cached titles (< 7 days) are returned
+       TRACKSTORE-FIRST: fresh cached titles (status-aware TTL) are returned
        with zero network; only missing or stale ids are fetched.
        Chunks run through a small pool (3 at a time): a ~600-title
        Simkl/MAL list used to pay 12-13 sequential round-trips, and
@@ -354,14 +423,13 @@ const AniList = {
         if (!clean.length) return { byMal: {}, pending: [] };
         const sleep = (opts && opts.sleep) || (ms => new Promise(r => setTimeout(r, ms)));
         const BACKOFF = [1000, 2000, 4000];
-        const FRESH_MS = 7 * 24 * 3600 * 1000;
         const byMal = {};
         const toFetch = [];
         const hasStore = (typeof TrackStore !== 'undefined') && TrackStore && TrackStore.getTitleByMalId;
         for (const id of clean) {
             let row = null;
             if (hasStore) { try { row = await TrackStore.getTitleByMalId(id); } catch (e) {} }
-            if (row && row.media && (Date.now() - (row.fetchedAt || 0)) < FRESH_MS) byMal[id] = row.media;
+            if (this._hydratedTitleFresh(row)) byMal[id] = row.media;
             else toFetch.push(id);
         }
         if (!toFetch.length) return { byMal, pending: [] };
@@ -373,33 +441,10 @@ const AniList = {
                     media(type: ANIME, idMal_in: $ids) { ${this.FIELDS} }
                 }
             }`;
-            let lastErr = null;
-            for (let attempt = 0; attempt < 3; attempt++) {
-                if (attempt > 0) {
-                    const delay = (lastErr && lastErr.retryAfter != null) ? lastErr.retryAfter * 1000 : BACKOFF[attempt - 1];
-                    await sleep(delay);
-                }
-                try {
-                    const res = await fetch(this.ENDPOINT, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-                        body: JSON.stringify({ query, variables: { ids: chunk } })
-                    });
-                    if (res.ok) {
-                        const json = await res.json();
-                        if (json.errors) return null; // bad query — retrying won't help
-                        return ((json.data && json.data.Page && json.data.Page.media) || []).map(m => this.mapMedia(m));
-                    }
-                    const ra = parseInt(res.headers && res.headers.get ? (res.headers.get('Retry-After') || '') : '', 10);
-                    const retryable = res.status === 429 || res.status >= 500;
-                    lastErr = { retryable, retryAfter: isNaN(ra) ? null : ra, status: res.status };
-                    if (!retryable) return null;
-                } catch (e) {
-                    // Network throw (including a CORS-less 429) — retryable.
-                    lastErr = { retryable: true, retryAfter: null };
-                }
-            }
-            return null;
+            try {
+                const data = await this._gateway(query, { ids: chunk }, null, { sleep });
+                return ((data && data.Page && data.Page.media) || []).map(m => this.mapMedia(m));
+            } catch (e) { return null; }
         };
         const results = new Array(chunks.length);
         let next = 0;
@@ -431,11 +476,10 @@ const AniList = {
         const out = {};
         const hasStore = (typeof TrackStore !== 'undefined') && TrackStore && TrackStore.getTitleByMalId;
         if (!hasStore || !clean.length) return out;
-        const FRESH_MS = 7 * 24 * 3600 * 1000;
         for (const id of clean) {
             let row = null;
             try { row = await TrackStore.getTitleByMalId(id); } catch (e) {}
-            if (row && row.media && (Date.now() - (row.fetchedAt || 0)) < FRESH_MS) out[id] = row.media;
+            if (this._hydratedTitleFresh(row)) out[id] = row.media;
         }
         return out;
     },
@@ -469,9 +513,10 @@ const AniList = {
        (that endpoint has no CORS and refresh tokens don't exist
        on AniList). Verified against docs.anilist.co/guide/auth
        on 2026-10-23. */
-    authorizeUrl(clientId) {
+    authorizeUrl(clientId, state) {
         return 'https://anilist.co/api/v2/oauth/authorize?client_id=' +
-            encodeURIComponent(String(clientId || '').trim()) + '&response_type=token';
+            encodeURIComponent(String(clientId || '').trim()) + '&response_type=token' +
+            (state ? '&state=' + encodeURIComponent(state) : '');
     },
 
     /* Accept the bare JWT, or a full pasted redirect URL whose
@@ -490,35 +535,7 @@ const AniList = {
         return { accessToken: clean, user };
     },
 
-    async _postAuth(query, variables, accessToken) {
-        let res = null;
-        for (let attempt = 0; attempt < 2; attempt++) {
-            res = await fetch(this.ENDPOINT, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json', 'Accept': 'application/json',
-                    'Authorization': 'Bearer ' + accessToken
-                },
-                body: JSON.stringify({ query, variables: variables || {} })
-            });
-            if (res.status !== 429 || attempt === 1) break;
-            const ra = parseInt(res.headers && res.headers.get ? (res.headers.get('Retry-After') || '') : '', 10);
-            await new Promise(r => setTimeout(r, (isNaN(ra) ? 2 : ra) * 1000));
-        }
-        if (!res.ok) {
-            let detail = '';
-            try {
-                const errJson = await res.json();
-                if (errJson && errJson.errors && errJson.errors[0]) detail = ': ' + errJson.errors[0].message;
-            } catch (e) { /* ignore */ }
-            const err = new Error('AniList ' + res.status + detail);
-            err.status = res.status;
-            throw err;
-        }
-        const json = await res.json();
-        if (json.errors) throw new Error('AniList: ' + (json.errors[0] && json.errors[0].message || 'query error'));
-        return json.data;
-    },
+    async _postAuth(query, variables, accessToken) { return this._gateway(query, variables, accessToken); },
 
     async viewer(accessToken) {
         const data = await this._postAuth('query { Viewer { id name avatar { large } } }', {}, accessToken);
@@ -600,7 +617,8 @@ const AniList = {
            (8.5 -> 85). A bare Float score would follow the profile
            scale instead — 8.5 on a 100-point profile saves as 8.5. */
         if (typeof ex.score === 'number' && ex.score >= 0) { decls.push('$scoreRaw: Int'); args.push('scoreRaw: $scoreRaw'); vars.scoreRaw = Math.round(ex.score * 10); }
-        if (ex.notes) { decls.push('$notes: String'); args.push('notes: $notes'); vars.notes = ex.notes; }
+        /* Empty string is an explicit clear; null/undefined omits. */
+        if (typeof ex.notes === 'string') { decls.push('$notes: String'); args.push('notes: $notes'); vars.notes = ex.notes; }
         if (ex.startedAt) { decls.push('$startedAt: FuzzyDateInput'); args.push('startedAt: $startedAt'); vars.startedAt = ex.startedAt; }
         if (ex.completedAt) { decls.push('$completedAt: FuzzyDateInput'); args.push('completedAt: $completedAt'); vars.completedAt = ex.completedAt; }
         const query = `mutation (${decls.join(', ')}) {
@@ -620,14 +638,14 @@ const Trackers = {
     SIMKL_API: 'https://api.simkl.com',
 
     async simklStartPin(clientId) {
-        const r = await fetch(this.SIMKL_API + '/oauth/pin?client_id=' + encodeURIComponent(clientId), { method: 'POST' });
+        const r = await fetch(this.SIMKL_API + '/oauth/pin?client_id=' + encodeURIComponent(clientId), { method: 'POST', signal: AbortSignal.timeout(12000) });
         const j = await r.json().catch(() => null);
         if (!r.ok || !j || !j.user_code) throw new Error('Simkl did not return a PIN — check your Client ID.');
         return j;
     },
 
     async simklCheckPin(clientId, userCode) {
-        const r = await fetch(this.SIMKL_API + '/oauth/pin/' + encodeURIComponent(userCode) + '?client_id=' + encodeURIComponent(clientId));
+        const r = await fetch(this.SIMKL_API + '/oauth/pin/' + encodeURIComponent(userCode) + '?client_id=' + encodeURIComponent(clientId), { signal: AbortSignal.timeout(12000) });
         const j = await r.json().catch(() => null);
         if (j && j.result === 'OK' && j.access_token) return j.access_token;
         return null;
@@ -646,7 +664,7 @@ const Trackers = {
         const headers = { 'Authorization': 'Bearer ' + opts.token };
         if (opts.clientId) headers['simkl-api-key'] = opts.clientId;
         if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
-        const r = await fetch(url, { method: opts.method || 'GET', headers: headers, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined });
+        const r = await fetch(url, { method: opts.method || 'GET', headers: headers, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined, signal: AbortSignal.timeout(12000) });
         const data = (r && typeof r.json === 'function') ? await r.json().catch(() => ({})) : {};
         if (!r.ok) {
             const err = new Error('Simkl request failed (' + r.status + ') - ' + (data.error || 'error') + ': ' + (data.message || ''));
@@ -839,7 +857,7 @@ const Trackers = {
        entirely. One call means that can't happen. A status-only
        change sends history with status and no seasons. Failures
        throw so the editor reports them instead of a false ✓. */
-    async simklSaveProgress(clientId, token, t, progress, status) {
+    async simklSaveProgress(clientId, token, t, progress, status, extra) {
         const ids = {};
         if (t.malId) ids.mal = t.malId;
         if (t.anilistId) ids.anilist = t.anilistId;
@@ -856,7 +874,14 @@ const Trackers = {
             for (let i = 1; i <= progress; i++) episodes.push({ number: i });
             show.seasons = [{ number: 1, episodes }];
         }
-        if (!show.status && !show.seasons) return; // nothing to send
+        /* Tracking editor extras ride the same history call:
+           rating (1–10) and memo {text, is_private} are per-item
+           fields on /sync/history. Only set when the caller
+           passes them (editor sends touched fields only). */
+        const ex = extra || {};
+        if (typeof ex.rating === 'number' && ex.rating >= 1 && ex.rating <= 10) show.rating = Math.round(ex.rating);
+        if (ex.memo && typeof ex.memo.text === 'string') show.memo = { text: ex.memo.text.slice(0, 140), is_private: !!ex.memo.is_private };
+        if (!show.status && !show.seasons && !show.rating && !show.memo) return; // nothing to send
         /* Simkl Phase 4: saves go through the write queue
            (serialised, batched, rate-limit aware) instead of
            firing straight at the API. The promise resolves
@@ -865,6 +890,23 @@ const Trackers = {
         return new Promise((resolve, reject) => {
             this._simklEnqueueWrite({ clientId: clientId, token: token, show: show, resolve: resolve, reject: reject });
         });
+    },
+
+    /* Explicit unmark propagation: /sync/history only ADDS
+       watched episodes, so lowering needs the remove endpoint
+       with the exact episode range above the new progress.
+       Goes through _simklFetch directly (not the write queue):
+       a remove must not batch-merge with history adds for the
+       same title, and callers await it before any status save. */
+    async simklRemoveProgress(clientId, token, t, fromEp, toEp) {
+        const ids = {};
+        if (t.malId) ids.mal = t.malId;
+        if (t.anilistId) ids.anilist = t.anilistId;
+        const episodes = [];
+        for (let i = Math.max(1, fromEp); i <= toEp; i++) episodes.push({ number: i });
+        if (!episodes.length) return;
+        const show = { title: t.title, ids, seasons: [{ number: 1, episodes }] };
+        return this._simklFetch('/sync/history/remove', { clientId: clientId, token: token, method: 'POST', body: { shows: [show] } });
     },
 
     /* Simkl Phase 4: the write queue. Rapid marks used to

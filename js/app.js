@@ -38,6 +38,7 @@ const App = {
            pushes that failed in an earlier session and retries
            them. Fire-and-forget, never blocks boot. */
         try { Tracker.startOutboxWorker(); } catch (e) {}
+        this.bindMultiTab();
         this.bindTouchLongPress();
         this.bindHoverDismiss();
         this.bindRailWheel();
@@ -123,15 +124,89 @@ const App = {
         };
         let seen = false;
         try { seen = !!sessionStorage.getItem('ganime_splash_played'); } catch (e) {}
-        if (seen) {
+        /* P2: no forced 2.5s splash. Repeat visit in tab skips
+           (existing), reduced-motion skips, first visit gets a
+           ~600ms brand beat max then proceeds regardless of
+           boot-sync (proceed itself caps that wait). */
+        let reducedMotion = false;
+        try { reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
+        if (seen || reducedMotion) {
             proceed();
         } else {
             try { sessionStorage.setItem('ganime_splash_played', '1'); } catch (e) {}
             setTimeout(() => {
                 splash.classList.add('splash-fading');
-                setTimeout(proceed, 520);
-            }, 1950);
+                setTimeout(proceed, 150);
+            }, 450);
         }
+    },
+
+    /* Multi-tab invalidation (Phase 5 item 14): another tab
+       changed a shared store — re-read localStorage (already
+       updated by the other tab) and refresh the affected UI in
+       place. Scope-aware: only this account owner's profile
+       list and the ACTIVE profile's stores trigger a refresh;
+       another profile's watched/settings change is ignored
+       until that profile is opened. This handler NEVER writes
+       storage, so two tabs cannot bounce invalidations forever,
+       and it never reloads the page. While the player overlay
+       is open, home/library refresh behind it is safe, but
+       details/settings re-renders are skipped so playback and
+       any open form are never disturbed. */
+    bindMultiTab() {
+        if (this._multiTabBound) return;
+        this._multiTabBound = true;
+        try {
+            if (typeof Storage !== 'undefined' && Storage.onExternalChange) {
+                Storage.onExternalChange(changes => this._onExternalChange(changes));
+            }
+        } catch (e) {}
+    },
+
+    _onExternalChange(changes) {
+        try {
+            const owner = Storage._ownerSuffix();
+            const activePid = Storage.getActiveProfileId();
+            let profilesChanged = false, activeChanged = false, storeChanged = false, authChanged = false;
+            (changes || []).forEach(c => {
+                if (!c) return;
+                if (c.kind === 'all') { profilesChanged = true; storeChanged = true; return; }
+                if (c.kind === 'auth') { authChanged = true; return; }
+                if (c.kind === 'profiles' && c.owner === owner) profilesChanged = true;
+                else if (c.kind === 'active' && c.owner === owner) activeChanged = true;
+                else if (c.kind === 'epdesign') storeChanged = true;
+                else if (c.pid && activePid && String(c.pid) === String(activePid)) storeChanged = true;
+                else if (c.pid && !activePid) storeChanged = true;
+            });
+            if (!profilesChanged && !activeChanged && !storeChanged && !authChanged) return;
+            if (authChanged) {
+                /* Sign-in/out in another tab: refresh profile UI;
+                   the gate/picker decision itself stays with the
+                   user in this tab (no forced navigation). */
+                try { this.renderProfiles(); } catch (e) {}
+                return;
+            }
+            const profiles = Storage.getProfiles() || [];
+            const activeGone = activePid && profiles.length && !profiles.some(p => String(p.id) === String(activePid));
+            try { this.applyTheme(); } catch (e) {}
+            try { this.renderProfiles(); } catch (e) {}
+            if (!this.shellLaunched) return;
+            if (activeGone) { try { this.showProfilePicker(); } catch (e) {} return; }
+            try { this.renderTopBar(); } catch (e) {}
+            try { this.renderProfileHeader(); } catch (e) {}
+            try { this.renderHome(); } catch (e) {}
+            const playerOpen = (() => {
+                try {
+                    const ov = document.getElementById('playerOverlay');
+                    return !!(ov && !ov.classList.contains('hidden') && ov.offsetParent !== null);
+                } catch (e) { return false; }
+            })();
+            if (playerOpen) return;
+            if (this.currentScreen === 'screen-library') { try { this.renderLibrary(); } catch (e) {} }
+            if (this.currentScreen === 'screen-details' && this.currentTitleId) { try { this.renderDetails(); } catch (e) {} }
+            if (this.currentScreen === 'screen-profile' || this.settingsPage) { try { this.renderSettings(); } catch (e) {} }
+            try { this.renderCalendar(); } catch (e) {}
+        } catch (e) {}
     },
 
     /* Hover panel dismissal: #hoverPanel is position:fixed and
@@ -210,13 +285,14 @@ const App = {
         const entry = Storage.getLocalEntry(id);
         this.openModal(`
             <h3 class="modal-title">${this._escEp(t.title)}</h3>
-            <button class="btn-primary" onclick="App.closeModal(); App.openDetails('${id}')">Open Details</button>
-            ${['Watching', 'Plan to Watch', 'Completed'].map(s => `<button class="btn-secondary" onclick="App.closeModal(); Storage.setLocalStatus('${id}', '${s}', App.titleMeta(App.titleById('${id}'))); if (App.currentScreen === 'screen-library') App.renderLibrary();">${entry && entry.status === s ? '✓ ' : ''}${s}</button>`).join('')}
+            <button class="btn-primary" onclick="App.closeModal(); App.openDetails('${this._sid(id)}')">Open Details</button>
+            ${['Watching', 'Plan to Watch', 'Completed'].map(s => `<button class="btn-secondary" onclick="App.closeModal(); Storage.setLocalStatus('${this._sid(id)}', '${s}', App.titleMeta(App.titleById('${this._sid(id)}'))); if (App.currentScreen === 'screen-library') App.renderLibrary();">${entry && entry.status === s ? '✓ ' : ''}${s}</button>`).join('')}
             <button class="btn-secondary" onclick="App.closeModal()">Close</button>
         `);
     },
 
     showGate() {
+        try { if (typeof Tracker !== 'undefined' && Tracker._scopeClosed) Tracker._scopeClosed(); } catch (e) {}
         this._clearAuthPassword();
         Storage.clearActiveProfileId();
         localStorage.removeItem('ganime_last_route');
@@ -232,6 +308,7 @@ const App = {
     },
 
     showProfilePicker() {
+        try { if (typeof Tracker !== 'undefined' && Tracker._scopeClosed) Tracker._scopeClosed(); } catch (e) {}
         /* No profiles yet = create-first (2026-10-23 ruling):
            there is no default profile to fall back to, so the
            picker is skipped straight to Add Profile. */
@@ -398,7 +475,7 @@ const App = {
 
     profileAvatarHTML(profile, cls) {
         cls = cls || '';
-        if (profile && profile.avatarUrl && /^https?:\/\//i.test(String(profile.avatarUrl).trim())) {
+        if (profile && profile.avatarUrl && /^https:\/\//i.test(String(profile.avatarUrl).trim())) {
             return `<span class="profile-avatar ${cls}"><img src="${this.esc(profile.avatarUrl)}" alt=""></span>`;
         }
         const av = this.avatarOf(profile);
@@ -413,7 +490,7 @@ const App = {
         const limit = Config.PROFILE_LIMIT || 3;
         const atLimit = profiles.length >= limit;
         grid.innerHTML = profiles.map(p => `
-            <button class="profile-card" onclick="App.selectProfile('${p.id}')">
+            <button class="profile-card" onclick="App.selectProfile('${this._sid(p.id)}')">
                 ${this.profileAvatarHTML(p)}
                 <span class="profile-name">${this.esc(p.name)}</span>
                 ${p.isPrimary ? '<span class="primary-badge">PRIMARY</span>' : ''}
@@ -594,8 +671,8 @@ const App = {
             <div class="manage-row">
                 ${this.profileAvatarHTML(p, 'small')}
                 <span class="manage-name">${this.esc(p.name)}${p.isPrimary ? ' · PRIMARY' : ''}</span>
-                <button class="btn-mini" onclick="App.editProfile('${p.id}')">Edit</button>
-                ${profiles.length > 1 ? `<button class="btn-mini danger" onclick="App.deleteProfile('${p.id}')">Delete</button>` : ''}
+                <button class="btn-mini" onclick="App.editProfile('${this._sid(p.id)}')">Edit</button>
+                ${profiles.length > 1 ? `<button class="btn-mini danger" onclick="App.deleteProfile('${this._sid(p.id)}')">Delete</button>` : ''}
             </div>
         `).join('');
         this.openModal(`
@@ -687,7 +764,7 @@ const App = {
                 <h3 class="modal-title">Delete the primary profile?</h3>
                 <p class="text-secondary">${this.esc(sharers)} use${remaining.filter(p => p.usePrimaryAddons).length > 1 ? '' : 's'} the primary profile's addons. Deleting it will copy that addon list to ${this.esc(next.name)}, which will become the new primary — nothing will be lost.</p>
                 <div style="display:flex;gap:10px">
-                    <button class="btn-secondary" style="color:#f87171; border-color:rgba(248,113,113,0.3)" onclick="App.deleteProfileConfirmed('${id}')">Delete anyway</button>
+                    <button class="btn-secondary" style="color:#f87171; border-color:rgba(248,113,113,0.3)" onclick="App.deleteProfileConfirmed('${this._sid(id)}')">Delete anyway</button>
                     <button class="btn-secondary" onclick="App.openManageProfilesModal()">Cancel</button>
                 </div>
             `);
@@ -744,9 +821,13 @@ const App = {
         } else {
             Storage.saveProfiles(remaining);
         }
-        for (const key of ['ganime_settings_', 'ganime_addons_', 'ganime_watched_', 'ganime_locallib_', 'ganime_tracking_', 'ganime_mylist_']) {
+        for (const key of ['ganime_settings_', 'ganime_addons_', 'ganime_watched_', 'ganime_locallib_', 'ganime_tracking_', 'ganime_mylist_', 'ganime_resume_web_', 'ganime_unwatched_']) {
             localStorage.removeItem(key + id);
         }
+        /* Purge this profile's TrackStore rows + queued tracker
+           pushes (scoped by pid; other profiles untouched). */
+        try { if (typeof TrackStore !== 'undefined' && TrackStore.deleteProfileData) TrackStore.deleteProfileData(id, (typeof Tracker !== 'undefined' && Tracker._scope) ? Tracker._scope().uid : null).catch(() => {}); } catch (e) {}
+        try { if (typeof Tracker !== 'undefined' && Tracker.dropProfileOutbox) Tracker.dropProfileOutbox(id).catch(() => {}); } catch (e) {}
         /* Delete-done rule (2026-10-26 fix): a delete isn't done
            until its tombstone is in the cloud. Push right now
            instead of waiting for the 3s debounce — if it fails,
@@ -786,6 +867,7 @@ const App = {
 
     /* ---------- Shell + navigation ---------- */
     launchShell(toHome) {
+        try { if (typeof Tracker !== 'undefined' && Tracker._scopeOpened) Tracker._scopeOpened(); } catch (e) {}
         document.getElementById('appViewport').classList.remove('hidden');
         document.getElementById('floatingNav').classList.remove('hidden');
         this.applyTheme();
@@ -842,7 +924,7 @@ const App = {
         box.innerHTML = `
             <button class="tb-chip" onclick="App.tbToggle(event)">${this.profileAvatarHTML(profile, 'tb-avatar')}<span class="tb-chip-name">${this.esc(profile.name)}</span><span class="tb-caret">▾</span></button>
             <span class="tb-alts">${others.map(p => `
-                <button class="tb-alt" title="${this.esc(p.name)}" onclick="App.quickSwapProfile('${p.id}')">${this.profileAvatarHTML(p, 'tb-avatar')}<span class="tb-alt-name">${this.esc(p.name)}</span></button>`).join('')}
+                <button class="tb-alt" title="${this.esc(p.name)}" onclick="App.quickSwapProfile('${this._sid(p.id)}')">${this.profileAvatarHTML(p, 'tb-avatar')}<span class="tb-alt-name">${this.esc(p.name)}</span></button>`).join('')}
                 <button class="tb-alt tb-alt-all" title="All profiles" onclick="App.returnToProfilePicker()">⋯</button>
             </span>`;
     },
@@ -902,6 +984,7 @@ const App = {
         this.tbClose();
         if (id === Storage.getActiveProfileId()) return;
         Storage.setActiveProfileId(id);
+        try { if (typeof Tracker !== 'undefined' && Tracker._scopeOpened) Tracker._scopeOpened(); } catch (e) {}
         /* Swapping profiles is a fresh start, not a re-render of
            wherever you were: drop the old profile's tracker/page
            state and land on Home (his rule, same as tapping a
@@ -1015,13 +1098,13 @@ const App = {
                    fall back to the sample Frieren entry. Seed the
                    real title from the persisted route meta first,
                    then hydrate the full record in the background. */
-                this.titleCache[seedId] = {
+                this.cacheTitles([{
                     id: seedId, title: route.meta.title, poster: route.meta.poster || '',
                     cover: route.meta.cover || '', eps: route.meta.total || 0,
                     anilistId: route.meta.anilistId || parseInt(String(seedId).replace(/^a/, ''), 10) || null,
                     year: route.meta.year || '—', hue: route.meta.hue || 210,
                     type: route.meta.type || 'TV', score: '—', synopsis: '', genres: []
-                };
+                }], { fetchedAt: 0 });
                 if (/^a\d+$/.test(seedId)) {
                     AniList.byId(seedId).then(full => {
                         if (!full) return;
@@ -1051,6 +1134,10 @@ const App = {
     calFailed: false,       // last calendar fetch failed — tab visits retry, footer offers Retry
     calWeekOffset: 0,     // 0 = this week, -1 = last week, +1 = next week…
     calSelectedIdx: null, // 0 = Monday … 6 = Sunday (defaults to today)
+    _calWeekCache: {},    // week -> {fetchedAt, ttl, data:{week,pool}} (RAM SWR)
+    _calSeq: 0,           // sequence guard: only latest week fetch may paint/persist
+    _calLoadingSeq: 0,
+    _calLoadingWeek: '',
 
     /* Local-date key (YYYY-MM-DD) for calendar pools. Local,
        not UTC: an episode airing Monday night IST must not
@@ -1068,6 +1155,58 @@ const App = {
         monday.setDate(now.getDate() - ((now.getDay() + 6) % 7) + this.calWeekOffset * 7);
         monday.setHours(0, 0, 0, 0);
         return monday;
+    },
+
+    _calendarTtlMs() { return 30 * 60 * 1000; },
+
+    _normalizeCalendarSnapshot(saved, week) {
+        if (!saved || typeof saved !== 'object') return null;
+        const env = this._unwrapCacheEnvelope(saved, Number(saved.at) || 0, this._calendarTtlMs());
+        const data = env && env.data;
+        if (!data || data.week !== week || !data.pool || typeof data.pool !== 'object' || Array.isArray(data.pool)) return null;
+        return { fetchedAt: env.fetchedAt || 0, ttl: env.ttl || this._calendarTtlMs(), data: { week, pool: data.pool }, legacy: !!env.legacy };
+    },
+
+    _readCalendarSnapshot(week) {
+        const ram = this._normalizeCalendarSnapshot(this._calWeekCache[week], week);
+        if (ram) return ram;
+        try {
+            const snapshots = JSON.parse(localStorage.getItem('ganime_calendar_weeks') || '{}');
+            let saved = snapshots && typeof snapshots === 'object' ? snapshots[week] : null;
+            if (!saved) saved = JSON.parse(localStorage.getItem('ganime_cal_pool_v2') || 'null');
+            const snap = this._normalizeCalendarSnapshot(saved, week);
+            if (!snap) return null;
+            this._calWeekCache[week] = this._cacheEnvelope(snap.data, snap.ttl, snap.fetchedAt);
+            /* Legacy entries keep their original timestamp (or 0 =
+               stale) and are healed into the envelope shape; they
+               are shown instantly, then refreshed behind the UI. */
+            if (snap.legacy) this._persistCalendarSnapshot(week, snap.data.pool, snap.fetchedAt, snap.ttl);
+            return snap;
+        } catch (e) { return null; }
+    },
+
+    _persistCalendarSnapshot(week, pool, fetchedAt, ttl) {
+        const envelope = this._cacheEnvelope({ week, pool }, ttl || this._calendarTtlMs(), fetchedAt);
+        this._calWeekCache[week] = envelope;
+        let weeks = {};
+        try {
+            const parsed = JSON.parse(localStorage.getItem('ganime_calendar_weeks') || '{}');
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) weeks = parsed;
+        } catch (e) {}
+        weeks[week] = envelope;
+        const entries = Object.entries(weeks).map(([key, value]) => {
+            const snap = this._normalizeCalendarSnapshot(value, key);
+            return snap ? [key, this._cacheEnvelope(snap.data, snap.ttl, snap.fetchedAt)] : null;
+        }).filter(Boolean).sort((a, b) => (b[1].fetchedAt || 0) - (a[1].fetchedAt || 0));
+        let kept = entries.slice(0, 5);
+        const encode = list => JSON.stringify(Object.fromEntries(list));
+        while (kept.length > 1 && encode(kept).length > 768 * 1024) kept.pop();
+        this._storageSetWithEviction(localStorage, 'ganime_calendar_weeks', () => encode(kept), () => {
+            try { localStorage.removeItem('ganime_cal_pool_v2'); } catch (e) {}
+            kept = kept.slice(0, Math.max(1, Math.ceil(kept.length / 2)));
+        });
+        const keepKeys = new Set(kept.map(([key]) => key));
+        Object.keys(this._calWeekCache).forEach(key => { if (!keepKeys.has(key) && key !== week) delete this._calWeekCache[key]; });
     },
 
     renderCalendar() {
@@ -1088,16 +1227,13 @@ const App = {
         const week = this._calDateKey(monday);
         if (this._calPoolWeek !== week) this.calPool = null;
         if (!this.calPool) {
-            try {
-                const snapshots = JSON.parse(localStorage.getItem('ganime_calendar_weeks') || '{}');
-                const saved = snapshots[week] || JSON.parse(localStorage.getItem('ganime_cal_pool_v2') || 'null');
-                if (saved?.week === week && saved.pool && typeof saved.pool === 'object') {
-                    this.calPool = saved.pool;
-                    this._calPoolWeek = week;
-                    this._calPoolAt = saved.at || 0;
-                    this._calStale = Date.now() - this._calPoolAt > 30 * 60 * 1000;
-                }
-            } catch (e) { /* A cached schedule is optional. */ }
+            const saved = this._readCalendarSnapshot(week);
+            if (saved) {
+                this.calPool = saved.data.pool;
+                this._calPoolWeek = week;
+                this._calPoolAt = saved.fetchedAt || 0;
+                this._calStale = !this._calPoolAt || Date.now() - this._calPoolAt > (saved.ttl || this._calendarTtlMs());
+            }
         }
         /* Calendar fix (2026-10-28): staleness is re-checked on
            every render, not just at cache-load time. Before,
@@ -1107,7 +1243,7 @@ const App = {
            after one failure the calendar never tried AniList
            again. Now a >30min pool re-arms _calStale here,
            and only a successful fetch clears it. */
-        if (this.calPool && this._calPoolAt && Date.now() - this._calPoolAt > 30 * 60 * 1000) this._calStale = true;
+        if (this.calPool && (!this._calPoolAt || Date.now() - this._calPoolAt > this._calendarTtlMs())) this._calStale = true;
         const pool = this.calPool || {};
         const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -1138,9 +1274,9 @@ const App = {
             rows = skelRow + skelRow + skelRow + skelRow;
         } else if (entries.length) {
             rows = entries.map(e => `
-            <div class="cal2-row" ${e.id ? `onclick="App.openDetails('${e.id}')"` : ''}>
-                <div class="cal2-thumb" ${e.id ? `onmouseenter="App.hoverIn(this,'${e.id}')" onmouseleave="App.hoverOut()"` : ''}
-                    style="background:linear-gradient(150deg, hsl(${e.hue} 65% 42%), hsl(${e.hue + 40} 70% 26%))">${this._safeImgUrl(e.poster) ? `<img class="cal-poster-img" src="${this._safeImgUrl(e.poster)}" alt="" loading="lazy">` : `<span>${e.name.charAt(0)}</span>`}</div>
+            <div class="cal2-row" ${e.id ? `onclick="App.openDetails('${this._sid(e.id)}')"` : ''}>
+                <div class="cal2-thumb" ${e.id ? `onmouseenter="App.hoverIn(this,'${this._sid(e.id)}')" onmouseleave="App.hoverOut()"` : ''}
+                    style="background:linear-gradient(150deg, hsl(${e.hue} 65% 42%), hsl(${e.hue + 40} 70% 26%))">${this._safeImgUrl(e.poster) ? `<img class="cal-poster-img" src="${this._safeImgUrl(e.poster)}" alt="" loading="lazy">` : `<span>${this.esc(String(e.name||'?').charAt(0))}</span>`}</div>
                 <div class="cal2-info">
                     <div class="cal2-title">${this.esc(e.name)}</div>
                     <div class="cal2-sub">${this.esc(e.sub)}</div>
@@ -1177,6 +1313,9 @@ const App = {
 
     calNav(dir) {
         this.calWeekOffset += dir;
+        this._calSeq++;
+        this.calLoading = false;
+        this.calFailed = false;
         this.renderCalendar();
     },
 
@@ -1188,17 +1327,26 @@ const App = {
     calToday() {
         this.calWeekOffset = 0;
         this.calSelectedIdx = (new Date().getDay() + 6) % 7;
+        this._calSeq++;
+        this.calLoading = false;
+        this.calFailed = false;
         this.renderCalendar();
     },
 
     retryCalendar() {
         this.calFailed = false;
+        this._calSeq++;
+        this.calLoading = false;
         this.renderCalendar();
     },
 
     async loadLiveCalendar() {
-        if (this.calLoading) return;
         const monday = this._calWeekMonday();
+        const week = this._calDateKey(monday);
+        if (this.calLoading && this._calLoadingWeek === week) return;
+        const seq = ++this._calSeq;
+        this._calLoadingSeq = seq;
+        this._calLoadingWeek = week;
         this.calLoading = true;
         try {
             /* Rebuild (2026-10-28): fetch the SHOWN week's actual
@@ -1211,7 +1359,7 @@ const App = {
             followingMonday.setDate(monday.getDate() + 7);
             const endSec = followingMonday.getTime() / 1000;
             const rows = await AniList.weekSchedules(startSec, endSec);
-            if (this._calDateKey(monday) !== this._calDateKey(this._calWeekMonday())) return;
+            if (seq !== this._calSeq || week !== this._calDateKey(this._calWeekMonday())) return;
             this.cacheTitles(rows.map(r => r.media));
             const grouped = {};
             rows.forEach(r => {
@@ -1242,15 +1390,12 @@ const App = {
                the calendar never retried AniList again. */
             this._calPoolAt = Date.now();
             this._calStale = false;
-            this._calPoolWeek = this._calDateKey(monday);
-            try {
-                const weeks = JSON.parse(localStorage.getItem('ganime_calendar_weeks') || '{}');
-                weeks[this._calPoolWeek] = { week: this._calPoolWeek, at: this._calPoolAt, pool: grouped };
-                const recent = Object.values(weeks).sort((a, b) => b.at - a.at).slice(0, 5);
-                localStorage.setItem('ganime_calendar_weeks', JSON.stringify(Object.fromEntries(recent.map(w => [w.week, w]))));
-            } catch (e) { /* Keep the schedule in memory if storage is full. */ }
+            this._calPoolWeek = week;
+            if (Object.keys(grouped).length) this._persistCalendarSnapshot(week, grouped, this._calPoolAt, this._calendarTtlMs());
+            else this._calWeekCache[week] = this._cacheEnvelope({ week, pool: grouped }, this._calendarTtlMs(), this._calPoolAt);
             this.renderCalendar();
         } catch (e) {
+            if (seq !== this._calSeq || week !== this._calDateKey(this._calWeekMonday())) return;
             /* No pool -> skeletons give way to the error text +
                Retry; a cached pool stays on screen untouched and
                the next tab visit retries automatically (the
@@ -1259,8 +1404,11 @@ const App = {
             this.calFailed = true;
             this.renderCalendar();
         } finally {
-            this.calLoading = false;
-            if (this._calDateKey(monday) !== this._calDateKey(this._calWeekMonday())) this.renderCalendar();
+            if (this._calLoadingSeq === seq) {
+                this.calLoading = false;
+                this._calLoadingWeek = '';
+            }
+            if (seq === this._calSeq && week !== this._calDateKey(this._calWeekMonday())) this.renderCalendar();
         }
     },
 
@@ -1326,50 +1474,281 @@ const App = {
     currentTitleId: null,
 
     titleCache: {},
+    _titleCacheMeta: {}, // id -> {fetchedAt, ttl, lastAccess, bytes, richness}
+    _titleAccessSeq: 0,
+    _titlePersistTimer: null,
+    _ensureTitleInFlight: {},
     heroList: null,      // live hero titles (AniList); null = sample fallback
     liveRails: null,     // live rails (AniList); null = not loaded yet
     homeLiveFailed: false, // true only after a fetch round produced nothing
     homeRefreshFailed: false, // a background refresh failed while old rails stay on screen
     _homeFetching: false, // in-flight guard (lastHomeFetch stamps only on success now)
 
-    cacheTitles(list) {
-        (list || []).forEach(t => { if (t && t.id) this.titleCache[t.id] = t; });
+    /* ---------- Cache envelopes / TTL / LRU (item 12) ----------
+       Persisted caches use {v, fetchedAt, ttl, data}. Legacy
+       shapes are read with their old timestamp when one exists,
+       otherwise fetchedAt=0 (stale), shown instantly where SWR
+       applies, and rewritten in envelope form. */
+    _cacheEnvelope(data, ttl, fetchedAt) {
+        return { v: 2, fetchedAt: Number(fetchedAt) || 0, ttl: Number(ttl) || 0, data };
+    },
+
+    _unwrapCacheEnvelope(value, legacyFetchedAt, legacyTtl) {
+        if (!value || typeof value !== 'object') return null;
+        if (Object.prototype.hasOwnProperty.call(value, 'data') &&
+            (Object.prototype.hasOwnProperty.call(value, 'fetchedAt') || Object.prototype.hasOwnProperty.call(value, 'ttl'))) {
+            return { data: value.data, fetchedAt: Number(value.fetchedAt) || 0, ttl: Number(value.ttl) || 0, legacy: false };
+        }
+        return { data: value, fetchedAt: Number(legacyFetchedAt) || 0, ttl: Number(legacyTtl) || 0, legacy: true };
+    },
+
+    _isQuotaError(e) {
+        return !!e && (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' || e.code === 22 || e.code === 1014);
+    },
+
+    /* Quota-safe storage write: evict disposable cache once and
+       retry once. Never throws into UI/render paths. */
+    _storageSetWithEviction(storage, key, value, evict) {
+        const payload = () => (typeof value === 'function' ? value() : value);
+        try { storage.setItem(key, payload()); return true; } catch (e) {
+            if (!this._isQuotaError(e)) return false;
+        }
+        try { if (evict) evict(); } catch (e) {}
+        try { storage.setItem(key, payload()); return true; } catch (e) { return false; }
+    },
+
+    _evictDisposableLocalCaches(exceptKey) {
+        try { localStorage.removeItem('ganime_cal_pool_v2'); } catch (e) {}
+        if (exceptKey !== 'ganime_calendar_weeks') {
+            try {
+                const weeks = JSON.parse(localStorage.getItem('ganime_calendar_weeks') || '{}');
+                const entries = Object.entries(weeks || {}).sort((a, b) =>
+                    ((b[1] && (b[1].fetchedAt || b[1].at)) || 0) - ((a[1] && (a[1].fetchedAt || a[1].at)) || 0));
+                localStorage.setItem('ganime_calendar_weeks', JSON.stringify(Object.fromEntries(entries.slice(0, 1))));
+            } catch (e) { try { localStorage.removeItem('ganime_calendar_weeks'); } catch (e2) {} }
+        }
+        if (exceptKey !== 'ganime_home_snapshot') {
+            try { localStorage.removeItem('ganime_home_snapshot'); } catch (e) {}
+        }
+    },
+
+    _titleMeaningful(v) {
+        if (v === null || v === undefined || v === '' || v === 0 || v === '—' || v === 'Loading…') return false;
+        if (Array.isArray(v)) return v.length > 0;
+        return true;
+    },
+
+    _titleRichness(t) {
+        if (!t || t.isPlaceholder) return 0;
+        const weights = { malId: 2, anilistId: 2, poster: 2, cover: 1, posterXL: 1, synopsis: 2,
+            genres: 1, studio: 1, trailerId: 1, nextEp: 1, nextRelease: 1, score: 1, scorePct: 1,
+            year: 1, eps: 1, status: 1, format: 1, season: 1, duration: 1, titleRomaji: 1 };
+        return Object.entries(weights).reduce((sum, [k, w]) => sum + (this._titleMeaningful(t[k]) ? w : 0), 0);
+    },
+
+    _mergeTitle(oldTitle, incoming) {
+        if (!oldTitle) return incoming;
+        if (!incoming) return oldTitle;
+        if (oldTitle.isPlaceholder && !incoming.isPlaceholder) return incoming;
+        if (incoming.isPlaceholder && !oldTitle.isPlaceholder) return oldTitle;
+        const incomingRichness = this._titleRichness(incoming);
+        const oldRichness = this._titleRichness(oldTitle);
+        const merged = Object.assign({}, oldTitle);
+        Object.entries(incoming).forEach(([k, v]) => {
+            if (!this._titleMeaningful(v)) return;
+            /* A thin seed (CW/library/collection meta) may fill
+               gaps, but must never overwrite richer AniList data.
+               Equally rich/newer records update dynamic fields. */
+            if (incomingRichness >= oldRichness || !this._titleMeaningful(merged[k])) merged[k] = v;
+        });
+        if (!merged.isPlaceholder && incoming.isPlaceholder) delete merged.isPlaceholder;
+        return merged;
+    },
+
+    _titleTtlMs(t) {
+        if (!t || t.isPlaceholder || this._titleRichness(t) < 6) return 0;
+        if (t.status === 'RELEASING' || t.nextEp || t.nextRelease) return 6 * 60 * 60 * 1000;
+        if (t.status === 'NOT_YET_RELEASED') return 24 * 60 * 60 * 1000;
+        if (t.status === 'FINISHED' || t.status === 'CANCELLED') return 7 * 24 * 60 * 60 * 1000;
+        return 24 * 60 * 60 * 1000;
+    },
+
+    _titleIsStale(t, now) {
+        if (!t || t.isPlaceholder || this._titleRichness(t) < 6) return true;
+        const meta = this._titleCacheMeta[t.id];
+        if (!meta || !meta.fetchedAt || !meta.ttl) return true;
+        const at = now || Date.now();
+        if (t.nextRelease && new Date(t.nextRelease).getTime() <= at) return true;
+        return at - meta.fetchedAt > meta.ttl;
+    },
+
+    _titleBytes(t) {
+        try { return JSON.stringify(t).length * 2; } catch (e) { return 2048; }
+    },
+
+    _touchTitle(id) {
+        const meta = this._titleCacheMeta[id];
+        if (meta) {
+            meta.lastAccess = ++this._titleAccessSeq;
+            this._scheduleTitleCachePersist();
+        }
+    },
+
+    _pruneTitleCache(protectId) {
+        const maxEntries = 300;
+        const maxBytes = 1536 * 1024;
+        let ids = Object.keys(this.titleCache);
+        let bytes = ids.reduce((sum, id) => sum + ((this._titleCacheMeta[id] && this._titleCacheMeta[id].bytes) || this._titleBytes(this.titleCache[id])), 0);
+        if (ids.length <= maxEntries && bytes <= maxBytes) return;
+        ids.sort((a, b) => ((this._titleCacheMeta[a] && this._titleCacheMeta[a].lastAccess) || 0) -
+            ((this._titleCacheMeta[b] && this._titleCacheMeta[b].lastAccess) || 0));
+        for (const id of ids) {
+            if (ids.length <= maxEntries && bytes <= maxBytes) break;
+            if (id === protectId || id === this.currentTitleId) continue;
+            bytes -= (this._titleCacheMeta[id] && this._titleCacheMeta[id].bytes) || this._titleBytes(this.titleCache[id]);
+            delete this.titleCache[id];
+            delete this._titleCacheMeta[id];
+            ids = ids.filter(x => x !== id);
+        }
+    },
+
+    _scheduleTitleCachePersist() {
+        if (this._titlePersistTimer) return;
+        const schedule = (typeof setTimeout === 'function') ? setTimeout : null;
+        if (!schedule) { this._persistTitleCache(); return; }
+        this._titlePersistTimer = schedule(() => {
+            this._titlePersistTimer = null;
+            this._persistTitleCache();
+        }, 250);
+    },
+
+    _persistTitleCache() {
         try {
-            const keys = Object.keys(this.titleCache).filter(k => !this.titleCache[k].isPlaceholder);
-            const toSave = {};
-            keys.slice(-80).forEach(k => { toSave[k] = this.titleCache[k]; });
-            sessionStorage.setItem('ganime_title_cache', JSON.stringify(toSave));
-        } catch (e) { /* storage full/blocked — cache still works in RAM */ }
+            const ranked = Object.keys(this.titleCache)
+                .filter(id => this.titleCache[id] && !this.titleCache[id].isPlaceholder)
+                .sort((a, b) => ((this._titleCacheMeta[b] && this._titleCacheMeta[b].lastAccess) || 0) -
+                    ((this._titleCacheMeta[a] && this._titleCacheMeta[a].lastAccess) || 0));
+            const build = limit => {
+                const entries = {};
+                const meta = {};
+                let bytes = 0;
+                for (const id of ranked) {
+                    if (Object.keys(entries).length >= limit) break;
+                    const size = (this._titleCacheMeta[id] && this._titleCacheMeta[id].bytes) || this._titleBytes(this.titleCache[id]);
+                    if (Object.keys(entries).length && bytes + size > 512 * 1024) continue;
+                    entries[id] = this.titleCache[id];
+                    meta[id] = this._titleCacheMeta[id] || { fetchedAt: 0, ttl: 0, lastAccess: 0, bytes: size, richness: this._titleRichness(this.titleCache[id]) };
+                    bytes += size;
+                }
+                return JSON.stringify(this._cacheEnvelope({ entries, meta }, 7 * 24 * 60 * 60 * 1000, Date.now()));
+            };
+            let limit = 120;
+            let payload = build(limit);
+            const ok = this._storageSetWithEviction(sessionStorage, 'ganime_title_cache', () => payload, () => {
+                limit = Math.max(10, Math.floor(limit / 2));
+                payload = build(limit);
+            });
+            if (!ok) {
+                /* Final smaller attempt; failure is silent by design. */
+                try { sessionStorage.setItem('ganime_title_cache', build(20)); } catch (e) {}
+            }
+        } catch (e) { /* cache persistence is optional */ }
+    },
+
+    cacheTitles(list, opts) {
+        const options = opts || {};
+        let changed = false;
+        (list || []).forEach(incoming => {
+            if (!incoming || !incoming.id) return;
+            const id = incoming.id;
+            const old = this.titleCache[id];
+            const merged = this._mergeTitle(old, incoming);
+            this.titleCache[id] = merged;
+            const oldMeta = this._titleCacheMeta[id] || {};
+            const incomingRichness = this._titleRichness(incoming);
+            const fetchedAt = Object.prototype.hasOwnProperty.call(options, 'fetchedAt')
+                ? (Number(options.fetchedAt) || 0)
+                : (incomingRichness >= 6 ? Date.now() : (oldMeta.fetchedAt || 0));
+            this._titleCacheMeta[id] = {
+                fetchedAt,
+                ttl: fetchedAt ? (Number(options.ttl) || this._titleTtlMs(merged)) : 0,
+                lastAccess: ++this._titleAccessSeq,
+                bytes: this._titleBytes(merged),
+                richness: this._titleRichness(merged)
+            };
+            changed = true;
+            this._pruneTitleCache(id);
+        });
+        /* Debounced: library rendering may call this per card;
+           one envelope write replaces hundreds of serialisations. */
+        if (changed && options.persist !== false) this._scheduleTitleCachePersist();
     },
 
     loadTitleCache() {
         try {
             const raw = sessionStorage.getItem('ganime_title_cache');
-            if (raw) {
-                const parsed = JSON.parse(raw);
-                if (parsed && typeof parsed === 'object') Object.assign(this.titleCache, parsed);
-            }
+            if (!raw) return;
+            const parsed = JSON.parse(raw);
+            const env = this._unwrapCacheEnvelope(parsed, 0, 0);
+            const data = env && env.data;
+            if (!data || typeof data !== 'object') return;
+            const entries = (!env.legacy && data.entries && typeof data.entries === 'object') ? data.entries : data;
+            const meta = (!env.legacy && data.meta && typeof data.meta === 'object') ? data.meta : {};
+            Object.values(entries).forEach(t => {
+                if (!t || !t.id) return;
+                const m = meta[t.id] || {};
+                this.cacheTitles([t], {
+                    fetchedAt: env.legacy ? 0 : (Number(m.fetchedAt) || 0),
+                    ttl: Number(m.ttl) || 0,
+                    persist: false
+                });
+                if (m.lastAccess) {
+                    this._titleCacheMeta[t.id].lastAccess = Number(m.lastAccess) || this._titleCacheMeta[t.id].lastAccess;
+                    this._titleAccessSeq = Math.max(this._titleAccessSeq, this._titleCacheMeta[t.id].lastAccess);
+                }
+            });
+            this._pruneTitleCache();
+            /* Heal legacy plain-map cache into an envelope. Its
+               entries remain stale (fetchedAt=0) until refetched. */
+            this._scheduleTitleCachePersist();
         } catch (e) {}
     },
 
-    /* Cold-boot hydration: real title for an id the RAM cache
-       doesn't know (refresh, new tab, shared link). byId already
-       exists in anilist.js — no new endpoint needed. */
-    async ensureTitle(id) {
+    /* Cold-boot hydration / stale-title refresh. Fresh rich
+       titles are served from cache even without a MAL id; stale,
+       thin, placeholder and air-passed titles refetch once
+       (single-flight), with stale data retained on failure. */
+    async ensureTitle(id, force) {
         if (!id) return null;
-        if (this.titleCache[id]?.malId && !this.titleCache[id].isPlaceholder) return this.titleCache[id];
-        if (typeof AniList !== 'undefined' && typeof AniList.byId === 'function') {
-            try {
-                const media = await AniList.byId(id);
-                if (media) { this.cacheTitles([media]); return media; }
-            } catch (e) { /* placeholder already renders; retry on next open */ }
+        const cached = this.titleCache[id];
+        if (!force && cached && !this._titleIsStale(cached)) {
+            this._touchTitle(id);
+            return cached;
         }
-        return this.titleById(id);
+        if (this._ensureTitleInFlight[id]) return this._ensureTitleInFlight[id];
+        const job = (async () => {
+            if (typeof AniList !== 'undefined' && typeof AniList.byId === 'function') {
+                try {
+                    const media = await AniList.byId(id);
+                    if (media) {
+                        this.cacheTitles([media]);
+                        return this.titleCache[id] || media;
+                    }
+                } catch (e) { /* stale/placeholder already renders */ }
+            }
+            return this.titleById(id);
+        })();
+        this._ensureTitleInFlight[id] = job;
+        try { return await job; }
+        finally { if (this._ensureTitleInFlight[id] === job) delete this._ensureTitleInFlight[id]; }
     },
 
     titleById(id) {
         if (!id) return null;
-        if (this.titleCache[id]) return this.titleCache[id];
+        if (this.titleCache[id]) {
+            this._touchTitle(id);
+            return this.titleCache[id];
+        }
         const sample = Config.SAMPLE_TITLES.find(t => t.id === id);
         if (sample) return sample;
         /* NEVER fall back to SAMPLE_TITLES[0] — that substitution
@@ -1401,10 +1780,10 @@ const App = {
                was already there. The tile already reserves its
                shape via .poster-art { aspect-ratio: 2/3 }, so no
                layout jump while the image loads. */
-            const letter = (t.title || '?').charAt(0);
+            const letter = this.esc((t.title || '?').charAt(0));
             return `<div class="poster-art ${cls || ''}" style="${bg}">${inner || ''}<img class="poster-img" src="${_poster}" alt="" loading="lazy" decoding="async" data-letter="${this.esc(letter)}" onerror="App._posterImgError(this)"></div>`;
         }
-        return `<div class="poster-art ${cls || ''}" style="${bg}">${inner || ''}<span>${t.title.charAt(0)}</span></div>`;
+        return `<div class="poster-art ${cls || ''}" style="${bg}">${inner || ''}<span>${this.esc(String(t.title||'?').charAt(0))}</span></div>`;
     },
 
     /* Poster failure handler for posterArt tiles (Phase 4).
@@ -1432,9 +1811,9 @@ const App = {
 
     posterCardHTML(t, badgeHTML) {
         return `
-            <div class="poster-card" data-tid="${t.id}" onclick="App.openDetails('${t.id}')"
-                tabindex="0" role="button" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();App.openDetails('${t.id}');}"
-                onmouseenter="App.hoverIn(this,'${t.id}')" onmouseleave="App.hoverOut()">
+            <div class="poster-card" data-tid="${this._sid(t.id)}" onclick="App.openDetails('${this._sid(t.id)}')"
+                tabindex="0" role="button" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();App.openDetails('${this._sid(t.id)}');}"
+                onmouseenter="App.hoverIn(this,'${this._sid(t.id)}')" onmouseleave="App.hoverOut()">
                 ${this.posterArt(t, '', badgeHTML)}
                 <div class="poster-title">${this.esc(t.title)}</div>
                 <div class="poster-meta">★ ${t.score} · ${t.year}</div>
@@ -1464,13 +1843,13 @@ const App = {
         const formatLabel = { TV: 'TV Show', MOVIE: 'Movie', TV_SHORT: 'TV Short', SPECIAL: 'Special', OVA: 'OVA', ONA: 'ONA', MUSIC: 'Music' }[t.format] || t.type;
         const countLine = t.type === 'Movie'
             ? formatLabel + (t.duration ? ' • ' + t.duration + ' min' : '')
-            : formatLabel + (t.eps ? ' • ' + t.eps + ' episodes' : ' • Ongoing');
+            : formatLabel + (this.episodeTotal(t) ? ' • ' + this.episodeTotal(t) + ' episodes' : ' • Ongoing');
         panel.innerHTML = `
             <div class="hover-season">${seasonLine}</div>
             <div class="hover-score">${airingLine}</div>
             ${t.studio ? `<div class="hover-studio">${this.esc(t.studio)}</div>` : ''}
             <div class="hover-count">${countLine}</div>
-            ${(t.genres && t.genres.length) ? `<div class="hover-genres">${t.genres.map(g => `<span class="hover-pill">${g.toLowerCase()}</span>`).join('')}</div>` : ''}`;
+            ${(t.genres && t.genres.length) ? `<div class="hover-genres">${t.genres.map(g => `<span class="hover-pill">${this.esc(String(g).toLowerCase())}</span>`).join('')}</div>` : ''}`;
         const rect = el.getBoundingClientRect();
         const pw = 240, ph = 190;
         let left = rect.right + 12;
@@ -1533,7 +1912,7 @@ const App = {
                     (g.entries || []).forEach(le => {
                         if (!le.progress || !le.media) return;
                         const id = le.media.id;
-                        const meta = { title: le.media.title, poster: le.media.poster, cover: le.media.cover, total: le.media.eps || 0, anilistId: le.media.anilistId, year: le.media.year, hue: le.media.hue };
+                        const meta = { title: le.media.title, poster: le.media.poster, cover: le.media.cover, total: this.episodeTotal(le.media), anilistId: le.media.anilistId, year: le.media.year, hue: le.media.hue };
                         if (byId[id]) {
                             byId[id].trackerProgress = Math.max(byId[id].trackerProgress || 0, le.progress);
                             if (le.updatedAt) byId[id].updatedAt = Math.max(byId[id].updatedAt || 0, le.updatedAt * 1000);
@@ -1556,30 +1935,40 @@ const App = {
         entries = entries.filter(e => {
             const meta = e.meta || {};
             const t = this.titleCache[e.id] || {};
-            const total = meta.total || t.eps || 0;
+            const total = Math.max(meta.total || 0, this.episodeTotal(t), t.nextEp || 0, meta.nextEp || 0);
             const watchedCount = Math.max(e.eps.length, e.trackerProgress || 0);
             return e.resume || !(total && watchedCount >= total);
         });
-        if (!entries.length) { cw.innerHTML = ''; return; }
+        /* P2 CW dismiss: hide-until-update, local per profile.
+           A card hidden at time T reappears when its watched/
+           resume/tracker updatedAt moves past T. Restore via
+           the Show hidden toggle. Not synced (no cloud field). */
+        const dismissed = this._cwDismissed();
+        const isHidden = e => dismissed[e.id] && (e.updatedAt || 0) <= dismissed[e.id];
+        const hiddenCount = entries.filter(isHidden).length;
+        if (!this._cwShowHidden) entries = entries.filter(e => !isHidden(e));
+        if (!entries.length && !hiddenCount) { cw.innerHTML = ''; return; }
         cw.innerHTML = `
             <div class="home-section">
-                <div class="section-label">CONTINUE WATCHING</div>
+                <div class="section-label">CONTINUE WATCHING${hiddenCount ? ` <button class="btn-mini cw-hidden-toggle" onclick="App.toggleCwHidden()">${this._cwShowHidden ? 'Hide hidden' : 'Show hidden (' + hiddenCount + ')'}</button>` : ''}</div>
                 <div class="rail-row">
                     ${entries.map(e => {
                         const cached = this.titleCache[e.id];
                         const meta = e.meta || {};
                         if (!cached && meta.title) {
                             /* Seed a minimal title so Details/streams
-                               can open this card in a fresh session. */
-                            this.titleCache[e.id] = {
+                               can open this card in a fresh session.
+                               Thin + stale: it fills gaps only and
+                               ensureTitle() will hydrate it. */
+                            this.cacheTitles([{
                                 id: e.id, title: meta.title, poster: meta.poster || '', cover: meta.cover || '',
                                 eps: meta.total || 0, anilistId: meta.anilistId || null, year: meta.year || '',
                                 hue: meta.hue || 210, type: 'TV', score: '', synopsis: '', genres: [], studio: '', duration: 24
-                            };
+                            }], { fetchedAt: 0 });
                         }
                         const t = this.titleCache[e.id] || {};
                         const name = meta.title || t.title || 'Unknown title';
-                        const total = meta.total || t.eps || 0;
+                        const total = Math.max(meta.total || 0, this.episodeTotal(t), t.nextEp || 0, meta.nextEp || 0);
                         const watchedCount = Math.max(e.eps.length, e.trackerProgress || 0);
                         let next = (e.trackerProgress || 0) + 1;
                         while (e.eps.includes(next)) next++;
@@ -1590,14 +1979,15 @@ const App = {
                         const sub = e.resume
                             ? (t.type === 'Movie' ? 'Resume' : 'Resume EP ' + next) + ' at ' + resumeTime
                             : 'EP ' + next + (nextEp && nextEp.title ? ' · ' + this._escEp(nextEp.title) : '') + (total ? ' · ' + watchedCount + '/' + total + ' watched' : '');
-                        const pct = total ? Math.round(watchedCount / total * 100) : 0;
+                        const pct = total ? Math.max(0, Math.min(100, Math.round(watchedCount / total * 100))) : 0;
                         const art = this._safeImgUrl(meta.cover || t.cover)
                             ? `background-image:url('${this._safeImgUrl(meta.cover || t.cover)}'); background-size:cover; background-position:center 30%`
                             : `background:linear-gradient(150deg, hsl(${meta.hue || t.hue || 210} 60% 38%), hsl(${(meta.hue || t.hue || 210) + 45} 65% 20%))`;
+                        const hidden = isHidden(e);
                         return `
-                        <div class="cw-card" onclick="App.openStreams('${e.id}', ${e.resume ? e.resume.ep : next})"
-                            ${cached ? `onmouseenter="App.hoverIn(this,'${e.id}')" onmouseleave="App.hoverOut()"` : ''}>
-                            <div class="cw-art" style="${art}"><span>▶</span></div>
+                        <div class="cw-card${hidden ? ' cw-card-hidden' : ''}" onclick="App.openStreams('${this._sid(e.id)}', ${e.resume ? e.resume.ep : next})"
+                            ${cached ? `onmouseenter="App.hoverIn(this,'${this._sid(e.id)}')" onmouseleave="App.hoverOut()"` : ''}>
+                            <div class="cw-art" style="${art}"><span>▶</span><button class="cw-dismiss" title="${hidden ? 'Restore to Continue Watching' : 'Hide from Continue Watching'}" aria-label="${hidden ? 'Restore' : 'Hide'} ${this._escEp(name)}" onclick="event.stopPropagation(); App.${hidden ? 'restoreCw' : 'dismissCw'}('${this._sid(e.id)}')">${hidden ? '↩' : '✕'}</button></div>
                             <div class="cw-info">
                                 <div class="cw-title">${this._escEp(name)}</div>
                                 <div class="setting-desc">${sub}</div>
@@ -1609,12 +1999,30 @@ const App = {
             </div>`;
     },
 
+    _cwDismissedKey() { return 'ganime_cw_dismissed_' + (Storage.getActiveProfileId() || 'guest'); },
+    _cwDismissed() {
+        try { return JSON.parse(localStorage.getItem(this._cwDismissedKey()) || '{}') || {}; } catch (e) { return {}; }
+    },
+    dismissCw(id) {
+        const d = this._cwDismissed();
+        d[id] = Date.now();
+        try { localStorage.setItem(this._cwDismissedKey(), JSON.stringify(d)); } catch (e) {}
+        this.renderContinueWatching();
+    },
+    restoreCw(id) {
+        const d = this._cwDismissed();
+        delete d[id];
+        try { localStorage.setItem(this._cwDismissedKey(), JSON.stringify(d)); } catch (e) {}
+        this.renderContinueWatching();
+    },
+    toggleCwHidden() { this._cwShowHidden = !this._cwShowHidden; this.renderContinueWatching(); },
+
     renderCollections() {
         const root = document.getElementById('homeCollections');
         if (!root) return;
         const folders = Storage.getSettings().websiteCollections || [];
         root.innerHTML = folders.filter(folder => folder.items.length).map(folder => {
-            folder.items.forEach(title => { if (!this.titleCache[title.id]) this.titleCache[title.id] = title; });
+            folder.items.forEach(title => { if (!this.titleCache[title.id]) this.cacheTitles([title], { fetchedAt: 0 }); });
             return `<section class="home-section"><h3 class="section-label">${this.esc(folder.name)}</h3>
                 <div class="rail-row">${folder.items.map(title => this.posterCardHTML(this.titleById(title.id))).join('')}</div></section>`;
         }).join('');
@@ -1798,27 +2206,62 @@ const App = {
        stays on screen if AniList is unreachable. */
     lastHomeFetch: 0,
 
+    _homeTtlMs() { return 120 * 1000; },
+
+    _validHomeRails(rails) {
+        return Array.isArray(rails) && rails.length > 0 && rails.every(r =>
+            r && typeof r.title === 'string' && Array.isArray(r.items));
+    },
+
+    _readHomeSnapshot() {
+        try {
+            const raw = JSON.parse(localStorage.getItem('ganime_home_snapshot') || 'null');
+            if (raw) {
+                const env = this._unwrapCacheEnvelope(raw, Number(raw.at) || 0, this._homeTtlMs());
+                const rails = env && env.data && (Array.isArray(env.data) ? env.data : env.data.rails);
+                if (this._validHomeRails(rails)) {
+                    return { rails, fetchedAt: env.fetchedAt || 0, ttl: env.ttl || this._homeTtlMs(), legacy: !!env.legacy };
+                }
+            }
+        } catch (e) {}
+        try {
+            const rails = JSON.parse(sessionStorage.getItem('ganime_home_rails') || 'null');
+            if (this._validHomeRails(rails)) {
+                return { rails, fetchedAt: Number(sessionStorage.getItem('ganime_home_ts')) || 0, ttl: this._homeTtlMs(), legacy: true };
+            }
+        } catch (e) {}
+        return null;
+    },
+
+    _persistHomeSnapshot(rails, fetchedAt) {
+        if (!this._validHomeRails(rails)) return false;
+        const payload = JSON.stringify(this._cacheEnvelope({ rails }, this._homeTtlMs(), fetchedAt || Date.now()));
+        return this._storageSetWithEviction(localStorage, 'ganime_home_snapshot', payload,
+            () => this._evictDisposableLocalCaches('ganime_home_snapshot'));
+    },
+
     async loadLiveHome() {
         /* Instant restore: cached rails render immediately and a
            refresh within 120s costs ZERO AniList requests — the
            old 6-parallel-requests burst is what tripped the rate
            limit and collapsed Home into sample colored tiles. */
         if (!this.liveRails) {
-            try {
-                const snapshot = JSON.parse(localStorage.getItem('ganime_home_snapshot') || 'null');
-                const cachedHome = snapshot?.rails ?? JSON.parse(sessionStorage.getItem('ganime_home_rails') || 'null');
-                if (cachedHome && Array.isArray(cachedHome) && cachedHome.length) {
-                    cachedHome.forEach(r => this.cacheTitles(r.items));
-                    this.liveRails = cachedHome;
-                    const trending = cachedHome.find(r => r.title === 'Trending Now') || cachedHome[0];
-                    this.heroList = trending.items.slice(0, 4);
-                    this.homeLiveFailed = false;
-                    this.renderHero();
-                    this.renderRails();
-                    this.lastHomeFetch = Number(snapshot?.at ?? sessionStorage.getItem('ganime_home_ts')) || 0;
-                    if (Date.now() - (this.lastHomeFetch || 0) < 120000) return;
-                }
-            } catch (e) { /* corrupt cache — fetch fresh below */ }
+            const snapshot = this._readHomeSnapshot();
+            if (snapshot) {
+                const cachedHome = snapshot.rails;
+                /* Cached titles inherit the snapshot timestamp:
+                   restoring old rails must not make them fresh. */
+                cachedHome.forEach(r => this.cacheTitles(r.items, { fetchedAt: snapshot.fetchedAt || 0 }));
+                this.liveRails = cachedHome;
+                const trending = cachedHome.find(r => r.title === 'Trending Now') || cachedHome[0];
+                this.heroList = trending.items.slice(0, 4);
+                this.homeLiveFailed = false;
+                this.renderHero();
+                this.renderRails();
+                this.lastHomeFetch = snapshot.fetchedAt || 0;
+                if (snapshot.legacy) this._persistHomeSnapshot(cachedHome, snapshot.fetchedAt || 0);
+                if (snapshot.fetchedAt && Date.now() - snapshot.fetchedAt < (snapshot.ttl || this._homeTtlMs())) return;
+            }
         }
         /* In-flight guard: lastHomeFetch is stamped only on a
            successful fetch now (below), so without this a second
@@ -1838,7 +2281,7 @@ const App = {
                 return;
             }
             rails.forEach(r => this.cacheTitles(r.items));
-            try { localStorage.setItem('ganime_home_snapshot', JSON.stringify({ rails, at: Date.now() })); } catch (e) {}
+            this._persistHomeSnapshot(rails, Date.now());
             this.homeLiveFailed = false;
             this.homeRefreshFailed = false;
             /* Stamp ONLY on success: the old pre-fetch stamp meant
@@ -1919,9 +2362,9 @@ const App = {
                     ${(t.genres && t.genres.length) ? `<div class="hero-genres">${t.genres.map(g => `<button class="gpill" data-genre="${this.esc(g)}" onclick="App.searchGenre(this.dataset.genre)">${this.esc(g)}</button>`).join('')}</div>` : ''}
                     <div class="hero-synopsis justified">${this.esc(t.synopsis)}</div>
                     <div class="hero-actions">
-                        <button class="btn-play" onclick="App.playTitle('${t.id}')">▶ Play</button>
-                        <button class="btn-ghost btn-mylist" onclick="App.toggleMyList('${t.id}')">${inList ? '✓ ' + localEntry.status : '+ My List'}</button>
-                        <button class="btn-ghost btn-details" onclick="App.openDetails('${t.id}')">Details</button>
+                        <button class="btn-play" onclick="App.playTitle('${this._sid(t.id)}')">▶ Play</button>
+                        <button class="btn-ghost btn-mylist" onclick="App.toggleMyList('${this._sid(t.id)}')">${inList ? '✓ ' + localEntry.status : '+ My List'}</button>
+                        <button class="btn-ghost btn-details" onclick="App.openDetails('${this._sid(t.id)}')">Details</button>
                     </div>
                     <div class="hero-dots">${dots}</div>
                 </div>
@@ -2253,9 +2696,9 @@ const App = {
 
     resultRowHTML(t) {
         return `
-            <div class="result-row" onclick="App.openDetails('${t.id}')"
-                onmouseenter="App.hoverIn(this,'${t.id}')" onmouseleave="App.hoverOut()">
-                <div class="result-thumb" style="background:linear-gradient(150deg, hsl(${t.hue} 65% 42%), hsl(${t.hue + 40} 70% 26%))">${this._safeImgUrl(t.poster) ? `<img class="cal-poster-img" src="${this._safeImgUrl(t.poster)}" alt="" loading="lazy">` : `<span>${t.title.charAt(0)}</span>`}</div>
+            <div class="result-row" onclick="App.openDetails('${this._sid(t.id)}')"
+                onmouseenter="App.hoverIn(this,'${this._sid(t.id)}')" onmouseleave="App.hoverOut()">
+                <div class="result-thumb" style="background:linear-gradient(150deg, hsl(${t.hue} 65% 42%), hsl(${t.hue + 40} 70% 26%))">${this._safeImgUrl(t.poster) ? `<img class="cal-poster-img" src="${this._safeImgUrl(t.poster)}" alt="" loading="lazy">` : `<span>${this.esc(String(t.title||'?').charAt(0))}</span>`}</div>
                 <div class="cal2-info">
                     <div class="cal2-title">${this.esc(t.title)}</div>
                     <div class="cal2-sub">★ ${t.score} · ${t.year} · ${t.type}${t.eps ? ' · ' + t.eps + ' eps' : ''}${(t.genres && t.genres.length) ? ' · ' + t.genres.slice(0, 3).map(g => this.esc(g)).join(', ') : ''}</div>
@@ -2442,8 +2885,9 @@ const App = {
            no malId, so it heals the same way — otherwise MAL
            scrobbling silently skips it and the editor reports
            "no MAL id for this title". */
-        if (!t || t.isPlaceholder || !t.malId) {
-            this.ensureTitle(id).then(full => {
+        const airPassed = t && t.nextRelease && new Date(t.nextRelease).getTime() <= Date.now();
+        if (!t || t.isPlaceholder || !t.malId || airPassed || this._titleIsStale(t)) {
+            this.ensureTitle(id, !!airPassed).then(full => {
                 if (this.currentScreen !== 'screen-details' || this.detailsUi !== detailsUi) return;
                 if (full && !full.isPlaceholder) this.loadEpisodeData(full);
                 detailsUi.titleLoading = false;
@@ -2464,6 +2908,13 @@ const App = {
     esc(s) {
         return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     },
+
+    /* Phase 5.13: ids interpolated into inline handlers / data
+       attributes come from the cloud doc and trackers, so a crafted
+       id was stored XSS on every device. Real ids are a<digits>,
+       p<timestamp>, mal_<digits> — strip anything outside that
+       charset so a quote can never break out of the handler. */
+    _sid(v) { return String(v == null ? '' : v).replace(/[^A-Za-z0-9_-]/g, ''); },
 
     /* Privacy (2026-10-25 final): display-only masking for addon
        manifest URLs. Configured Torrentio/AIO URLs can embed a debrid
@@ -2534,15 +2985,86 @@ const App = {
         return parseInt(m[3], 10) + ' ' + months[parseInt(m[2], 10) - 1] + ' ' + m[1];
     },
 
+    /* Phase 3.7: ONE episode-total model everywhere.
+       total = max(AniList announced total, ani.zip highest
+       episode number, nextEpisode). The old code capped the
+       ani.zip list at the announced total (hiding announced-
+       later/upcoming episodes — the Black Clover bug) and
+       three screens computed three different totals. */
+    episodeTotal(t, epData) {
+        if (!t) return 0;
+        if (t.type === 'Movie') return 1;
+        const data = epData || (this.detailsUi && this.currentTitleId === t.id ? this.detailsUi.epData : null) || [];
+        const zipMax = data.reduce((m, e) => Math.max(m, (e && e.n) || 0), 0);
+        return Math.max(t.eps || 0, t.total || 0, zipMax, t.nextEp || 0);
+    },
+
+    /* Unaired = future air date, or at/past nextEpisode while
+       its air time is still ahead (a passed nextRelease means
+       the title record is stale and the episode has aired). */
+    isUpcomingEp(t, n, ep) {
+        if (!t || !(n >= 1) || t.type === 'Movie') return false;
+        const date = (ep && ep.date) || (n === t.nextEp && t.nextRelease ? String(t.nextRelease).slice(0, 10) : '');
+        if (date) {
+            const today = new Date(); today.setHours(0, 0, 0, 0);
+            const d = new Date(date + 'T00:00:00');
+            if (!isNaN(d) && d > today) return true;
+            if (!isNaN(d) && d < today) return false;
+        }
+        if (t.nextEp && n >= t.nextEp) {
+            const rel = t.nextRelease ? new Date(t.nextRelease).getTime() : 0;
+            return !rel || rel > Date.now();
+        }
+        return false;
+    },
+
+    /* Full 1..total list: ani.zip metadata overlay, gaps and
+       announced-but-unlisted episodes supplemented. */
+    buildEpisodeList(t, rawEps) {
+        const total = this.episodeTotal(t, rawEps);
+        const byN = {};
+        (rawEps || []).forEach(e => { if (e && e.n >= 1) byN[e.n] = e; });
+        const out = [];
+        for (let n = 1; n <= total; n++) {
+            const e = byN[n] || { n, title: '', img: '', date: '', runtime: null, overview: '' };
+            const date = e.date || (n === t.nextEp && t.nextRelease ? String(t.nextRelease).slice(0, 10) : '');
+            out.push(Object.assign({}, e, {
+                n, date,
+                title: e.title || ('Episode ' + n),
+                upcoming: this.isUpcomingEp(t, n, Object.assign({}, e, { date }))
+            }));
+        }
+        return out;
+    },
+
+    /* Epdata cache policy: finished shows keep metadata for
+       30 days; airing shows refresh hourly and always after
+       the next air time passes. A cache shorter than the
+       current total is a truncated legacy entry — stale. */
+    epCacheFresh(cached, t, now) {
+        if (!cached || !cached.eps || !cached.eps.length || !cached.fetchedAt) return false;
+        now = now || Date.now();
+        const cachedMax = cached.eps.reduce((m, e) => Math.max(m, (e && e.n) || 0), 0);
+        if (cachedMax < this.episodeTotal(t, cached.eps)) return false;
+        const rel = t && t.nextRelease ? new Date(t.nextRelease).getTime() : 0;
+        if (rel && rel <= now && cached.fetchedAt < rel) return false;
+        const finished = t && (t.status === 'FINISHED' || (!t.nextEp && (t.eps || cachedMax) > 0 && cachedMax >= (t.eps || 0)));
+        const ttl = finished ? 30 * 24 * 3600000 : 3600000;
+        return now - cached.fetchedAt < ttl;
+    },
+
     async loadEpisodeData(t) {
         if (!t || !t.anilistId) return;
         const cached = Storage.getEpisodeData(t.anilistId);
         if (cached && cached.eps && cached.eps.length && !t.isPlaceholder) {
+            /* SWR: serve the cached list instantly (rebuilt to
+               the full total, so legacy truncated caches heal
+               visually), refresh in background when stale. */
             if (this.currentTitleId === t.id) {
-                this.detailsUi.epData = cached.eps;
+                this.detailsUi.epData = this.buildEpisodeList(t, cached.eps);
                 if (this.currentScreen === 'screen-details') this.renderDetails();
             }
-            if (Date.now() - (cached.fetchedAt || 0) < 6 * 3600000) return;
+            if (this.epCacheFresh(cached, t)) return;
         }
         const detailsUi = this.detailsUi;
         if (detailsUi.epLoadingFor === t.id) return;
@@ -2554,16 +3076,29 @@ const App = {
             if (!j?.titles && !j?.episodes) throw new Error('Episode lookup returned no metadata');
             const zm = (j && j.mappings) || {};
             if (zm.kitsu_id || zm.imdb_id) {
+                /* Item 9: ani.zip (keyed by AniList id) is
+                   authoritative — a stale/legacy cache entry must
+                   never win over it. Cache v2 carries fetchedAt +
+                   completeness so resolveAddonIds can expire it. */
                 const idCache = Storage.getIdMap();
                 const prevEntry = idCache[t.anilistId] || {};
+                const prevFresh = prevEntry.fetchedAt && (Date.now() - prevEntry.fetchedAt < 30 * 24 * 3600000);
                 const zep1 = j && j.episodes && j.episodes['1'];
-                idCache[t.anilistId] = {
-                    imdb: prevEntry.imdb || ((zm.imdb_id && /^tt\d+/.test(zm.imdb_id)) ? zm.imdb_id : null),
-                    kitsu: prevEntry.kitsu || (zm.kitsu_id ? String(zm.kitsu_id) : null),
-                    season: (prevEntry.season !== undefined && prevEntry.season !== null) ? prevEntry.season
-                        : ((zep1 && typeof zep1.seasonNumber === 'number' && zep1.seasonNumber > 0) ? zep1.seasonNumber : null),
-                    epOffset: prevEntry.epOffset || ((zep1 && typeof zep1.absoluteEpisodeNumber === 'number' && zep1.absoluteEpisodeNumber > 1) ? zep1.absoluteEpisodeNumber - 1 : 0)
+                const zKitsu = (zm.kitsu_id && /^\d+$/.test(String(zm.kitsu_id))) ? String(zm.kitsu_id) : null;
+                const zImdb = (zm.imdb_id && /^tt\d+$/.test(zm.imdb_id)) ? zm.imdb_id : null;
+                const zSeason = (zep1 && Number.isInteger(zep1.seasonNumber) && zep1.seasonNumber > 0) ? zep1.seasonNumber : null;
+                const entry = {
+                    imdb: zImdb || (prevFresh && /^tt\d+$/.test(prevEntry.imdb || '') ? prevEntry.imdb : null),
+                    kitsu: zKitsu || (prevFresh && /^\d+$/.test(String(prevEntry.kitsu || '')) ? String(prevEntry.kitsu) : null),
+                    season: zSeason !== null ? zSeason : (prevFresh && Number.isInteger(prevEntry.season) ? prevEntry.season : null),
+                    epOffset: (zep1 && Number.isInteger(zep1.absoluteEpisodeNumber) && zep1.absoluteEpisodeNumber > 1)
+                        ? zep1.absoluteEpisodeNumber - 1
+                        : (prevFresh && Number.isInteger(prevEntry.epOffset) && prevEntry.epOffset > 0 ? prevEntry.epOffset : 0),
+                    fetchedAt: Date.now(),
+                    source: 'ani.zip'
                 };
+                entry.complete = !!(entry.kitsu && (entry.season !== null || t.type === 'Movie'));
+                idCache[t.anilistId] = entry;
                 Storage.saveIdMap(idCache);
             }
             const raw = (j && j.episodes) || {};
@@ -2597,10 +3132,17 @@ const App = {
                     isPlaceholder: false
                 })]);
             }
-            const finalT = this.titleById(t.id);
-            if (finalT && finalT.eps) eps = eps.filter(e => e.n <= finalT.eps);
-            if (eps.length) Storage.saveEpisodeData(t.anilistId, { eps, fetchedAt: Date.now() });
-            if (this.detailsUi === detailsUi && eps.length) detailsUi.epData = eps;
+            const finalT = this.titleById(t.id) || t;
+            const full = this.buildEpisodeList(finalT, eps);
+            /* Never cache empty/failed/truncated: only a real
+               ani.zip payload, stored as the FULL list. */
+            if (eps.length && full.length) Storage.saveEpisodeData(t.anilistId, {
+                eps: full, fetchedAt: Date.now(),
+                total: this.episodeTotal(finalT, eps),
+                nextEp: finalT.nextEp || null, nextRelease: finalT.nextRelease || null,
+                status: finalT.status || null
+            });
+            if (this.detailsUi === detailsUi && full.length) detailsUi.epData = full;
         } catch (e) { /* AniList metadata can still render without episode details. */ }
         finally {
             detailsUi.epLoadingFor = null;
@@ -2656,7 +3198,26 @@ const App = {
         const isWatched = effective.includes(n);
         const nextEps = isWatched ? effective.filter(x => x !== n) : effective.concat(n).sort((a, b) => a - b);
         const newProg = nextEps.length ? Math.max.apply(null, nextEps) : 0;
+        Tracker.setProgress(t, newProg, undefined, { epsSet: nextEps, explicit: isWatched });
+    },
+
+    /* Add-only mark for the player auto-mark (Phase 1.1): the
+       player used to check LOCAL watched, then call the toggle
+       above, which acts on EFFECTIVE (local ∪ tracker) watched —
+       so an episode counted on a tracker but not locally got
+       UNMARKED at 85% and the lower count pushed everywhere.
+       This path can only add: already-effective episodes are a
+       no-op. Explicit unmark stays on toggleWatchedEp (eye tap).
+       Returns true only when a new mark was written. */
+    markWatchedEp(titleId, n) {
+        const t = this.titleById(titleId);
+        if (!t || !(n >= 1)) return false;
+        const effective = this.getEffectiveWatchedEps(t);
+        if (effective.includes(n)) return false;
+        const nextEps = effective.concat(n).sort((a, b) => a - b);
+        const newProg = Math.max.apply(null, nextEps);
         Tracker.setProgress(t, newProg, undefined, { epsSet: nextEps });
+        return true;
     },
 
     wavePathD() {
@@ -2669,7 +3230,7 @@ const App = {
         const ui = this.detailsUi;
         const epData = ui.epData;
         const lastKnown = (epData || []).reduce((max, episode) => Math.max(max, episode.n || 0), 0);
-        const total = t.eps || Math.max(lastKnown, (t.nextEp || 1) - 1);
+        const total = this.episodeTotal(t, epData);
         if (!total) {
             return `<div class="section-label">EPISODES</div>
                 <p class="text-secondary">${ui.epLoadingFor ? 'Fetching episode details…' : 'Episode information is unavailable.'}</p>
@@ -2679,10 +3240,10 @@ const App = {
         const ranges = this.episodeRanges(total);
         if (ui.range !== 'all' && !ranges.some(r => r.from === ui.range)) ui.range = 'all';
         const active = ui.range === 'all' ? { from: 1, to: total } : ranges.find(r => r.from === ui.range);
-        const watchedEps = this.getEffectiveWatchedEps(t).filter(n => n <= total);
+        const watchedEps = this.getEffectiveWatchedEps(t).filter(n => n <= total && !this.isUpcomingEp(t, n, this.epDataFor(n)));
         const savedEps = ((Storage.getLocalEntry(t.id) || {}).savedEps || []);
         const saveSvg = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>';
-        const pct = total ? Math.round(watchedEps.length / total * 100) : 0;
+        const pct = total ? Math.max(0, Math.min(100, Math.round(watchedEps.length / total * 100))) : 0;
         const wave = this.wavePathD();
         const nums = [];
         for (let n = active.from; n <= active.to; n++) nums.push(n);
@@ -2701,13 +3262,14 @@ const App = {
             body = `<div class="ep-big-strip">` + nums.map(n => {
                 const ep = this.epDataFor(n);
                 const watched = watchedEps.includes(n);
-                return `<div class="ep-big" onclick="App.playTitle('${t.id}', ${n})">
+                const upcoming = this.isUpcomingEp(t, n, ep);
+                return `<div class="ep-big${upcoming ? ' ep-upcoming' : ''}" ${upcoming ? '' : `onclick="App.playTitle('${this._sid(t.id)}', ${n})"`}>
                     <div class="ep-big-still" style="${artFor(ep)}">
                         <div class="ep-big-shade"></div>
-                        <button class="ep-save ${savedEps.includes(n) ? 'on' : ''}" title="${savedEps.includes(n) ? 'Saved — tap to unsave' : 'Save this episode'}" onclick="event.stopPropagation(); App.toggleSavedEp('${t.id}', ${n})">${saveSvg}</button>
-                        <button class="ep-eye ${watched ? 'on' : ''}" title="${watched ? 'Viewed — tap to unmark' : 'Mark as viewed'}" onclick="event.stopPropagation(); App.toggleWatchedEp('${t.id}', ${n})">${eyeSvg}</button>
+                        <button class="ep-save ${savedEps.includes(n) ? 'on' : ''}" title="${savedEps.includes(n) ? 'Saved — tap to unsave' : 'Save this episode'}" onclick="event.stopPropagation(); App.toggleSavedEp('${this._sid(t.id)}', ${n})">${saveSvg}</button>
+                        ${upcoming ? '' : `<button class="ep-eye ${watched ? 'on' : ''}" title="${watched ? 'Viewed — tap to unmark' : 'Mark as viewed'}" onclick="event.stopPropagation(); App.toggleWatchedEp('${this._sid(t.id)}', ${n})">${eyeSvg}</button>`}
                         <div class="ep-big-body">
-                            <span class="ep-chip">S1E${n}</span>
+                            <span class="ep-chip">S1E${n}</span>${upcoming ? `<span class="ep-upcoming-badge">◷ Upcoming${ep && ep.date ? ' · ' + this.formatEpDate(ep.date) : ''}</span>` : ''}
                             <div class="ep-big-title">${ep && ep.title ? this._escEp(ep.title) : 'Episode ' + n}</div>
                             ${ep && ep.overview ? `<div class="ep-big-syn">${this._escEp(ep.overview)}</div>` : ''}
                             <div class="ep-big-foot"><span>${ep && ep.runtime ? ep.runtime + 'm' : (t.duration ? t.duration + 'm' : '')}</span><span>${ep ? this.formatEpDate(ep.date) : ''}</span></div>
@@ -2719,11 +3281,12 @@ const App = {
             body = `<div class="ep-pic-grid">` + nums.map(n => {
                 const ep = this.epDataFor(n);
                 const watched = watchedEps.includes(n);
-                return `<div class="ep-pic" style="${artFor(ep)}" onclick="App.playTitle('${t.id}', ${n})">
-                    <button class="ep-save ${savedEps.includes(n) ? 'on' : ''}" title="${savedEps.includes(n) ? 'Saved — tap to unsave' : 'Save this episode'}" onclick="event.stopPropagation(); App.toggleSavedEp('${t.id}', ${n})">${saveSvg}</button>
-                    <button class="ep-eye ${watched ? 'on' : ''}" title="${watched ? 'Viewed — tap to unmark' : 'Mark as viewed'}" onclick="event.stopPropagation(); App.toggleWatchedEp('${t.id}', ${n})">${eyeSvg}</button>
+                const upcoming = this.isUpcomingEp(t, n, ep);
+                return `<div class="ep-pic${upcoming ? ' ep-upcoming' : ''}" style="${artFor(ep)}" ${upcoming ? '' : `onclick="App.playTitle('${this._sid(t.id)}', ${n})"`}>
+                    <button class="ep-save ${savedEps.includes(n) ? 'on' : ''}" title="${savedEps.includes(n) ? 'Saved — tap to unsave' : 'Save this episode'}" onclick="event.stopPropagation(); App.toggleSavedEp('${this._sid(t.id)}', ${n})">${saveSvg}</button>
+                    ${upcoming ? '' : `<button class="ep-eye ${watched ? 'on' : ''}" title="${watched ? 'Viewed — tap to unmark' : 'Mark as viewed'}" onclick="event.stopPropagation(); App.toggleWatchedEp('${this._sid(t.id)}', ${n})">${eyeSvg}</button>`}
                     <span class="ep-badge">EP ${n}</span>
-                    ${ep && ep.date ? `<span class="ep-date-badge">${this.formatEpDate(ep.date)}</span>` : ''}
+                    ${upcoming ? `<span class="ep-upcoming-badge">◷ Upcoming${ep && ep.date ? ' · ' + this.formatEpDate(ep.date) : ''}</span>` : (ep && ep.date ? `<span class="ep-date-badge">${this.formatEpDate(ep.date)}</span>` : '')}
                 </div>`;
             }).join('') + `</div>`;
         }
@@ -2732,7 +3295,7 @@ const App = {
            the big stacked cards were reverted 2026-10-22: too big) */
         const previewEp = (epData && epData[0]) || null;
         const menuRow = (id, name, previewInner) => `
-            <button class="ep-menu-row ${ui.design === id ? 'on' : ''}" onclick="App.setEpDesign('${id}')">
+            <button class="ep-menu-row ${ui.design === id ? 'on' : ''}" onclick="App.setEpDesign('${this._sid(id)}')">
                 <span class="ep-menu-prev" style="${artFor(previewEp)}">${previewInner}</span>
                 <span class="ep-menu-name">${name}</span>
                 ${ui.design === id ? '<span class="ep-menu-tick">✓</span>' : ''}
@@ -2746,7 +3309,7 @@ const App = {
 
         return `
             <div class="wp-card">
-                <div class="wp-top"><span class="wp-lbl">Watching Progress</span><span class="wp-cnt">${watchedEps.length} / ${total}</span><button class="btn-mini" onclick="App.openTrackingEditor('${t.id}')">⚙ Tracking</button></div>
+                <div class="wp-top"><span class="wp-lbl">Watching Progress</span><span class="wp-cnt">${watchedEps.length} / ${total}</span><button class="btn-mini" onclick="App.openTrackingEditor('${this._sid(t.id)}')">⚙ Tracking</button></div>
                 <svg class="wp-wave" viewBox="0 0 600 14" preserveAspectRatio="none" aria-hidden="true">
                     <path d="${wave}" fill="none" stroke="var(--focus-bg)" stroke-width="5" stroke-linecap="round"/>
                     <path d="${wave}" pathLength="100" stroke-dasharray="${pct} 100" fill="none" stroke="var(--accent)" stroke-width="5" stroke-linecap="round"/>
@@ -2776,9 +3339,9 @@ const App = {
     titleMeta(t) {
         return t ? {
             title: t.title, poster: t.poster || '', posterXL: t.posterXL || '', cover: t.cover || '',
-            total: t.eps || 0, anilistId: t.anilistId || null, malId: t.malId || null,
+            total: this.episodeTotal(t), anilistId: t.anilistId || null, malId: t.malId || null,
             year: t.year || '', hue: t.hue || 210, type: t.type || 'TV',
-            nextEp: t.nextEp || null
+            nextEp: t.nextEp || null, nextRelease: t.nextRelease || null
         } : null;
     },
 
@@ -2804,15 +3367,18 @@ const App = {
            below: a title object without an episode count (e.g. an
            airing tracker entry) must not collapse nextEp to 1 while
            the section correctly shows 4/8 from episode data. */
-        const total = t.type === 'Movie' ? 1 : (t.eps || (this.detailsUi.epData ? this.detailsUi.epData.length : 0));
+        const total = this.episodeTotal(t, this.detailsUi.epData);
         let nextEp = 1;
-        while (nextEp <= total && watchedEps.includes(nextEp)) nextEp++;
-        if (nextEp > total) nextEp = 1;
+        while (nextEp <= total && (watchedEps.includes(nextEp) || this.isUpcomingEp(t, nextEp, this.epDataFor(nextEp)))) nextEp++;
+        const nextUpcoming = nextEp <= total ? null
+            : Array.from({ length: total }, (_, i) => i + 1).find(n => this.isUpcomingEp(t, n, this.epDataFor(n)));
+        if (nextEp > total) nextEp = nextUpcoming || 1;
         // Mark-watched toggle label uses LOCAL watched (same source as
         // the toggle) so the button and the action never disagree.
         const localWatchedEps = ((Storage.getWatched()[t.id] || {}).eps || []);
-        const markTotal = t.type === 'Movie' ? 1 : (t.eps || (this.detailsUi.epData ? this.detailsUi.epData.length : 0));
-        const allWatchedLocal = markTotal > 0 && Array.from({ length: markTotal }, (_, i) => i + 1).every(n => localWatchedEps.includes(n));
+        const markTotal = total;
+        const airedEps = Array.from({ length: markTotal }, (_, i) => i + 1).filter(n => !this.isUpcomingEp(t, n, this.epDataFor(n)));
+        const allWatchedLocal = airedEps.length > 0 && airedEps.every(n => localWatchedEps.includes(n));
         const libEntry = Storage.getLocalEntry(t.id);
         const libStatuses = ['Watching', 'Completed', 'Plan to Watch', 'On Hold', 'Dropped', 'Rewatching'];
         const lower = t.type === 'Movie' ? this.movieSectionHtml(t) : this.episodesSectionHtml(t);
@@ -2832,7 +3398,7 @@ const App = {
                     ${(t.genres && t.genres.length) ? `<div class="hero-genres">${t.genres.map(g => `<button class="gpill" data-genre="${this.esc(g)}" onclick="App.searchGenre(this.dataset.genre)">${this.esc(g)}</button>`).join('')}</div>` : ''}
                     <div class="hero-synopsis justified">${this.esc(t.synopsis)}</div>
                     <div class="hero-actions">
-                        <button class="btn-play" onclick="App.playTitle('${t.id}', ${nextEp})">${t.type === 'Movie' ? '▶ Play Movie' : '▶ Play Ep ' + nextEp}</button>
+                        ${nextUpcoming ? `<button class="btn-play" disabled>◷ Ep ${nextUpcoming} upcoming${t.nextRelease ? ' · ' + this.formatEpDate(String(t.nextRelease).slice(0, 10)) : ''}</button>` : `<button class="btn-play" onclick="App.playTitle('${this._sid(t.id)}', ${nextEp})">${t.type === 'Movie' ? '▶ Play Movie' : '▶ Play Ep ' + nextEp}</button>`}
                         <div class="lib-wrap">
                             <button class="btn-ghost" onclick="App.toggleLibMenu(event)">${libEntry && libEntry.status ? '✓ ' + libEntry.status : 'Add to Library'} ▾</button>
                             <div class="lib-menu hidden" id="libMenu">
@@ -2956,11 +3522,12 @@ const App = {
     markAllWatched() {
         const t = this.titleById(this.currentTitleId);
         if (!t) return;
-        const total = t.type === 'Movie' ? 1 : (t.eps || (this.detailsUi.epData ? this.detailsUi.epData.length : 0));
+        const total = this.episodeTotal(t, this.detailsUi.epData);
         if (!total) return;
         const watched = ((Storage.getWatched()[t.id] || {}).eps || []);
         const all = [];
-        for (let n = 1; n <= total; n++) all.push(n);
+        for (let n = 1; n <= total; n++) if (!this.isUpcomingEp(t, n, this.epDataFor(n))) all.push(n);
+        if (!all.length) return;
         // Toggle: everything watched -> unwatch it all, else mark all.
         const allWatched = all.every(n => watched.includes(n));
         const next = allWatched ? [] : all;
@@ -2969,7 +3536,7 @@ const App = {
         // progress is left alone. Marking still pushes, as before.
         // Both directions flow through the one funnel (push: false
         // for the revert keeps it local-only, flag included).
-        if (changed) Tracker.setProgress(t, next.length ? total : 0, undefined, { epsSet: next, push: next.length > 0 });
+        if (changed) Tracker.setProgress(t, next.length ? Math.max.apply(null, next) : 0, undefined, { epsSet: next, push: next.length > 0 });
         this.renderDetails();
     },
 
@@ -3007,7 +3574,7 @@ const App = {
             </div>
             ${isFile ? '<p class="text-secondary" style="font-size:12px">Running from a local file — if YouTube blocks the embed (Error 153), use the button below.</p>' : ''}
             <div style="display:flex; gap:10px">
-                <button class="btn-primary" onclick="window.open('${ytWatch}', '_blank', 'noopener')">↗ Watch on YouTube</button>
+                <button class="btn-primary" onclick="window.open('${this.esc(ytWatch)}', '_blank', 'noopener')">↗ Watch on YouTube</button>
                 <button class="btn-secondary" onclick="App.closeModal()">Close</button>
             </div>
         `);
@@ -3031,7 +3598,7 @@ const App = {
         const art = (ep && this._safeImgUrl(ep.img)) ? `background-image:url('${this._safeImgUrl(ep.img)}'); background-size:cover; background-position:center` : fallbackArt;
         return `
             <div class="wp-card">
-                <div class="wp-top"><span class="wp-lbl">Watching Progress</span><span class="wp-cnt">${watched ? 1 : 0} / 1</span><button class="btn-mini" onclick="App.openTrackingEditor('${t.id}')">⚙ Tracking</button></div>
+                <div class="wp-top"><span class="wp-lbl">Watching Progress</span><span class="wp-cnt">${watched ? 1 : 0} / 1</span><button class="btn-mini" onclick="App.openTrackingEditor('${this._sid(t.id)}')">⚙ Tracking</button></div>
                 <svg class="wp-wave" viewBox="0 0 600 14" preserveAspectRatio="none" aria-hidden="true">
                     <path d="${wave}" fill="none" stroke="var(--focus-bg)" stroke-width="5" stroke-linecap="round"/>
                     <path d="${wave}" pathLength="100" stroke-dasharray="${pct} 100" fill="none" stroke="var(--accent)" stroke-width="5" stroke-linecap="round"/>
@@ -3039,11 +3606,11 @@ const App = {
             </div>
             <div class="section-label">EPISODE</div>
             <div class="ep-big-strip">
-                <div class="ep-big" onclick="App.playTitle('${t.id}', 1)">
+                <div class="ep-big" onclick="App.playTitle('${this._sid(t.id)}', 1)">
                     <div class="ep-big-still" style="${art}">
                         <div class="ep-big-shade"></div>
-                        <button class="ep-save ${saved ? 'on' : ''}" title="${saved ? 'Saved — tap to unsave' : 'Save this episode'}" onclick="event.stopPropagation(); App.toggleSavedEp('${t.id}', 1)">${saveSvg}</button>
-                        <button class="ep-eye ${watched ? 'on' : ''}" title="${watched ? 'Viewed — tap to unmark' : 'Mark as viewed'}" onclick="event.stopPropagation(); App.toggleWatchedEp('${t.id}', 1)">${eyeSvg}</button>
+                        <button class="ep-save ${saved ? 'on' : ''}" title="${saved ? 'Saved — tap to unsave' : 'Save this episode'}" onclick="event.stopPropagation(); App.toggleSavedEp('${this._sid(t.id)}', 1)">${saveSvg}</button>
+                        <button class="ep-eye ${watched ? 'on' : ''}" title="${watched ? 'Viewed — tap to unmark' : 'Mark as viewed'}" onclick="event.stopPropagation(); App.toggleWatchedEp('${this._sid(t.id)}', 1)">${eyeSvg}</button>
                         <div class="ep-big-body">
                             <span class="ep-chip">S1 · E1</span>
                             <div class="ep-big-title">${ep && ep.title ? this._escEp(ep.title) : 'Complete Movie'}</div>
@@ -3069,7 +3636,7 @@ const App = {
     openTrackingEditor(titleId) {
         const t = this.titleById(titleId || this.currentTitleId);
         if (!t) return;
-        const total = t.type === 'Movie' ? 1 : (t.eps || 0);
+        const total = this.episodeTotal(t);
         const localCount = ((Storage.getWatched()[t.id] || {}).eps || []).length;
         /* AniList fields read AniList's own list only: the displayed
            slot may hold another provider's list (e.g. the Simkl
@@ -3108,16 +3675,19 @@ const App = {
                 status: alEntry ? (statusMap[alEntry.status] || 'Watching') : 'Watching',
                 progress: alEntry ? (alEntry.progress || 0) : localCount,
                 score: alEntry && alEntry.score ? alEntry.score : 0,
-                start: '', finish: '', notes: '', dirty: false
+                start: '', finish: '', notes: '', dirty: false, touched: {}
             },
-            simkl: { status: skEntry ? (statusMap[skEntry.status] || 'Watching') : 'Watching', origStatus: skEntry ? (statusMap[skEntry.status] || 'Watching') : null, statusTouched: false, progress: skEntry ? (skEntry.progress || 0) : localCount, score: 0, memo: '', priv: false, dirty: false },
+            /* Score seeds from Simkl's own entry (user_rating);
+               memo/privacy aren't fetched, so they seed blank and
+               are only sent when the user actually edits them. */
+            simkl: { status: skEntry ? (statusMap[skEntry.status] || 'Watching') : 'Watching', origStatus: skEntry ? (statusMap[skEntry.status] || 'Watching') : null, statusTouched: false, progress: skEntry ? (skEntry.progress || 0) : localCount, origProgress: skEntry ? (skEntry.progress || 0) : null, score: skEntry ? (skEntry.score || 0) : 0, memo: '', priv: false, dirty: false, touched: {} },
             mal: {
                 status: malEntry ? (malStatusMap[malEntry.status] || 'Watching') : 'Watching',
                 progress: malEntry ? (malEntry.progress || 0) : localCount,
                 /* Phase 7: MAL scores finally ride along — the
                    list entry already carries list_status.score. */
                 score: malEntry ? (malEntry.score || 0) : 0,
-                dirty: false
+                dirty: false, touched: {}
             },
             results: {}
         };
@@ -3162,6 +3732,11 @@ const App = {
         if (!d) return;
         d[service][field] = value;
         d[service].dirty = true;
+        /* Dirty-field tracking: teSave sends only fields the
+           user actually touched, so a seeded 0/blank can never
+           wipe a real tracker value on a progress-only save. */
+        if (!d[service].touched) d[service].touched = {};
+        d[service].touched[field] = true;
         if (service === 'simkl' && field === 'status') d.simkl.statusTouched = true;
         this._teSyncFooter();
     },
@@ -3215,7 +3790,7 @@ const App = {
                     <span class="te-brand al">AL</span>
                     <span class="te-name">AniList</span>
                     <span class="te-conn">${alOk ? '@' + this.esc(alConn.user ? alConn.user.name : '') : 'Not Connected'}</span>
-                    ${t.anilistId ? `<button class="btn-mini" onclick="window.open('https://anilist.co/anime/${t.anilistId}', '_blank')">Open ↗</button>` : ''}
+                    ${t.anilistId ? `<button class="btn-mini" onclick="window.open('https://anilist.co/anime/${this._sid(t.anilistId)}', '_blank')">Open ↗</button>` : ''}
                     ${alOk ? '' : '<button class="btn-mini" onclick="App.closeModal(); App.connectAnilistOneClick()">Connect</button>'}
                 </div>
                 ${alOk ? `
@@ -3247,7 +3822,7 @@ const App = {
                     <span class="te-brand mal">MAL</span>
                     <span class="te-name">MyAnimeList</span>
                     <span class="te-conn">${malConn && malConn.user ? '@' + this.esc(malConn.user.name) : (malConn && malConn.accessToken ? 'Connected' : 'Not Connected')}</span>
-                    ${t.malId ? `<button class="btn-mini" onclick="window.open('https://myanimelist.net/anime/${t.malId}', '_blank')">Open ↗</button>` : ''}
+                    ${t.malId ? `<button class="btn-mini" onclick="window.open('https://myanimelist.net/anime/${this._sid(t.malId)}', '_blank')">Open ↗</button>` : ''}
                     ${malOk ? '' : '<button class="btn-mini" onclick="App.closeModal(); App.connectMalOneClick()">Connect</button>'}
                 </div>
                 ${malOk ? `
@@ -3293,7 +3868,7 @@ const App = {
                     <span class="te-label">🔒 Private Entry on Simkl</span>
                     <label class="switch"><input type="checkbox" ${d.simkl.priv ? 'checked' : ''} onchange="App._teSet('simkl','priv', this.checked)"><span class="switch-track"></span></label>
                 </div>
-                <div class="te-note">Watched episodes and status changes are pushed to Simkl from this editor — score, memo and privacy are not synced yet.</div>` : ''}
+                <div class="te-note">Watched episodes, status, score and memo (with its privacy) are pushed to Simkl from this editor — only fields you change are sent (score 0 leaves your Simkl rating unchanged).</div>` : ''}
                 ${resLine('simkl')}${pendingNote('simkl')}
             </div>
             <div class="te-footer">
@@ -3320,15 +3895,24 @@ const App = {
             if (conn && conn.accessToken && t.anilistId) {
                 try {
                     const token = await this.anilistAccessToken();
+                    /* Only touched fields ride along: an untouched
+                       score slider (seeded 0 when no entry was
+                       loaded) must never send scoreRaw:0 and wipe
+                       the real AniList score. Explicitly setting
+                       the slider to 0 still sends 0 = clear. */
+                    const alTouched = d.anilist.touched || {};
                     await AniList.saveProgress(token, t.anilistId, d.anilist.progress, apiStatus[d.anilist.status] || 'CURRENT', {
-                        score: (typeof d.anilist.score === 'number' ? d.anilist.score : null),
-                        notes: d.anilist.notes || null,
-                        startedAt: fuzzy(d.anilist.start),
-                        completedAt: fuzzy(d.anilist.finish)
+                        score: alTouched.score ? d.anilist.score : null,
+                        notes: alTouched.notes ? d.anilist.notes : null,
+                        startedAt: alTouched.start ? fuzzy(d.anilist.start) : null,
+                        completedAt: alTouched.finish ? fuzzy(d.anilist.finish) : null
                     });
-                    const eps = [];
-                    for (let n = 1; n <= d.anilist.progress; n++) eps.push(n);
-                    Storage.setWatchedEps(t.id, eps, this.titleMeta(t));
+                    /* Hole-preserving local write: fill 1..progress
+                       but keep deliberate marks above it instead of
+                       rewriting watched as a flat range. */
+                    const epsSet = new Set(((Storage.getWatched()[t.id] || {}).eps || []).filter(n => n > d.anilist.progress));
+                    for (let n = 1; n <= d.anilist.progress; n++) epsSet.add(n);
+                    Storage.setWatchedEps(t.id, [...epsSet].sort((a, b) => a - b), this.titleMeta(t));
                     d.results.anilist = { ok: true, msg: 'AniList — saved ✓' };
                     d.anilist.dirty = false;
                     /* Phase 5: the confirmed save updates the cached
@@ -3358,9 +3942,34 @@ const App = {
                        or it differs from the cached entry): sending
                        the fallback 'Watching' on an episodes-only
                        save would wrongly flip a Completed show. */
-                    const statusToSend = (d.simkl.statusTouched || (d.simkl.origStatus && d.simkl.status !== d.simkl.origStatus)) ? d.simkl.status : null;
-                    await this._simklCall(sk, tok => Trackers.simklSaveProgress(sk.clientId, tok, t, d.simkl.progress, statusToSend));
-                    d.results.simkl = { ok: true, msg: 'Simkl — history saved ✓' };
+                    const skTouched = d.simkl.touched || {};
+                    /* Score/memo/privacy ride the same history call
+                       (rating + memo{is_private}) — but only when
+                       touched, so seeded blanks never overwrite.
+                       Memo needs a status to attach to, so a
+                       memo/rating-only save carries the current
+                       status explicitly. Progress likewise only
+                       sends when touched: a score-only edit must
+                       not re-mark episodes. */
+                    const skExtra = {};
+                    if (skTouched.score && d.simkl.score > 0) skExtra.rating = d.simkl.score;
+                    if (skTouched.memo || skTouched.priv) skExtra.memo = { text: d.simkl.memo || '', is_private: !!d.simkl.priv };
+                    let statusToSend = (d.simkl.statusTouched || (d.simkl.origStatus && d.simkl.status !== d.simkl.origStatus)) ? d.simkl.status : null;
+                    if (!statusToSend && (skExtra.memo || skExtra.rating)) statusToSend = d.simkl.origStatus || d.simkl.status;
+                    const progressToSend = skTouched.progress ? d.simkl.progress : 0;
+                    /* Explicit editor lowering: history-add can
+                       only add episodes, so a lower count must
+                       REMOVE the range above it or Simkl keeps
+                       the old progress while we report saved. */
+                    if (skTouched.progress && d.simkl.origProgress != null && d.simkl.progress < d.simkl.origProgress) {
+                        await this._simklCall(sk, tok => Trackers.simklRemoveProgress(sk.clientId, tok, t, d.simkl.progress + 1, d.simkl.origProgress));
+                        if (statusToSend || skExtra.rating || skExtra.memo) {
+                            await this._simklCall(sk, tok => Trackers.simklSaveProgress(sk.clientId, tok, t, 0, statusToSend, skExtra));
+                        }
+                    } else {
+                        await this._simklCall(sk, tok => Trackers.simklSaveProgress(sk.clientId, tok, t, progressToSend, statusToSend, skExtra));
+                    }
+                    d.results.simkl = { ok: true, msg: 'Simkl — saved ✓' };
                     d.simkl.dirty = false;
                     /* Phase 5: same instant apply as AniList above
                        (status only when actually changed — an
@@ -3390,7 +3999,7 @@ const App = {
                        never sent as a wipe). Needs relay v7 to
                        actually forward it; older relays ignore
                        the extra field harmlessly. */
-                    const malBody = { access_token: ml.accessToken, anime_id: t.malId, status: malApiStatus[d.mal.status] || 'watching', num_watched_episodes: d.mal.progress, ...(d.mal.score > 0 ? { score: d.mal.score } : {}) };
+                    const malBody = { access_token: ml.accessToken, anime_id: t.malId, status: malApiStatus[d.mal.status] || 'watching', num_watched_episodes: d.mal.progress, ...((d.mal.touched && d.mal.touched.score && d.mal.score > 0) ? { score: d.mal.score } : {}) };
                     let r = await this._malRelayPost('/mal/update', malBody);
                     if (!r.ok && r.status === 401) {
                         const fresh = await this._malRefreshAccess(ml);
@@ -3424,125 +4033,193 @@ const App = {
        speaks AniList. Bridge: AniList gives the MAL id; Jikan
        (MAL's public API) exposes the IMDb link; Kitsu's mapping
        API resolves MAL -> Kitsu. Resolved once, then cached. */
+    /* Item 9 ID-trust helpers. Unresolved beats guessed: a
+       wrong id asks addons for a different show, while a
+       missing dialect simply is not queried. */
+    _normIdTitle(v) {
+        return String(v || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase().replace(/&/g, ' and ')
+            .replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+    },
+    _validKitsuId(v) { return /^\d+$/.test(String(v || '')) ? String(v) : null; },
+    _validImdbId(v) { return /^tt\d+$/.test(String(v || '')) ? String(v) : null; },
+    _validNumericId(v) { return /^\d+$/.test(String(v || '')) ? Number(v) : null; },
+    /* Exact/normalized title + year (when known) + clear format
+       agreement, and the match must be UNIQUE. Anything else is
+       ambiguous and stays unresolved — never first-result. */
+    _exactTitleMatch(candidates, t, titlesOf, yearOf, isMovieOf) {
+        const want = this._normIdTitle(t && t.title);
+        const wantRomaji = this._normIdTitle(t && t.titleRomaji);
+        if (!want && !wantRomaji) return null;
+        const year = (t && /^\d{4}$/.test(String(t.year || ''))) ? String(t.year) : null;
+        const hits = (candidates || []).filter(c => {
+            const titles = (titlesOf(c) || []).map(x => this._normIdTitle(x)).filter(Boolean);
+            if (!titles.includes(want) && !(wantRomaji && titles.includes(wantRomaji))) return false;
+            if (year && String(yearOf(c) || '') !== year) return false;
+            if (t && t.type === 'Movie' && isMovieOf(c) === false) return false;
+            if (t && t.type && t.type !== 'Movie' && isMovieOf(c) === true) return false;
+            return true;
+        });
+        return hits.length === 1 ? hits[0] : null;
+    },
+    async _idFetchJson(url, deadline) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw new Error('id resolution deadline');
+        const r = await fetch(url, { signal: AbortSignal.timeout(Math.min(3500, remaining)) });
+        if (!r.ok) throw new Error('id lookup ' + r.status);
+        return r.json();
+    },
+    _idCacheFresh(entry, t) {
+        if (!entry || !entry.fetchedAt) return false; /* legacy = stale, re-resolve */
+        const age = Date.now() - entry.fetchedAt;
+        if (age < 0) return false;
+        const complete = !!(this._validKitsuId(entry.kitsu)
+            && (Number.isInteger(entry.season) || (t && t.type === 'Movie')));
+        if (complete) return age < 30 * 24 * 3600000;
+        if (entry.kitsu || entry.imdb) return age < 6 * 3600000; /* partial: short */
+        return age < 3600000; /* negative: shortest */
+    },
+
     async resolveAddonIds(t) {
-        /* 0) Self-heal: titles reached from sample rails / Continue
-           Watching may not carry their AniList/MAL ids yet. One
-           AniList search attaches the real ids so every bridge
-           below can work. */
+        const deadline = Date.now() + 5500;
+        /* 0) Self-heal missing AniList/MAL ids ONLY on an exact,
+           unique title+year match (or same known id). Ambiguous
+           search results attach nothing. */
         if ((!t.anilistId || !t.malId) && t.title) {
             try {
-                const found = await AniList.search(t.title, 5);
-                const heal = found.find(x => String(x.year) === String(t.year)) || found[0];
+                const found = await Promise.race([
+                    AniList.search(t.title, 10),
+                    new Promise((_, rej) => setTimeout(() => rej(new Error('heal deadline')), Math.max(1, deadline - Date.now())))
+                ]);
+                let heal = null;
+                if (t.anilistId) heal = (found || []).find(x => Number(x.anilistId) === Number(t.anilistId)) || null;
+                else if (t.malId) heal = (found || []).find(x => Number(x.malId) === Number(t.malId)) || null;
+                else heal = this._exactTitleMatch(found, t,
+                    x => [x.title, x.titleRomaji], x => x.year,
+                    x => x.type === 'Movie' ? true : (x.type ? false : null));
                 if (heal) {
-                    if (!t.anilistId) t.anilistId = heal.anilistId;
-                    if (!t.malId) t.malId = heal.malId;
+                    if (!t.anilistId) t.anilistId = this._validNumericId(heal.anilistId);
+                    if (!t.malId) t.malId = this._validNumericId(heal.malId);
                 }
-            } catch (e) { /* ignore — return what we have */ }
+            } catch (e) { /* unresolved — return what we have */ }
         }
-        const ids = { tt: null, kitsu: null, anilist: t.anilistId || null, mal: t.malId || null, season: null, epOffset: 0 };
-        if (!t.anilistId) return ids;
+        const ids = { tt: null, kitsu: null, anilist: this._validNumericId(t.anilistId),
+            mal: this._validNumericId(t.malId), season: null, epOffset: 0 };
+        if (!ids.anilist) return ids;
         const cache = Storage.getIdMap();
-        const hit = cache[t.anilistId];
-        /* Kitsu is the essential id for anime (season-specific;
-           sequel seasons often have NO IMDb link anywhere), so a
-           cached entry only short-circuits once kitsu resolved.
-           A cached miss is retried, never trusted forever. */
-        if (hit && hit.kitsu) {
-            ids.tt = hit.imdb || null; ids.kitsu = hit.kitsu;
-            /* Older cache entries predate season learning — only
-               a season-aware entry may short-circuit the lookup. */
-            if (hit.season !== undefined) { ids.season = hit.season; ids.epOffset = hit.epOffset || 0; return ids; }
+        const hit = cache[ids.anilist];
+        if (this._idCacheFresh(hit, t)) {
+            ids.tt = this._validImdbId(hit.imdb);
+            ids.kitsu = this._validKitsuId(hit.kitsu);
+            ids.season = Number.isInteger(hit.season) && hit.season > 0 ? hit.season : null;
+            ids.epOffset = Number.isInteger(hit.epOffset) && hit.epOffset > 0 ? hit.epOffset : 0;
+            return ids;
         }
-        if (hit && hit.imdb) ids.tt = hit.imdb;
-
-        /* 1) PRIMARY: api.ani.zip — one call from the AniList id
-           straight to kitsu + imdb + mal (verified live: Gintama
-           S3 -> kitsu 10083, tt0988818). Open CORS, and a PLAIN
-           get — no custom headers anywhere in this function, so
-           the browser never sends a CORS preflight (which file://
-           pages fail against strict APIs). */
+        const sources = [];
+        /* 1) PRIMARY: api.ani.zip keyed by AniList id — a direct
+           mapping, not a search, so no title matching needed.
+           Values are still shape-validated before use/cache. */
         try {
-            const rz = await fetch('https://api.ani.zip/mappings?anilist_id=' + t.anilistId);
-            if (rz.ok) {
-                const jz = await rz.json();
-                const m = (jz && jz.mappings) || {};
-                if (m.kitsu_id) ids.kitsu = String(m.kitsu_id);
-                if (m.imdb_id && /^tt\d+/.test(m.imdb_id)) ids.tt = m.imdb_id;
-                if (m.mal_id && !ids.mal) ids.mal = m.mal_id;
-                /* ani.zip also knows where this entry's Episode 1
-                   sits inside the parent series: its TVDB season
-                   number and its absolute episode number. IMDb
-                   addons need both (see streamIdsFor). */
-                const ep1 = jz && jz.episodes && jz.episodes['1'];
-                if (ep1) {
-                    if (typeof ep1.seasonNumber === 'number' && ep1.seasonNumber > 0) ids.season = ep1.seasonNumber;
-                    if (typeof ep1.absoluteEpisodeNumber === 'number' && ep1.absoluteEpisodeNumber > 1) ids.epOffset = ep1.absoluteEpisodeNumber - 1;
-                }
+            const jz = await this._idFetchJson('https://api.ani.zip/mappings?anilist_id=' + ids.anilist, deadline);
+            const m = (jz && jz.mappings) || {};
+            ids.kitsu = this._validKitsuId(m.kitsu_id);
+            ids.tt = this._validImdbId(m.imdb_id);
+            if (!ids.mal) ids.mal = this._validNumericId(m.mal_id);
+            const ep1 = jz && jz.episodes && jz.episodes['1'];
+            if (ep1) {
+                if (Number.isInteger(ep1.seasonNumber) && ep1.seasonNumber > 0) ids.season = ep1.seasonNumber;
+                if (Number.isInteger(ep1.absoluteEpisodeNumber) && ep1.absoluteEpisodeNumber > 1) ids.epOffset = ep1.absoluteEpisodeNumber - 1;
             }
+            if (ids.kitsu || ids.tt) sources.push('ani.zip');
         } catch (e) { /* ani.zip down — fallbacks below */ }
-        /* 2) Fallback: Kitsu's own mapping table — queryable by
-           MAL id AND by AniList id (different rows exist for
-           each; sequel seasons often have only one of them).
-           kitsu.app first, legacy kitsu.io second, header-free. */
-        if (!ids.kitsu) {
-            const mapQueries = [];
-            if (t.malId) mapQueries.push('filter[externalSite]=myanimelist/anime&filter[externalId]=' + t.malId);
-            if (t.anilistId) mapQueries.push('filter[externalSite]=anilist/anime&filter[externalId]=' + t.anilistId);
-            for (const q of mapQueries) {
-                if (ids.kitsu) break;
-                for (const host of ['https://kitsu.app', 'https://kitsu.io']) {
-                    if (ids.kitsu) break;
-                    try {
-                        const r2 = await fetch(host + '/api/edge/mappings?' + q + '&include=item');
-                        const j2 = await r2.json();
-                        const item = j2 && j2.data && j2.data[0] && j2.data[0].relationships &&
-                            j2.data[0].relationships.item && j2.data[0].relationships.item.data;
-                        if (item && item.id) ids.kitsu = String(item.id);
-                    } catch (e) { /* next host / query */ }
+        /* 2) Kitsu mapping table by MAL/AniList id, in parallel.
+           Deterministic priority; distinct ids across rows/hosts
+           for the same query = ambiguous, refuse that query. */
+        if (!ids.kitsu && Date.now() < deadline) {
+            const queries = [];
+            if (ids.mal) queries.push('filter[externalSite]=myanimelist/anime&filter[externalId]=' + ids.mal);
+            queries.push('filter[externalSite]=anilist/anime&filter[externalId]=' + ids.anilist);
+            const jobs = [];
+            queries.forEach((q, qi) => ['https://kitsu.app', 'https://kitsu.io'].forEach((host, hi) => {
+                jobs.push(this._idFetchJson(host + '/api/edge/mappings?' + q + '&include=item', deadline)
+                    .then(j => ({ qi, hi, j })).catch(() => null));
+            }));
+            const results = (await Promise.all(jobs)).filter(Boolean)
+                .sort((a, b) => a.qi - b.qi || a.hi - b.hi);
+            for (const { j } of results) {
+                const foundIds = [...new Set(((j && j.data) || []).map(row => {
+                    const item = row && row.relationships && row.relationships.item && row.relationships.item.data;
+                    if (!item || (item.type && item.type !== 'anime')) return null;
+                    return this._validKitsuId(item.id);
+                }).filter(Boolean))];
+                if (foundIds.length === 1) { ids.kitsu = foundIds[0]; sources.push('kitsu-mapping'); break; }
+                /* >1 distinct = ambiguous mapping; 0 = no mapping.
+                   Either way this query resolves nothing. */
+            }
+        }
+        /* 3) Kitsu title search: exact/normalized title + year,
+           unique, or unresolved. A season-stripped query is only
+           trusted when the year pins the exact entry. */
+        if (!ids.kitsu && t.title && Date.now() < deadline) {
+            const stripped = t.title.replace(/\s+Season\s+\d+.*$/i, '').trim();
+            const tries = (stripped && stripped !== t.title && /^\d{4}$/.test(String(t.year || '')))
+                ? [t.title, stripped] : [t.title];
+            for (const qTitle of tries) {
+                if (ids.kitsu || Date.now() >= deadline) break;
+                try {
+                    const j3 = await this._idFetchJson('https://kitsu.app/api/edge/anime?filter[text]='
+                        + encodeURIComponent(qTitle) + '&page[limit]=10', deadline);
+                    const match = this._exactTitleMatch((j3 && j3.data) || [],
+                        Object.assign({}, t, { title: qTitle }),
+                        item => {
+                            const a = item.attributes || {};
+                            const tt = a.titles || {};
+                            return [a.canonicalTitle, tt.en, tt.en_jp, tt.ja_jp]
+                                .concat(a.abbreviatedTitles || []);
+                        },
+                        item => {
+                            const sd = item.attributes && item.attributes.startDate;
+                            return sd ? String(sd).slice(0, 4) : null;
+                        },
+                        item => {
+                            const sub = String((item.attributes || {}).subtype || '').toLowerCase();
+                            return sub ? sub === 'movie' : null;
+                        });
+                    if (match) {
+                        ids.kitsu = this._validKitsuId(match.id);
+                        if (ids.kitsu) sources.push('kitsu-title');
+                    }
+                } catch (e) { /* unresolved kitsu — other ids still apply */ }
+            }
+        }
+        /* 4) IMDb via Jikan external links: only a real
+           imdb.com/title/tt… link, unique, bounded retry. */
+        if (ids.mal && !ids.tt) {
+            for (let attempt = 0; attempt < 2 && !ids.tt && Date.now() < deadline; attempt++) {
+                try {
+                    const j = await this._idFetchJson('https://api.jikan.moe/v4/anime/' + ids.mal + '/external', deadline);
+                    const foundIds = [...new Set(((j && j.data) || []).map(e => {
+                        const m = /imdb\.com\/title\/(tt\d+)/i.exec((e && e.url) || '');
+                        return m ? m[1] : null;
+                    }).filter(Boolean))];
+                    if (foundIds.length === 1) { ids.tt = foundIds[0]; sources.push('jikan'); }
+                    else if (foundIds.length > 1) break; /* ambiguous — refuse */
+                } catch (e) { /* bridge source down */ }
+                if (!ids.tt && attempt === 0 && deadline - Date.now() > 900) {
+                    await new Promise(res => setTimeout(res, 700));
                 }
             }
         }
-        /* 3) Fallback: search Kitsu by title — full title first,
-           then with any "Season N" suffix stripped (Kitsu calls
-           this entry "Gintama°", not "Gintama Season 3").
-           Prefer the result whose start year matches. */
-        if (!ids.kitsu && t.title) {
-            const stripped = t.title.replace(/\s+Season\s+\d+.*$/i, '').trim();
-            const tries = stripped && stripped !== t.title ? [t.title, stripped] : [t.title];
-            for (const qTitle of tries) {
-                if (ids.kitsu) break;
-                try {
-                    const r3 = await fetch('https://kitsu.app/api/edge/anime?filter[text]=' + encodeURIComponent(qTitle) + '&page[limit]=10');
-                    const j3 = await r3.json();
-                    const list = (j3 && j3.data) || [];
-                    const match = list.find(item => {
-                        const start = item.attributes && item.attributes.startDate;
-                        return start && t.year && String(start).indexOf(String(t.year)) === 0;
-                    }) || list[0];
-                    if (match && match.id) ids.kitsu = String(match.id);
-                } catch (e) { /* ignore — other ids still apply */ }
-            }
-        }
-        /* 4) IMDb via Jikan (MAL's external links). Reliable for
-           first seasons and movies; sequels usually have none,
-           which is exactly why kitsu is resolved first. */
-        if (t.malId && !ids.tt) {
-            for (let attempt = 0; attempt < 2 && !ids.tt; attempt++) {
-                try {
-                    const r = await fetch('https://api.jikan.moe/v4/anime/' + t.malId + '/external');
-                    const j = await r.json();
-                    const imdb = ((j && j.data) || []).find(e => /imdb/i.test(e.name || ''));
-                    if (imdb) { const m = /tt\d+/.exec(imdb.url || ''); if (m) ids.tt = m[0]; }
-                } catch (e) { /* bridge source down — other ids still apply */ }
-                if (!ids.tt && attempt === 0) await new Promise(res => setTimeout(res, 700));
-            }
-        }
-        /* Never cache a total miss — an empty entry proves
-           nothing and must not shadow a later retry. */
-        if (ids.tt || ids.kitsu) {
-            cache[t.anilistId] = { imdb: ids.tt, kitsu: ids.kitsu, season: ids.season, epOffset: ids.epOffset };
-            Storage.saveIdMap(cache);
-        }
+        /* Cache v2: partial/negative entries are cached ONLY as
+           incomplete with short TTL (see _idCacheFresh) — never
+           as complete, never forever. This also overwrites any
+           legacy poisoned entry for this title. */
+        cache[ids.anilist] = {
+            imdb: ids.tt, kitsu: ids.kitsu, season: ids.season, epOffset: ids.epOffset,
+            fetchedAt: Date.now(), source: sources.join('+') || 'none',
+            complete: !!(ids.kitsu && (ids.season !== null || t.type === 'Movie'))
+        };
+        Storage.saveIdMap(cache);
         return ids;
     },
 
@@ -3564,30 +4241,37 @@ const App = {
            hardcoding :1: fetched Season 1 for Black Clover Season 2
            (his live catch, 2026-10-23). Kitsu/AniList/MAL ids are
            per-season entries already and need no season number. */
-        const sMatch = /season\s*(\d+)|(\d+)\s*(?:nd|rd|th)\s*season/i.exec(t.title || '');
-        const titleSeason = sMatch ? (parseInt(sMatch[1] || sMatch[2], 10) || null) : null;
-        /* ani.zip's measured season beats the title guess (a
-           "Part 2" cour is still IMDb season 1 — its episodes are
-           reached through the absolute candidate below instead). */
-        const seasonNum = ids.season || titleSeason || 1;
-        /* Kitsu first: it is season-exact for anime. */
-        if (ids.kitsu && wants('kitsu')) out.push(isMovie ? 'kitsu:' + ids.kitsu : 'kitsu:' + ids.kitsu + ':' + ep);
-        if (ids.tt && wants('tt')) {
-            if (isMovie) out.push(ids.tt);
-            else {
-                out.push(ids.tt + ':' + seasonNum + ':' + ep);
+        /* Item 9: IMDb coordinates only from a MEASURED season
+           (ani.zip). No title-regex guess, no default season 1 —
+           a "Part 2" cour or split season would ask for the
+           wrong episodes. Unknown season = tt dialect simply
+           not queried; kitsu/anilist/mal are per-entry exact. */
+        const seasonNum = (Number.isInteger(ids.season) && ids.season > 0) ? ids.season : null;
+        const kitsuId = this._validKitsuId(ids.kitsu);
+        const ttId = this._validImdbId(ids.tt);
+        const anilistId = this._validNumericId(ids.anilist);
+        const malId = this._validNumericId(ids.mal);
+        /* Kitsu first: it is season-exact for anime. No id is
+           ever fabricated from another database's id. */
+        if (kitsuId && wants('kitsu')) out.push(isMovie ? 'kitsu:' + kitsuId : 'kitsu:' + kitsuId + ':' + ep);
+        if (ttId && wants('tt')) {
+            if (isMovie) out.push(ttId);
+            else if (seasonNum !== null) {
+                out.push(ttId + ':' + seasonNum + ':' + ep);
                 /* Long-running series are often indexed by absolute
                    episode under season 1 (ani.zip measured the
                    offset — no per-show magic numbers). */
-                if (ids.epOffset > 0) out.push(ids.tt + ':1:' + (ids.epOffset + ep));
+                if (Number.isInteger(ids.epOffset) && ids.epOffset > 0) out.push(ttId + ':1:' + (ids.epOffset + ep));
             }
         }
-        if (ids.anilist && wants('anilist')) out.push(isMovie ? 'anilist:' + ids.anilist : 'anilist:' + ids.anilist + ':' + ep);
-        if (ids.mal && wants('mal')) out.push(isMovie ? 'mal:' + ids.mal : 'mal:' + ids.mal + ':' + ep);
+        if (anilistId && wants('anilist')) out.push(isMovie ? 'anilist:' + anilistId : 'anilist:' + anilistId + ':' + ep);
+        if (malId && wants('mal')) out.push(isMovie ? 'mal:' + malId : 'mal:' + malId + ':' + ep);
         return out;
     },
 
     playTitle(id, episode) {
+        const t = this.titleById(id);
+        if (t && episode && this.isUpcomingEp(t, episode, this.currentTitleId === id ? this.epDataFor(episode) : null)) return;
         this.openStreams(id, episode || null);
     },
 
@@ -3608,6 +4292,8 @@ const App = {
     },
 
     openStreams(titleId, episode) {
+        const guardT = this.titleById(titleId);
+        if (guardT && episode && this.isUpcomingEp(guardT, episode, this.currentTitleId === titleId ? this.epDataFor(episode) : null)) return;
         /* Addon chips from the first frame (2026-10-26, iOS
            report): the chips row used to wait for loadStreams'
            heal + ID-bridge phases, so during the opening seconds
@@ -3622,31 +4308,117 @@ const App = {
         this.loadStreams();
     },
 
+    /* Item 8 helpers: identity, ranking, background heal. */
+    _streamKey(s) {
+        if (!s) return '';
+        if (s.url) return 'url:' + String(s.url).trim();
+        if (s.infoHash) {
+            const fi = (s.fileIdx !== undefined && s.fileIdx !== null) ? s.fileIdx
+                : ((s.behaviorHints || {}).fileIdx !== undefined ? s.behaviorHints.fileIdx : '');
+            return 'hash:' + String(s.infoHash).toLowerCase() + ':' + fi;
+        }
+        if (s.externalUrl) return 'ext:' + String(s.externalUrl).trim();
+        return 'name:' + (s.name || '') + '|' + (s.title || s.description || '');
+    },
+
+    _streamResolution(s) {
+        const text = ((s && s.name) || '') + ' ' + ((s && s.title) || '') + ' ' + ((s && s.description) || '');
+        if (/\b(2160p?|4k|uhd)\b/i.test(text)) return 2160;
+        if (/\b1440p?\b/i.test(text)) return 1440;
+        if (/\b1080p?\b/i.test(text)) return 1080;
+        if (/\b720p?\b/i.test(text)) return 720;
+        if (/\b480p?\b/i.test(text)) return 480;
+        if (/\b360p?\b/i.test(text)) return 360;
+        return 0;
+    },
+
+    _streamSizeBytes(s) {
+        const d = this.parseStreamDesc(s || {});
+        const m = /([\d.]+)\s*([KMGT])B/i.exec(d.size || '');
+        if (!m) return 0;
+        const mult = { K: 1e3, M: 1e6, G: 1e9, T: 1e12 }[m[2].toUpperCase()] || 1;
+        return parseFloat(m[1]) * mult;
+    },
+
+    /* Explainable rank, best first: browser-ready, resolution,
+       seeders, size, then original addon order (stable seq).
+       Groups themselves stay in the user's addon order. */
+    _rankStreams(list) {
+        return list.map((s, seq) => ({ s, seq })).sort((a, b) => {
+            const sup = (this.isStreamSupported(b.s) ? 1 : 0) - (this.isStreamSupported(a.s) ? 1 : 0);
+            if (sup) return sup;
+            const res = this._streamResolution(b.s) - this._streamResolution(a.s);
+            if (res) return res;
+            const seed = (parseInt(String(this.parseStreamDesc(b.s).seeders || '0').replace(/,/g, ''), 10) || 0)
+                - (parseInt(String(this.parseStreamDesc(a.s).seeders || '0').replace(/,/g, ''), 10) || 0);
+            if (seed) return seed;
+            const size = this._streamSizeBytes(b.s) - this._streamSizeBytes(a.s);
+            if (size) return size;
+            return a.seq - b.seq;
+        }).map(x => x.s);
+    },
+
+    _dedupeStreams(list) {
+        const seen = new Set();
+        const out = [];
+        for (const s of list || []) {
+            const key = this._streamKey(s);
+            if (key && seen.has(key)) continue;
+            if (key) seen.add(key);
+            out.push(s);
+        }
+        return out;
+    },
+
+    /* Manifest heal runs in the BACKGROUND (never blocks opening
+       streams), in parallel, at most once a week per addon —
+       healedAt is stamped on success AND failure, so addons that
+       legitimately declare no idPrefixes are not refetched on
+       every open. Current search uses records as-is; the healed
+       record benefits the next open. */
+    _healAddonsInBackground(addons) {
+        const WEEK = 7 * 24 * 60 * 60 * 1000;
+        const stale = (addons || []).filter(a => !(a.idPrefixes || []).length
+            && (!a.healedAt || (Date.now() - a.healedAt) > WEEK));
+        if (!stale.length) return;
+        this._addonHealInFlight = this._addonHealInFlight || new Set();
+        const todo = stale.filter(a => !this._addonHealInFlight.has(a.manifestUrl));
+        if (!todo.length) return;
+        todo.forEach(a => this._addonHealInFlight.add(a.manifestUrl));
+        (async () => {
+            const results = await Promise.allSettled(todo.map(async (s) => {
+                try {
+                    const fresh = await Addons.fetchManifest(s.manifestUrl);
+                    fresh.enabled = s.enabled;
+                    fresh.addedAt = s.addedAt || 0;
+                    fresh.healedAt = Date.now();
+                    return { url: s.manifestUrl, record: fresh };
+                } catch (e) {
+                    return { url: s.manifestUrl, record: null };
+                }
+            }));
+            try {
+                const all = Storage.getAddons();
+                let changed = false;
+                for (const r of results) {
+                    if (r.status !== 'fulfilled') continue;
+                    const at = all.findIndex(x => x.manifestUrl === r.value.url);
+                    if (at < 0) continue;
+                    if (r.value.record) all[at] = r.value.record;
+                    else all[at] = Object.assign({}, all[at], { healedAt: Date.now() });
+                    changed = true;
+                }
+                if (changed) Storage.saveAddons(all);
+            } catch (e) { /* healing is best-effort */ }
+            todo.forEach(a => this._addonHealInFlight.delete(a.manifestUrl));
+        })();
+    },
+
     async loadStreams() {
         const st = this.streamsState;
         let t = this.titleById(st.titleId);
-        let addons = Storage.getAddons().filter(a => a.enabled && (!a.resources.length || a.resources.includes('stream')));
-        /* Auto-heal: addons installed before the manifest parser
-           learned resource-level idPrefixes carry an empty list
-           ("accepts everything"). Re-read their manifests once so
-           each addon is only ever asked in dialects it knows. */
-        const stale = addons.filter(a => !(a.idPrefixes || []).length);
-        if (stale.length) {
-            try {
-                const all = Storage.getAddons();
-                for (const s of stale) {
-                    try {
-                        const fresh = await Addons.fetchManifest(s.manifestUrl);
-                        fresh.enabled = s.enabled;
-                        fresh.addedAt = s.addedAt || 0;
-                        const at = all.findIndex(x => x.manifestUrl === s.manifestUrl);
-                        if (at >= 0) all[at] = fresh;
-                    } catch (e) { /* keep the stale record */ }
-                }
-                Storage.saveAddons(all);
-                addons = Storage.getAddons().filter(a => a.enabled && (!a.resources.length || a.resources.includes('stream')));
-            } catch (e) { /* healing is best-effort */ }
-        }
+        const addons = Storage.getAddons().filter(a => a.enabled && (!a.resources.length || a.resources.includes('stream')));
+        this._healAddonsInBackground(addons);
         if (this.streamsState !== st) return;
         st.addons = addons;
         if (!addons.length) st.loading = false;
@@ -3657,8 +4429,6 @@ const App = {
             this.renderStreams();
         }
         if (!addons.length) return;
-        /* The ID bridge must never freeze this screen: a slow or
-           failing bridge falls back to the ids we already have. */
         let ids = { tt: null, kitsu: null, anilist: t.anilistId || null, mal: t.malId || null };
         try {
             ids = await Promise.race([
@@ -3666,30 +4436,64 @@ const App = {
                 new Promise(resolve => setTimeout(() => resolve(ids), 6000))
             ]);
         } catch (e) { /* keep the fallback ids */ }
+        if (this.streamsState !== st) return;
+        /* Bounded concurrency across ALL candidate requests:
+           addons and their ID forms run in parallel, but a user
+           with many addons cannot fan out unbounded requests. */
+        let active = 0;
+        const waiters = [];
+        const runLimited = async (fn) => {
+            if (active >= 6) await new Promise(res => waiters.push(res));
+            active++;
+            try { return await fn(); }
+            finally {
+                active--;
+                const next = waiters.shift();
+                if (next) next();
+            }
+        };
         await Promise.allSettled(addons.map(async (addon, idx) => {
-            /* Anime-only addons (manifest types: ['anime']) want
-               /stream/anime/…, general ones want /stream/series/… */
             const addonTypes = addon.types || [];
             const type = t.type === 'Movie' ? 'movie'
                 : (addonTypes.includes('anime') && !addonTypes.includes('series')) ? 'anime' : 'series';
             const sids = this.streamIdsFor(addon, ids, t, st.episode);
             if (!sids.length) {
-                st.groups.push({ addon, idx, streams: [], note: 'No compatible ID for this title — ' + addon.name + ' understands: ' + ((addon.idPrefixes || []).join(', ') || 'imdb ids') });
-            } else {
+                st.groups.push({ addon, idx, streams: [], done: true, note: 'No compatible ID for this title — ' + addon.name + ' understands: ' + ((addon.idPrefixes || []).join(', ') || 'imdb ids') });
+                if (this.streamsState === st) this.renderStreams();
+                return;
+            }
+            /* Partial publish: group appears immediately and fills
+               as each candidate settles, in stable ranked order.
+               One candidate failing/timing out skips only itself. */
+            const group = { addon, idx, streams: [], done: false, sidNote: 'Asked as ' + sids.join(' · ') };
+            st.groups.push(group);
+            const collected = [];
+            let failures = 0;
+            let firstError = null;
+            await Promise.allSettled(sids.map(sid => runLimited(async () => {
                 try {
-                    const merged = [];
-                    const seen = new Set();
-                    for (const sid of sids) {
-                        const found = await Addons.getStreams(addon, type, sid);
-                        for (const s of found) {
-                            const key = s.url || s.infoHash || ((s.name || '') + '|' + (s.title || ''));
-                            if (!seen.has(key)) { seen.add(key); merged.push(s); }
-                        }
-                    }
-                    st.groups.push({ addon, idx, streams: merged, sidNote: 'Asked as ' + sids.join(' · ') });
+                    const found = await Addons.getStreams(addon, type, sid, 25000);
+                    for (const s of found || []) collected.push(s);
                 } catch (e) {
-                    st.groups.push({ addon, idx, streams: [], note: 'Could not fetch: ' + e.message });
+                    failures++;
+                    if (!firstError) firstError = e;
                 }
+                group.streams = this._rankStreams(this._dedupeStreams(collected));
+                /* Throttled publish: partial results appear fast
+                   without a full DOM rebuild per candidate. */
+                if (!st._renderTimer) {
+                    st._renderTimer = setTimeout(() => {
+                        st._renderTimer = null;
+                        if (this.streamsState === st) this.renderStreams();
+                    }, 200);
+                }
+            })));
+            group.done = true;
+            group.streams = this._rankStreams(this._dedupeStreams(collected));
+            if (!group.streams.length && failures) {
+                group.note = 'Could not fetch: ' + ((firstError && firstError.message) || 'addon did not answer');
+            } else if (failures) {
+                group.note = 'Some ID forms did not answer — showing what arrived.';
             }
             if (this.streamsState === st) this.renderStreams();
         }));
@@ -3736,7 +4540,19 @@ const App = {
         const st = this.streamsState;
         if (!box || !st) return;
         const t = this.titleById(st.titleId);
-        const groups = st.groups.slice().sort((a, b) => a.idx - b.idx);
+        const rawGroups = st.groups.slice().sort((a, b) => a.idx - b.idx);
+        /* Cross-addon dedupe: identical stream (same URL, or same
+           infoHash+fileIdx) shows once, under the earliest addon
+           in the user's order. */
+        const _seenGlobal = new Set();
+        const groups = rawGroups.map(g => Object.assign({}, g, {
+            streams: (g.streams || []).filter(s => {
+                const key = this._streamKey(s);
+                if (key && _seenGlobal.has(key)) return false;
+                if (key) _seenGlobal.add(key);
+                return true;
+            })
+        }));
         const total = groups.reduce((n, g) => n + g.streams.length, 0);
         const supportedTotal = groups.reduce((n, g) => n + g.streams.filter(s => this.isStreamSupported(s)).length, 0);
         st.flat = [];
@@ -3800,7 +4616,7 @@ const App = {
                            (loadStreams already filtered to the
                            stream resource), and a chip spins while
                            its addon is still searching. */
-                        const done = groups.some(g => g.idx === i);
+                        const done = groups.some(g => g.idx === i && g.done !== false);
                         const gObj = done ? groups.find(g => g.idx === i) : null;
                         const count = gObj ? (st.supportedOnly ? gObj.streams.filter(s => this.isStreamSupported(s)).length : gObj.streams.length) : null;
                         return `<button class="ftab ${st.tab === i ? 'active' : ''}" onclick="App.setStreamTab(${i})">${done ? '' : '<span class="chip-spin"></span>'}${this._escEp(a.name)}${done ? ' · ' + count : ''}</button>`;
@@ -4272,8 +5088,33 @@ const App = {
        settings, addons, watched, library, tracking, caches, auth)
        plus sessionStorage, then reloads to a clean gate. Sign Out
        deliberately does NOT do this. */
-    wipeDeviceData() {
+    async wipeDeviceData() {
         if (!confirm('Reset all local data on this browser? This will permanently delete your profiles, installed addons, watch history, and local library.')) return;
+        /* Stop anything that could push after the reset: outbox
+           worker + sync debounce, and block new flushes. */
+        try {
+            if (typeof Tracker !== 'undefined') {
+                Tracker._wiping = true;
+                Tracker._clearOutboxTick();
+                Tracker._memOutbox.clear();
+                Tracker._outboxIds.clear();
+                Tracker._outboxCount = 0;
+                Tracker._outboxReasons = {};
+                Tracker._memPending.clear();
+                Tracker._openScope = null;
+                Tracker._scopeGen = (Tracker._scopeGen || 0) + 1;
+                this._pendingProgress = {};
+            }
+        } catch (e) {}
+        try {
+            if (typeof Sync !== 'undefined') {
+                if (Sync._pushTimer) { clearTimeout(Sync._pushTimer); Sync._pushTimer = null; }
+                Sync._dirty = false;
+            }
+        } catch (e) {}
+        /* IndexedDB TrackStore (lists/titles/outbox/pending) +
+           its localStorage fallback rows. */
+        try { if (typeof TrackStore !== 'undefined' && TrackStore.clearAll) await TrackStore.clearAll(); } catch (e) {}
         Object.keys(localStorage).forEach(k => {
             if (k.startsWith('ganime_')) localStorage.removeItem(k);
         });
@@ -4372,7 +5213,7 @@ const App = {
            so the Settings card says so instead of "sync is live". */
         const syncLine = (provider === 'simkl' && p.conn.needsReconnect) ? 'login expired — reconnect to keep syncing.' : 'sync is live.';
         this.openModal(`
-            <h3 class="modal-title">${p.name}</h3>
+            <h3 class="modal-title">${this.esc(p.name)}</h3>
             <p class="text-secondary">Connected as <b>${who}</b> — ${syncLine}</p>
             <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:14px">
                 ${provider === 'mal' ? `<button class="btn-secondary" onclick="App.closeModal(); App.openMalConnect()">Sync / Update</button>` : ''}
@@ -4416,6 +5257,10 @@ const App = {
        be hijacked by a stale stash (item 16's fix). */
     _stashOAuthReturn() {
         const stash = {
+            /* Phase 5.13: pid-scoped + expiring, so a return can
+               never land/save under a different profile. */
+            pid: (typeof Storage !== 'undefined' && Storage.getActiveProfileId) ? Storage.getActiveProfileId() : '',
+            exp: Date.now() + 30 * 60 * 1000,
             currentScreen: this.currentScreen,
             settingsPage: this.settingsPage,
             settingsParent: this.settingsParent,
@@ -4433,6 +5278,9 @@ const App = {
         let saved = null;
         try { saved = JSON.parse(window.sessionStorage.getItem('ganime_oauth_return') || 'null'); } catch (e) { saved = null; }
         try { window.sessionStorage.removeItem('ganime_oauth_return'); } catch (e) {}
+        if (saved && ((saved.exp && saved.exp < Date.now()) ||
+            (saved.pid && typeof Storage !== 'undefined' && Storage.getActiveProfileId &&
+             saved.pid !== Storage.getActiveProfileId()))) saved = null;
         if (!saved) {
             /* No stash (an old redirect, or a return without one):
                fall back to the old landing — Profile → Tracking. */
@@ -4501,6 +5349,12 @@ const App = {
                 window.history.replaceState(null, '', window.location.pathname + window.location.search);
             }
             if (!token) return;
+            let savedState = null;
+            try { savedState = JSON.parse(window.sessionStorage.getItem('ganime_oauth_anilist') || 'null'); } catch (e) { savedState = null; }
+            try { window.sessionStorage.removeItem('ganime_oauth_anilist'); } catch (e) {}
+            if (!savedState || savedState.state !== (params.get('state') || '') ||
+                (savedState.exp && savedState.exp < Date.now()) ||
+                (savedState.pid && savedState.pid !== Storage.getActiveProfileId())) return;
             const user = await AniList.viewer(token);
             Storage.saveAnilistConn({
                 clientId: (Config.OAUTH && Config.OAUTH.ANILIST_CLIENT_ID) || '',
@@ -4527,8 +5381,13 @@ const App = {
         const cid = (Config.OAUTH && Config.OAUTH.ANILIST_CLIENT_ID) || (Storage.getAnilistConn() || {}).clientId || '';
         if (!cid) { this.openAnilistConnect(); return; }
         if (window.location.protocol !== 'file:') {
+            /* Phase 5.13: state nonce stops login CSRF — a crafted
+               #access_token link no longer silently connects an
+               attacker's AniList to the active profile. */
+            const state = this._randomOAuthString(32);
+            try { window.sessionStorage.setItem('ganime_oauth_anilist', JSON.stringify({ state, pid: Storage.getActiveProfileId(), exp: Date.now() + 30 * 60 * 1000 })); } catch (e) {}
             this._stashOAuthReturn();
-            window.location.href = AniList.authorizeUrl(cid);
+            window.location.href = AniList.authorizeUrl(cid, state);
             return;
         }
         window.open(AniList.authorizeUrl(cid), '_blank');
@@ -4624,7 +5483,7 @@ const App = {
         const verifier = this._randomOAuthString(128);
         const challenge = await this._pkceS256Challenge(verifier);
         if (!challenge) { this.openSimklConnect(); return; }
-        try { window.sessionStorage.setItem('ganime_oauth_simkl', JSON.stringify({ state, verifier })); } catch (e) { /* private mode: state check skipped */ }
+        try { window.sessionStorage.setItem('ganime_oauth_simkl', JSON.stringify({ state, verifier, pid: Storage.getActiveProfileId(), exp: Date.now() + 30 * 60 * 1000 })); } catch (e) { /* private mode: state check skipped */ }
         this._stashOAuthReturn();
         window.location.href = this._simklAuthorizeUrl(cid, this._oauthRedirect('simkl'), state, challenge);
     },
@@ -4635,7 +5494,7 @@ const App = {
         if (window.location.protocol === 'file:') { this.openMalConnect(); return; }
         const state = this._randomOAuthString(32);
         const verifier = this._randomOAuthString(128);
-        try { window.sessionStorage.setItem('ganime_oauth_mal', JSON.stringify({ state, verifier })); } catch (e) { /* private mode: state check skipped */ }
+        try { window.sessionStorage.setItem('ganime_oauth_mal', JSON.stringify({ state, verifier, pid: Storage.getActiveProfileId(), exp: Date.now() + 30 * 60 * 1000 })); } catch (e) { /* private mode: state check skipped */ }
         this._stashOAuthReturn();
         window.location.href = this._malAuthorizeUrl(cid, this._oauthRedirect('mal'), verifier, state);
     },
@@ -4645,7 +5504,7 @@ const App = {
         let saved = null;
         try { saved = stored ? JSON.parse(stored) : null; } catch (e) { saved = null; }
         if (window.sessionStorage) window.sessionStorage.removeItem('ganime_oauth_' + provider);
-        if (!saved || saved.state !== state) return; // state mismatch: refuse quietly
+        if (!saved || saved.state !== state || (saved.exp && saved.exp < Date.now()) || (saved.pid && saved.pid !== Storage.getActiveProfileId())) return; // state/pid/expiry mismatch: refuse quietly
         const relay = (Config.OAUTH && Config.OAUTH.RELAY_URL) || '';
         const redirectUri = this._oauthRedirect(provider);
         if (!relay) return;
@@ -4983,8 +5842,8 @@ const App = {
 
     /* The stored implicit-grant token (1-year life; AniList
        has no refresh tokens — expiry means reconnecting). */
-    async anilistAccessToken() {
-        const conn = Storage.getAnilistConn();
+    async anilistAccessToken(pid) {
+        const conn = Storage.getAnilistConn(pid);
         if (!conn || !conn.accessToken) return null;
         if (conn.expiresAt && Date.now() > conn.expiresAt) return null;
         return conn.accessToken;
@@ -5044,7 +5903,7 @@ const App = {
         const relay = (Config.OAUTH && Config.OAUTH.RELAY_URL) || '';
         if (!relay) return { ok: false, status: 0, data: {} };
         try {
-            const res = await fetch(relay + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+            const res = await fetch(relay + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(12000) });
             const data = await res.json().catch(() => ({}));
             return { ok: res.ok, status: res.status, data };
         } catch (e) { return { ok: false, status: 0, data: {} }; }
@@ -5052,13 +5911,26 @@ const App = {
 
     /* MAL token refresh via the relay (secret stays in the worker).
        Saves the new tokens and returns the new access token, or null. */
-    async _malRefreshAccess(mal) {
+    async _malRefreshAccess(mal, pid) {
         if (!mal || !mal.refreshToken) return null;
-        const ref = await this._malRelayPost('/mal/refresh', { refresh_token: mal.refreshToken });
-        if (!ref.ok || !ref.data.access_token) return null;
-        const token = ref.data.access_token;
-        Storage.saveMalConn({ ...mal, accessToken: token, refreshToken: ref.data.refresh_token || mal.refreshToken, expiresAt: ref.data.expires_in ? Date.now() + ref.data.expires_in * 1000 : 0 });
-        return token;
+        /* Item 11: single-flight per profile — MAL rotates the
+           refresh token, parallel refreshes invalidate each
+           other. Different profiles refresh independently. */
+        this._malRefreshing = this._malRefreshing || {};
+        const key = pid || '__active__';
+        if (this._malRefreshing[key]) return this._malRefreshing[key];
+        const run = (async () => {
+            try {
+                const ref = await this._malRelayPost('/mal/refresh', { refresh_token: mal.refreshToken });
+                if (!ref.ok || !ref.data.access_token) return null;
+                const token = ref.data.access_token;
+                const fresh = Storage.getMalConn(pid) || mal;
+                Storage.saveMalConn({ ...fresh, accessToken: token, refreshToken: ref.data.refresh_token || fresh.refreshToken, expiresAt: ref.data.expires_in ? Date.now() + ref.data.expires_in * 1000 : 0 }, pid);
+                return token;
+            } finally { delete this._malRefreshing[key]; }
+        })();
+        this._malRefreshing[key] = run;
+        return run;
     },
 
     /* Simkl Phase 2: token refresh, mirroring _malRefreshAccess.
@@ -5071,22 +5943,22 @@ const App = {
        is too old to have /simkl/refresh (404): that is a deploy
        skew, not a dead login, so callers fall back to the
        stored token with no flag and no prompt. */
-    async _simklRefreshAccess(sk) {
+    async _simklRefreshAccess(sk, pid) {
         if (!sk || !sk.refreshToken) return null;
         if (this._simklRefreshing) return this._simklRefreshing;
         const relay = (Config.OAUTH && Config.OAUTH.RELAY_URL) || '';
         this._simklRefreshing = (async () => {
             try {
-                const res = await fetch(relay + '/simkl/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: sk.refreshToken }) });
+                const res = await fetch(relay + '/simkl/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: sk.refreshToken }), signal: AbortSignal.timeout(12000) });
                 const data = await res.json().catch(() => ({}));
                 if (res.status === 404) return false;
                 if (!res.ok || !data.access_token) throw new Error((data && (data.error_description || data.error)) || 'Simkl refresh failed');
-                const fresh = Storage.getSimklConn() || sk;
-                Storage.saveSimklConn({ ...fresh, accessToken: data.access_token, refreshToken: data.refresh_token || fresh.refreshToken, expiresAt: data.expires_in ? Date.now() + data.expires_in * 1000 : fresh.expiresAt || 0, needsReconnect: false });
+                const fresh = Storage.getSimklConn(pid) || sk;
+                Storage.saveSimklConn({ ...fresh, accessToken: data.access_token, refreshToken: data.refresh_token || fresh.refreshToken, expiresAt: data.expires_in ? Date.now() + data.expires_in * 1000 : fresh.expiresAt || 0, needsReconnect: false }, pid);
                 return data.access_token;
             } catch (e) {
-                const cur = Storage.getSimklConn() || sk;
-                Storage.saveSimklConn({ ...cur, needsReconnect: true });
+                const cur = Storage.getSimklConn(pid) || sk;
+                Storage.saveSimklConn({ ...cur, needsReconnect: true }, pid);
                 this._simklReconnectPrompt();
                 return null;
             } finally {
@@ -5116,10 +5988,10 @@ const App = {
        stale-refresh test asserts the refresh is kicked on the
        same render tick); only the proactive path returns a
        promise. A failed renewal resolves null (prompt fired). */
-    _simklFreshToken(sk) {
+    _simklFreshToken(sk, pid) {
         if (!sk || !sk.accessToken) return null;
         if (sk.expiresAt && sk.expiresAt - Date.now() < 3600 * 1000) {
-            return this._simklRefreshAccess(sk);
+            return this._simklRefreshAccess(sk, pid);
         }
         return sk.accessToken;
     },
@@ -5128,8 +6000,8 @@ const App = {
        refresh first, then one 401 retry after a refresh. The
        call itself is fn(token), so lists, saves and the outbox
        share one retry rule instead of four copies. */
-    async _simklCall(sk, fn) {
-        let token = this._simklFreshToken(sk);
+    async _simklCall(sk, fn, pid) {
+        let token = this._simklFreshToken(sk, pid);
         if (token && typeof token.then === 'function') token = await token;
         if (token === false) token = sk.accessToken; // relay too old: stored token, no flag
         if (!token) throw new Error('Simkl needs reconnect');
@@ -5137,7 +6009,7 @@ const App = {
             return await fn(token);
         } catch (e) {
             if (e && e.simkl && e.simkl.status === 401) {
-                const fresh = await this._simklRefreshAccess(Storage.getSimklConn() || sk);
+                const fresh = await this._simklRefreshAccess(Storage.getSimklConn(pid) || sk, pid);
                 if (fresh && fresh !== false) return await fn(fresh);
             }
             throw e;
@@ -5434,74 +6306,124 @@ const App = {
        a pointless immediate refetch. */
     async pushAnilistProgress(t, opts) {
         if (!t) return;
-        const eps = (Storage.getWatched()[t.id] || {}).eps || [];
-        const progress = eps.length ? Math.max.apply(null, eps) : 0;
-        /* The three pushes are independent, so they run in parallel:
-           sequential awaits made every mark wait on AniList, then
-           Simkl, then the MAL relay — the slowest single push now
-           sets the wait, not the sum. A failing push still never
-           blocks the others (the local save is the truth). */
-        const status = (t.eps && progress >= t.eps) ? 'COMPLETED' : 'CURRENT';
-        const al = Storage.getAnilistConn();
-        const sk = Storage.getSimklConn();
-        const ml = Storage.getMalConn();
-        /* Simkl Phase 3: a failed push used to return only
-           false, so the reason died with the attempt and the
-           Library could only say "pending". The reasons map
-           carries each failure's message to the outbox item. */
-        const reasons = {};
-        const pushAl = async () => {
-            if (!(al && al.accessToken && t.anilistId)) return 'skipped';
-            try {
-                const token = await this.anilistAccessToken();
-                if (!token) return false;
-                await AniList.saveProgress(token, t.anilistId, progress, status);
-                return true;
-            } catch (e) { reasons.AniList = (e && e.message) || 'save failed'; return false; }
-        };
-        const pushSk = async () => {
-            if (!(sk && sk.accessToken && progress > 0)) return 'skipped';
-            /* Phase 7: plain marks send status in the same ONE
-               /sync/history call (COMPLETED when finished, else
-               the watching status) — progress alone left Simkl
-               showing a stale status next to a fresh count. */
-            try { await this._simklCall(sk, tok => Trackers.simklSaveProgress(sk.clientId, tok, t, progress, status)); return true; } catch (e) { reasons.Simkl = (e && e.message) || 'save failed'; return false; }
-        };
-        /* MAL scrobbling: the same mark, the same moment, as
-           AniList/Simkl — the relay PUTs the episode count (MAL's
-           update call adds the title if it is not on the list yet).
-           No MAL id or no token: skip quietly, local first. A 401
-           refreshes once and retries, like the list load. */
-        const pushMl = async () => {
-            if (!(ml && ml.accessToken && t.malId)) return 'skipped';
-            try {
-                const malStatus = (t.eps && progress >= t.eps) ? 'completed' : 'watching';
-                let r = await this._malRelayPost('/mal/update', { access_token: ml.accessToken, anime_id: t.malId, status: malStatus, num_watched_episodes: progress });
-                if (!r.ok && r.status === 401) {
-                    const fresh = await this._malRefreshAccess(ml);
-                    if (fresh) r = await this._malRelayPost('/mal/update', { access_token: fresh, anime_id: t.malId, status: malStatus, num_watched_episodes: progress });
-                }
-                return !!r.ok;
-            } catch (e) { reasons.MyAnimeList = (e && e.message) || 'save failed'; return false; }
-        };
-        const settled = await Promise.allSettled([pushAl(), pushSk(), pushMl()]);
-        const vals = settled.map(s => (s.status === 'fulfilled' ? s.value : false));
-        const attempted = vals.filter(v => v !== 'skipped');
-        const ok = attempted.every(v => v === true);
-        /* A false with no captured message (e.g. a missing token)
-           still gets a reason — "pending" alone never explains. */
-        ['AniList', 'Simkl', 'MyAnimeList'].forEach((p, i) => { if (vals[i] === false && !reasons[p]) reasons[p] = 'Sync failed'; });
-        if (!opts || !opts.skipInvalidate) {
-            this.trackingListsAt = 0;
-            /* Marks change tracker data, so every cached tab goes stale:
-               each one still shows instantly on next switch, then
-               refreshes in the background. */
-            Object.values(this.trackingCache).forEach(e => { e.at = 0; });
+        opts = opts || {};
+        /* Batch collapse per title: marks landing while a push
+           for the same title is in flight merge into ONE follow-up
+           run (explicit intent wins; advance runs read the latest
+           local max when they execute, so rapid marks collapse to
+           the highest). Scope is part of the key — another
+           profile's push never merges into this one. */
+        const scope = opts.scope || (typeof Tracker !== 'undefined' ? Tracker._scope() : { uid: 'guest', pid: Storage.getActiveProfileId() });
+        const flightKey = (scope.uid || '') + '|' + (scope.pid || '') + '|' + t.id;
+        this._pushFlights = this._pushFlights || {};
+        const flight = this._pushFlights[flightKey];
+        if (flight) {
+            flight.queued = {
+                explicit: !!(flight.queued && flight.queued.explicit) || !!opts.explicit,
+                known: opts.known || (flight.queued && flight.queued.known),
+                scope: scope, skipInvalidate: opts.skipInvalidate
+            };
+            return flight.promise;
         }
-        /* Phase 6: per-provider results, so the caller can enqueue
-           exactly the providers that failed (skipped = not
-           applicable, never enqueued). */
-        return { attempted: attempted.length, ok, results: { AniList: vals[0], Simkl: vals[1], MyAnimeList: vals[2] }, reasons: reasons };
+        const run = async (runOpts) => {
+            const eps = (Storage.getWatched()[t.id] || {}).eps || [];
+            const progress = eps.length ? Math.max.apply(null, eps) : 0;
+            const explicit = !!runOpts.explicit;
+            const pid = scope.pid;
+            const al = Storage.getAnilistConn(pid);
+            const sk = Storage.getSimklConn(pid);
+            const ml = Storage.getMalConn(pid);
+            const reasons = {};
+            /* Per-provider read-compare-write: known state comes
+               from the pre-optimistic snapshot when given, else
+               RAM/TrackStore. Scope is re-checked after every
+               HTTP call: a profile switch mid-flight must not
+               apply results (or cache invalidation) under the
+               new scope; the request itself used this scope's
+               own connections. */
+            const scopeAlive = () => typeof Tracker === 'undefined' || Tracker._sameScope(Tracker._scope(), scope);
+            const decide = async (provider) => {
+                let known = runOpts.known && runOpts.known[provider];
+                if (!known || !known.loaded) {
+                    const asyncKnown = await Tracker._knownEntryAsync(provider, t, pid);
+                    if (asyncKnown.loaded) known = asyncKnown;
+                    else if (!known) known = asyncKnown;
+                }
+                return Tracker._funnelDecision(provider, t, progress, known, explicit);
+            };
+            const pushAl = async () => {
+                if (!(al && al.accessToken && t.anilistId)) return 'skipped';
+                const d = await decide('AniList');
+                if (d.action === 'skip') return 'skipped';
+                if (d.action === 'hold') { reasons.AniList = 'Tracker list not loaded yet — held to avoid regressing AniList'; return false; }
+                try {
+                    const token = await this.anilistAccessToken(pid);
+                    if (!token) return false;
+                    await AniList.saveProgress(token, t.anilistId, d.progress, d.status);
+                    return true;
+                } catch (e) { reasons.AniList = (e && e.message) || 'save failed'; return false; }
+            };
+            const pushSk = async () => {
+                if (!(sk && sk.accessToken && (progress > 0 || explicit))) return 'skipped';
+                const d = await decide('Simkl');
+                if (d.action === 'skip') return 'skipped';
+                if (d.action === 'hold') { reasons.Simkl = 'Tracker list not loaded yet — held to avoid regressing Simkl'; return false; }
+                try {
+                    if (d.removeFrom) {
+                        await this._simklCall(sk, tok => Trackers.simklRemoveProgress(sk.clientId, tok, t, d.removeFrom, d.removeTo), pid);
+                        if (d.progress === 0 || d.status) {
+                            await this._simklCall(sk, tok => Trackers.simklSaveProgress(sk.clientId, tok, t, 0, d.status), pid);
+                        }
+                    } else {
+                        await this._simklCall(sk, tok => Trackers.simklSaveProgress(sk.clientId, tok, t, d.progress, d.status), pid);
+                    }
+                    return true;
+                } catch (e) { reasons.Simkl = (e && e.message) || 'save failed'; return false; }
+            };
+            const pushMl = async () => {
+                if (!(ml && ml.accessToken && t.malId)) return 'skipped';
+                const d = await decide('MyAnimeList');
+                if (d.action === 'skip') return 'skipped';
+                if (d.action === 'hold') { reasons.MyAnimeList = 'Tracker list not loaded yet — held to avoid regressing MAL'; return false; }
+                try {
+                    const malStatusMap = { CURRENT: 'watching', COMPLETED: 'completed', PLANNING: 'plan_to_watch', PAUSED: 'on_hold', DROPPED: 'dropped', REPEATING: 'watching' };
+                    const malStatus = malStatusMap[d.status] || 'watching';
+                    let r = await this._malRelayPost('/mal/update', { access_token: ml.accessToken, anime_id: t.malId, status: malStatus, num_watched_episodes: d.progress });
+                    if (!r.ok && r.status === 401 && scopeAlive()) {
+                        const fresh = await this._malRefreshAccess(ml, pid);
+                        if (fresh) r = await this._malRelayPost('/mal/update', { access_token: fresh, anime_id: t.malId, status: malStatus, num_watched_episodes: d.progress });
+                    }
+                    if (!r.ok) reasons.MyAnimeList = (r.data && (r.data.error || r.data.message)) || 'save failed';
+                    return !!r.ok;
+                } catch (e) { reasons.MyAnimeList = (e && e.message) || 'save failed'; return false; }
+            };
+            const settled = await Promise.allSettled([pushAl(), pushSk(), pushMl()]);
+            const vals = settled.map(x => (x.status === 'fulfilled' ? x.value : false));
+            const attempted = vals.filter(v => v !== 'skipped');
+            const ok = attempted.every(v => v === true);
+            ['AniList', 'Simkl', 'MyAnimeList'].forEach((prov, i) => { if (vals[i] === false && !reasons[prov]) reasons[prov] = 'Sync failed'; });
+            if ((!runOpts.skipInvalidate) && scopeAlive()) {
+                this.trackingListsAt = 0;
+                Object.values(this.trackingCache).forEach(e => { e.at = 0; });
+            }
+            return { attempted: attempted.length, ok, results: { AniList: vals[0], Simkl: vals[1], MyAnimeList: vals[2] }, reasons: reasons };
+        };
+        const entry = { queued: null, promise: null };
+        entry.promise = (async () => {
+            try {
+                let result = await run(opts);
+                while (entry.queued) {
+                    const q = entry.queued;
+                    entry.queued = null;
+                    result = await run(q);
+                }
+                return result;
+            } finally {
+                if (this._pushFlights[flightKey] === entry) delete this._pushFlights[flightKey];
+            }
+        })();
+        this._pushFlights[flightKey] = entry;
+        return entry.promise;
     },
 
     /* ---------- Library (Tracking stage) ---------- */
@@ -5617,8 +6539,8 @@ const App = {
         const entryTitle = id => {
             const meta = (lib[id] && lib[id].meta) || {};
             const t = { id, title: meta.title || 'Unknown title', poster: meta.poster || '', cover: meta.cover || '', hue: meta.hue || 210, year: meta.year || '', type: meta.type || 'TV', eps: meta.total || 0, score: '—', anilistId: meta.anilistId || null };
-            this.cacheTitles([t]);
-            return t;
+            this.cacheTitles([t], { fetchedAt: 0 });
+            return this.titleCache[id] || t;
         };
         const shown = ids.filter(id => lib[id].status && (filter === 'ALL' || lib[id].status === filter));
         /* Local sort (2026-10-27 fix): the sort button used to do
@@ -5651,7 +6573,7 @@ const App = {
         shown.sort(localSort);
         const cards = shown.map(id => {
             const t = entryTitle(id);
-            const total = t.eps || 0;
+            const total = this.episodeTotal(t);
             const seen = ((watchedMap[id] || {}).eps || []).length;
             /* Same caught-up rule as the tracker cards: no total +
                airing show fills against episodes out so far, and
@@ -5866,7 +6788,7 @@ const App = {
        identical to the old inline version. */
     libProgHTML(e) {
         const t = e.media;
-        const total = t.eps || 0;
+        const total = this.episodeTotal(t);
         /* Caught-up bar (all tabs): with no announced total, an
            airing show fills against episodes out so far (nextEp -
            1), so the bar moves as you watch and as new episodes
@@ -5911,7 +6833,7 @@ const App = {
     pageLayout() {
         const s = Storage.getSettings();
         const themes = Config.ACCENT_PRESETS.map(p => `
-            <button class="theme-choice ${s.accentId === p.id ? 'active' : ''}" onclick="App.setAccent('${p.id}')">
+            <button class="theme-choice ${s.accentId === p.id ? 'active' : ''}" onclick="App.setAccent('${this._sid(p.id)}')">
                 <span class="theme-dot" style="background:${p.color}">${s.accentId === p.id ? '✓' : ''}</span>
                 <span class="theme-name">${this.esc(p.name)}</span>
                 <span class="theme-bar" style="background:${p.color}"></span>
@@ -5930,13 +6852,6 @@ const App = {
             <div class="section-label">HOME & DETAILS</div>
             <div class="settings-group">
                 ${this.sSelect('heroStyle', 'Hero Style', ['full_bleed', 'card'])}
-                ${this.sToggle('heroTrailerAutoplay', 'Hero Trailer Autoplay', 'Play trailers automatically in the hero carousel')}
-                ${this.sToggle('heroTrailerSound', 'Hero Trailer Sound')}
-                ${this.sSelect('heroTrailerDelay', 'Hero Trailer Delay', ['Instant', '3s', '5s', '10s'])}
-                ${this.sToggle('dynamicBackgroundColor', 'Dynamic Background Colour', 'Tint the screen from the focused title artwork')}
-                ${this.sToggle('catalogAccentUnderline', 'Catalog Accent Underline', 'Accent underline beneath the focused catalog title')}
-                ${this.sToggle('detailBudgetRevenue', 'Budget & Revenue on Details')}
-                ${this.sToggle('detailIconActionRow', 'Icon Action Row on Details')}
                 ${this.sToggle('showHero', 'Show featured anime on Home')}
                 ${this.sRow('Collections', 'Create custom catalog groupings with folders shown on Home.', "App.collectionPicker()")}
                 ${this.sToggle('showContinueWatching', 'Show Continue Watching')}
@@ -6064,7 +6979,7 @@ const App = {
         const rows = addons.length ? addons.map((a, i) => `
             <div class="addon-card">
                 <div class="addon-top">
-                    <div class="addon-logo">${(a.logo && /^https?:\/\//i.test(a.logo)) ? `<img src="${this.esc(a.logo)}" alt="">` : `<span>${this.esc(a.name.charAt(0))}</span>`}</div>
+                    <div class="addon-logo">${(a.logo && /^https:\/\//i.test(a.logo)) ? `<img src="${this.esc(a.logo)}" alt="">` : `<span>${this.esc(a.name.charAt(0))}</span>`}</div>
                     <div class="addon-name">${this.esc(a.name)} ${a.version ? `<span class="version-chip">v${this.esc(a.version)}</span>` : ''}</div>
                     <label class="switch" title="${a.enabled ? 'Enabled' : 'Disabled'}">
                         <input type="checkbox" ${a.enabled ? 'checked' : ''} onchange="App.setAddonEnabled(${i}, this.checked, this)">
@@ -6252,15 +7167,46 @@ const App = {
     /* ---------- Modals ---------- */
     openModal(html) {
         const root = document.getElementById('modalRoot');
+        /* P2 a11y: remember trigger for focus return, label
+           dialog from its .modal-title when present. */
+        this._modalReturnFocus = document.activeElement || null;
         root.innerHTML = `
             <div class="modal-backdrop" onclick="if(event.target===this) App.closeModal()">
-                <div class="modal-card">${html}</div>
+                <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle" tabindex="-1">${html}</div>
             </div>`;
+        const card = root.querySelector('.modal-card');
+        const title = card && card.querySelector('.modal-title');
+        if (title) title.id = 'modalTitle';
+        else if (card) card.removeAttribute('aria-labelledby');
+        this._bindModalKeys();
+        const first = card && card.querySelector('input, select, textarea, button:not([disabled])');
+        try { (first || card).focus(); } catch (e) {}
+    },
+
+    _bindModalKeys() {
+        if (this._modalKeysBound) return;
+        this._modalKeysBound = true;
+        document.addEventListener('keydown', ev => {
+            const card = document.querySelector('#modalRoot .modal-card');
+            if (!card) return;
+            if (ev.key === 'Escape') { ev.preventDefault(); this.closeModal(); return; }
+            if (ev.key !== 'Tab') return;
+            const focusable = [...card.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+                .filter(el => el.offsetParent !== null || el === document.activeElement);
+            if (!focusable.length) { ev.preventDefault(); card.focus(); return; }
+            const first = focusable[0], last = focusable[focusable.length - 1];
+            if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
+            else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+            else if (!card.contains(document.activeElement)) { ev.preventDefault(); first.focus(); }
+        });
     },
 
     closeModal() {
         try { if (typeof this.simklStopAutoPoll === 'function') this.simklStopAutoPoll(); } catch (e) {}
         document.getElementById('modalRoot').innerHTML = '';
+        const back = this._modalReturnFocus;
+        this._modalReturnFocus = null;
+        try { if (back && document.contains(back)) back.focus(); } catch (e) {}
     }
 };
 
@@ -6269,7 +7215,7 @@ const App = {
    One funnel for every progress change: write local, update
    the cached lists, record the unconfirmed intent, re-render,
    then push. toggleWatchedEp, markAllWatched and the player
-   auto-mark (via toggleWatchedEp) all call setProgress; the
+   auto-mark (via add-only markWatchedEp) all call setProgress; the
    editor's per-provider saves can't use the all-provider
    funnel (they carry per-provider values, plus AniList
    score/notes/dates), so they share applyLocal instead — the
@@ -6281,15 +7227,179 @@ const Tracker = {
        pin the bar forever (Phase 6 retries from the outbox). */
     PENDING_TTL_MS: 10 * 60 * 1000,
 
-    _pending() {
+    /* ---- Scope (Phase 2 item 4): every outbox/pending row is
+       owned by one account+profile. uid is the Firebase uid, or
+       'guest' for guest sessions (distinct from every account);
+       pid is the profile id. A row without BOTH is legacy and
+       quarantined: kept in storage, never flushed, never shown
+       in the count — its owner cannot be guessed safely.
+       _openScope is set only when a profile is actually open
+       (launchShell/quickSwap); the picker/gate close it, so the
+       boot worker can load rows but never flush before a
+       profile is chosen. _scopeGen fences in-flight flushes:
+       any open/close/switch bumps it, and a flush that sees a
+       new generation stops without deleting or updating rows
+       based on a result from the previous scope. ---- */
+    _openScope: null,
+    _scopeGen: 0,
+    _memPending: new Map(),
+
+    _scope() {
+        let uid = 'guest', pid = null;
+        try {
+            const a = Storage.getAuthState();
+            if (a && a.signedIn && !a.isGuest && a.uid) uid = String(a.uid);
+            pid = Storage.getActiveProfileId() || null;
+        } catch (e) {}
+        return { uid: uid, pid: pid };
+    },
+    _scopeKey(scope) { return scope ? (scope.uid + '|' + (scope.pid || '')) : ''; },
+    _sameScope(a, b) { return !!a && !!b && a.uid === b.uid && !!a.pid && a.pid === b.pid; },
+    _rowScope(row) {
+        return (row && row.uid && row.pid) ? { uid: String(row.uid), pid: String(row.pid) } : null;
+    },
+    _scopeOpened() {
+        const scope = this._scope();
+        if (!scope.pid) { this._scopeClosed(); return; }
+        if (this._sameScope(this._openScope, scope)) return;
+        this._openScope = scope;
+        this._scopeGen++;
+        this._refreshOutboxMirror();
+        this.flushOutbox(false);
+    },
+    _scopeClosed() {
+        if (!this._openScope) return;
+        this._openScope = null;
+        this._scopeGen++;
+        this._outboxIds.clear();
+        this._outboxCount = 0;
+        this._outboxReasons = {};
+        this._clearOutboxTick();
+    },
+
+    /* RAM pending is keyed by scope+title so Profile A's intent
+       can never overlay Profile B's lists. _pending() returns
+       the OPEN scope's records keyed by titleId (the shape the
+       overlay/reconcile code reads); mutations go through
+       _setPending/_clearPending, which also persist. */
+    _pendingKey(scope, titleId) {
+        return encodeURIComponent(scope.uid) + '|' + encodeURIComponent(scope.pid) + '|' + encodeURIComponent(titleId);
+    },
+    _pendingAll() {
         if (!App._pendingProgress) App._pendingProgress = {};
         return App._pendingProgress;
     },
-
+    _pending() {
+        const out = {};
+        const scope = this._openScope;
+        if (!scope) return out;
+        const all = this._pendingAll();
+        Object.keys(all).forEach(k => {
+            const r = all[k];
+            if (r && this._sameScope(this._rowScope(r), scope)) out[r.titleId] = r;
+        });
+        return out;
+    },
     _prunePending() {
-        const p = this._pending();
+        const all = this._pendingAll();
         const now = Date.now();
-        Object.keys(p).forEach(k => { if (now - (p[k].at || 0) > this.PENDING_TTL_MS) delete p[k]; });
+        Object.keys(all).forEach(k => {
+            const r = all[k];
+            if (now - ((r && r.at) || 0) > this.PENDING_TTL_MS) {
+                delete all[k];
+                this._pendingDel(k);
+            }
+        });
+    },
+    async _pendingPut(key, rec) {
+        try {
+            if (typeof TrackStore !== 'undefined' && TrackStore && TrackStore.putPending) { await TrackStore.putPending(key, rec); return; }
+        } catch (e) {}
+        this._memPending.set(key, rec);
+    },
+    async _pendingDel(key) {
+        this._memPending.delete(key);
+        try {
+            if (typeof TrackStore !== 'undefined' && TrackStore && TrackStore.deletePending) await TrackStore.deletePending(key);
+        } catch (e) {}
+    },
+    async _pendingRows() {
+        try {
+            if (typeof TrackStore !== 'undefined' && TrackStore && TrackStore.getAllPending) return (await TrackStore.getAllPending()) || [];
+        } catch (e) {}
+        return Array.from(this._memPending.entries()).map(([key, v]) => ({ ...v, key: key }));
+    },
+    /* Record intent durably BEFORE the push starts: if the tab
+       dies mid-push, boot restores this row and converts it to
+       outbox items for the providers that were applicable. */
+    _setPending(title, progress, status, lowered, providers, explicit) {
+        const scope = this._scope();
+        if (!scope.pid || this._wiping) return null;
+        const rec = {
+            uid: scope.uid, pid: scope.pid, titleId: title.id,
+            progress: progress, status: status, at: Date.now(),
+            lowered: !!lowered, explicit: !!explicit || !!lowered,
+            anilistId: title.anilistId || null, malId: title.malId || null,
+            eps: title.eps || 0, title: title.title || '',
+            providers: providers || []
+        };
+        const key = this._pendingKey(scope, title.id);
+        this._pendingAll()[key] = rec;
+        this._pendingPut(key, rec);
+        return rec;
+    },
+    _clearPending(titleId, scope) {
+        const sc = scope || this._openScope || this._scope();
+        if (!sc || !sc.pid) return;
+        const key = this._pendingKey(sc, titleId);
+        delete this._pendingAll()[key];
+        this._pendingDel(key);
+    },
+    /* Providers a push for this title would actually attempt —
+       mirrors pushAnilistProgress' applicability rules, so a
+       restored intent enqueues exactly those, never skipped
+       providers. */
+    _applicableProviders(title, progress, explicit) {
+        const out = [];
+        try {
+            const al = Storage.getAnilistConn();
+            if (al && al.accessToken && title.anilistId) out.push('AniList');
+            const sk = Storage.getSimklConn();
+            /* Explicit unmark-to-zero must reach Simkl too: the
+               old progress>0 gate silently dropped it there
+               while AniList/MAL regressed. */
+            if (sk && sk.accessToken && (progress > 0 || explicit)) out.push('Simkl');
+            const ml = Storage.getMalConn();
+            if (ml && ml.accessToken && title.malId) out.push('MyAnimeList');
+        } catch (e) {}
+        return out;
+    },
+    /* Boot restore: scoped rows return to RAM; a row whose push
+       never completed (no outbox item for an applicable
+       provider) becomes outbox items due immediately — the
+       re-push carries the same progress, so a push that DID
+       land before the tab died is harmlessly repeated.
+       Legacy unscoped rows are left in storage untouched. */
+    async _restorePending() {
+        const rows = await this._pendingRows();
+        const items = await this._obAll();
+        for (const row of rows) {
+            const scope = this._rowScope(row);
+            if (!scope || !row.titleId) continue;
+            const key = row.key || this._pendingKey(scope, row.titleId);
+            this._pendingAll()[key] = row;
+            const providers = Array.isArray(row.providers) ? row.providers : [];
+            if (!providers.length) { this._clearPending(row.titleId, scope); continue; }
+            for (const provider of providers) {
+                const id = this._outboxId(scope, provider, row.titleId);
+                if (items.some(x => x && x.id === id)) continue;
+                await this.enqueueOutbox(
+                    { id: row.titleId, title: row.title || '', eps: row.eps || 0, anilistId: row.anilistId || null, malId: row.malId || null },
+                    row.progress, row.status, provider, 'Restored pending mark',
+                    { scope: scope, due: true, restored: true, explicit: !!(row.explicit || row.lowered) });
+            }
+        }
+        this._prunePending();
     },
 
     _entryMatches(entry, title) {
@@ -6300,6 +7410,91 @@ const Tracker = {
             (title.malId && m.malId === title.malId);
     },
 
+
+    /* ---- Never-regress funnel (Phase 2 item 6) ----
+       Every tracker write is decided per provider against that
+       provider's OWN known entry (RAM cache, displayed slot, or
+       persisted TrackStore list). Advance mode (marks, auto-mark,
+       reconcile) pushes only when local progress is strictly
+       greater than the tracker's; a tracker already ahead is a
+       confirmed no-op, never a regression. Explicit mode (eye
+       unmark, editor lowering) is the only path that may lower.
+       Unknown state (list never loaded anywhere) is NOT assumed
+       to be 0: advance writes hold as pending/outbox until the
+       list loads, so a blind push can never regress a tracker
+       we simply haven't read yet. Non-CURRENT statuses
+       (PAUSED/DROPPED/PLANNING/REPEATING/COMPLETED) are preserved
+       on advance writes unless the write completes the title. */
+    _knownInLists(lists, title) {
+        let found = null;
+        Object.values(lists || {}).forEach(g => (g.entries || []).forEach(e => {
+            if (this._entryMatches(e, title)) found = { progress: e.progress || 0, status: e.status || null };
+        }));
+        return found;
+    },
+    /* Sync known-state: {loaded, entry}. loaded=false means we
+       have never seen this provider's list this session. */
+    _knownEntry(provider, title) {
+        const cached = App.trackingCache && App.trackingCache[provider];
+        if (cached && cached.lists) return { loaded: true, entry: this._knownInLists(cached.lists, title) };
+        if (App.trackingLists && App.trackingListsProvider === provider) {
+            return { loaded: true, entry: this._knownInLists(App.trackingLists, title) };
+        }
+        return { loaded: false, entry: null };
+    },
+    async _knownEntryAsync(provider, title, pid) {
+        const ram = this._knownEntry(provider, title);
+        if (ram.loaded) return ram;
+        try {
+            if (typeof TrackStore !== 'undefined' && TrackStore && TrackStore.getList && pid) {
+                const stored = await TrackStore.getList(provider, pid);
+                if (stored && stored.lists) {
+                    return { loaded: true, entry: this._knownInLists(TrackStore.expandLists(stored.lists), title) };
+                }
+            }
+        } catch (e) {}
+        return { loaded: false, entry: null };
+    },
+    /* Decide one provider write. Returns
+       {action:'push'|'skip'|'hold', progress, status, removeFrom, removeTo}
+       status is the AniList-enum status to send (callers map it);
+       removeFrom/removeTo set only for an explicit Simkl lowering. */
+    _funnelDecision(provider, title, progress, known, explicit) {
+        const total = (title && title.eps) || 0;
+        const completes = total > 0 && progress >= total;
+        if (explicit) {
+            const status = completes ? 'COMPLETED' : (progress > 0 ? 'CURRENT' : 'PLANNING');
+            const d = { action: 'push', progress: progress, status: status };
+            if (provider === 'Simkl') {
+                const knownProg = known && known.entry ? known.entry.progress : null;
+                const upper = knownProg != null ? knownProg : total;
+                if (upper > progress) { d.removeFrom = progress + 1; d.removeTo = upper; }
+                else if (knownProg == null && !total) {
+                    /* Cannot name the episodes to remove and must
+                       not fake an unmark: hold for list load. */
+                    return { action: 'hold', progress: progress, status: status };
+                }
+            }
+            return d;
+        }
+        if (!known || !known.loaded) return { action: 'hold', progress: progress, status: null };
+        const entry = known.entry;
+        if (!entry) {
+            /* List loaded, title absent = tracker progress is
+               genuinely 0; only a positive mark is worth sending. */
+            if (progress <= 0) return { action: 'skip', progress: progress, status: null };
+            return { action: 'push', progress: progress, status: completes ? 'COMPLETED' : 'CURRENT' };
+        }
+        if (entry.progress >= progress && !(completes && entry.status !== 'COMPLETED' && entry.progress === progress)) {
+            return { action: 'skip', progress: entry.progress, status: entry.status };
+        }
+        let status;
+        if (completes) status = 'COMPLETED';
+        else if (entry.status && entry.status !== 'CURRENT') status = entry.status;
+        else status = 'CURRENT';
+        return { action: 'push', progress: progress, status: status };
+    },
+
     /* Update (or add) the title's entry in cached lists. Scope
        null = every provider's cache + the displayed slot; a
        provider name = just that provider's cache (+ the
@@ -6308,19 +7503,34 @@ const Tracker = {
        An entry is only added when a status is known (a
        status-less apply, like a Simkl episodes-only editor
        save, updates in place but never invents a group). */
-    _updateCachedEntries(title, progress, status, scope, score) {
+    _updateCachedEntries(title, progress, status, scope, score, guard) {
         const nowSec = Math.floor(Date.now() / 1000);
         const seen = new Set();
         let touched = 0;
-        const applyToLists = (lists) => {
+        const applyToLists = (lists, provider) => {
             if (!lists || seen.has(lists)) return;
             seen.add(lists);
             let found = false;
             Object.values(lists).forEach(g => (g.entries || []).forEach(e => {
                 if (!this._entryMatches(e, title)) return;
                 found = true;
-                e.progress = progress;
-                if (status) e.status = status;
+                /* Advance mode never lowers the cached tracker
+                   entry or flips its status: the tracker may be
+                   ahead of this device, and the optimistic UI
+                   must not paint a regression that the funnel
+                   will (correctly) refuse to send. Explicit
+                   unmarks apply exactly. */
+                if (guard && !guard.explicit) {
+                    if (progress > (e.progress || 0)) {
+                        e.progress = progress;
+                        const total = title.eps || 0;
+                        if (total > 0 && progress >= total) e.status = 'COMPLETED';
+                        else if (!e.status || e.status === 'CURRENT') e.status = status || e.status;
+                    }
+                } else {
+                    e.progress = progress;
+                    if (status) e.status = status;
+                }
                 /* Phase 7: a user score rides along when given
                    (MAL editor save) — omitted otherwise, so an
                    unset score never clears an existing one. */
@@ -6328,7 +7538,7 @@ const Tracker = {
                 e.updatedAt = nowSec;
                 touched++;
             }));
-            if (!found && status) {
+            if (!found && status && !(guard && !guard.explicit && progress <= 0)) {
                 if (!lists[status]) lists[status] = { name: status, entries: [] };
                 lists[status].entries.push({
                     entryId: title.anilistId || title.malId || 0,
@@ -6345,11 +7555,11 @@ const Tracker = {
         };
         if (scope) {
             const cached = App.trackingCache[scope];
-            if (cached && cached.lists) applyToLists(cached.lists);
+            if (cached && cached.lists) applyToLists(cached.lists, scope);
         } else {
-            Object.values(App.trackingCache || {}).forEach(c => { if (c && c.lists) applyToLists(c.lists); });
+            Object.entries(App.trackingCache || {}).forEach(([prov, c]) => { if (c && c.lists) applyToLists(c.lists, prov); });
         }
-        if (App.trackingLists && (!scope || App.trackingListsProvider === scope)) applyToLists(App.trackingLists);
+        if (App.trackingLists && (!scope || App.trackingListsProvider === scope)) applyToLists(App.trackingLists, App.trackingListsProvider);
         return touched;
     },
 
@@ -6380,14 +7590,20 @@ const Tracker = {
         // data alone: the tracker tab keeps showing tracker truth
         // while Details shows local truth via the unwatch flag.
         const effStatus = status || ((title.eps && progress >= title.eps) ? 'COMPLETED' : 'CURRENT');
+        const markScope = this._scope();
+        /* Explicit intent: eye-unmark passes it; any local
+           lowering is explicit by construction (auto-mark only
+           adds). Everything else is advance mode and the funnel
+           refuses to regress any tracker. Known per-provider
+           state is snapshotted BEFORE the optimistic cache
+           update overwrites it. */
+        const explicit = !!opts.explicit || progress < prevMax;
+        const knownSnapshot = {};
+        ['AniList', 'Simkl', 'MyAnimeList'].forEach(prov => { knownSnapshot[prov] = this._knownEntry(prov, title); });
         if (pushing) {
-            this._updateCachedEntries(title, progress, effStatus, null);
-            const pending = this._pending();
-            pending[title.id] = {
-                progress: progress, status: effStatus, at: Date.now(),
-                lowered: progress < prevMax,
-                anilistId: title.anilistId || null, malId: title.malId || null
-            };
+            this._updateCachedEntries(title, progress, effStatus, null, undefined, { explicit: explicit });
+            this._setPending(title, progress, effStatus, progress < prevMax,
+                this._applicableProviders(title, progress, explicit), explicit);
         }
         // (4) Re-render immediately: the bar moves in this frame.
         if (App.currentScreen === 'screen-library') App.renderLibrary();
@@ -6398,7 +7614,7 @@ const Tracker = {
         // of dying on the old 30s cooldown).
         if (!pushing) return;
         let pushP = null;
-        try { pushP = App.pushAnilistProgress(title); } catch (e) { pushP = null; }
+        try { pushP = App.pushAnilistProgress(title, { explicit: explicit, known: knownSnapshot, scope: markScope }); } catch (e) { pushP = null; }
         if (!pushP || !pushP.then) return;
         pushP.then(async res => {
             // Phase 6: every provider whose push actually failed
@@ -6408,15 +7624,16 @@ const Tracker = {
             if (res && res.results) {
                 for (const provider of ['AniList', 'Simkl', 'MyAnimeList']) {
                     if (res.results[provider] === false) {
-                        try { await this.enqueueOutbox(title, progress, effStatus, provider, res.reasons && res.reasons[provider]); } catch (e) {}
+                        try { await this.enqueueOutbox(title, progress, effStatus, provider, res.reasons && res.reasons[provider], { scope: markScope, explicit: explicit }); } catch (e) {}
                     }
                 }
             }
-            if (res && res.attempted === 0) { delete this._pending()[title.id]; }
+            if (res && res.attempted === 0) { this._clearPending(title.id, markScope); }
             else if (res && res.ok) {
-                delete this._pending()[title.id];
+                this._clearPending(title.id, markScope);
                 if (App._postMarkTimer) clearTimeout(App._postMarkTimer);
                 App._postMarkTimer = setTimeout(() => {
+                    if (!this._sameScope(this._openScope, markScope)) return;
                     App._libBgAt = 0;
                     App.fetchTrackingLists().then(() => {
                         if (App.currentScreen === 'screen-library') App.renderLibrary();
@@ -6522,7 +7739,7 @@ const Tracker = {
             if (!matched.length) return;
             if (matched.some(k => unwatched[k])) return;
             if (candidates.some(k => k && pendingKeys.has(k))) return;
-            if (active && candidates.some(k => k && this._outboxIds.has(active + '|' + k))) return;
+            if (active && this._openScope && candidates.some(k => k && this._outboxIds.has(this._outboxId(this._openScope, active, k)))) return;
             let localMax = 0;
             matched.forEach(k => {
                 const eps = watched[k].eps || [];
@@ -6584,7 +7801,13 @@ const Tracker = {
         return table[Math.min(Math.max(attempts, 1), 4) - 1];
     },
 
-    _outboxId(provider, titleId) { return provider + '|' + titleId; },
+    _outboxId(scope, provider, titleId) {
+        return encodeURIComponent(scope.uid) + '|' + encodeURIComponent(scope.pid)
+            + '|' + encodeURIComponent(provider) + '|' + encodeURIComponent(titleId);
+    },
+    _isFlushable(item) {
+        return !!item && this._sameScope(this._rowScope(item), this._openScope);
+    },
 
     async _obAll() {
         try {
@@ -6611,32 +7834,57 @@ const Tracker = {
        Simkl Phase 3: the failure reason rides on the item
        (latest wins on coalesce) and in the in-memory mirror
        the Library header reads. */
-    async enqueueOutbox(title, progress, status, provider, reason) {
+    async enqueueOutbox(title, progress, status, provider, reason, opts) {
+        if (this._wiping) return null;
         if (!title || !title.id || !provider) return null;
-        const id = this._outboxId(provider, title.id);
-        let attempts = 1;
+        opts = opts || {};
+        const scope = opts.scope || this._scope();
+        if (!scope || !scope.pid) return null;
+        const id = this._outboxId(scope, provider, title.id);
+        let attempts = opts.due ? 0 : 1;
+        /* Batch collapse per title+provider: an advance retry
+           never replaces a queued higher progress with a lower
+           one; an explicit intent always replaces (it is the
+           user's latest word, including lowering). */
+        let effProgress = progress, effStatus = status || null, effExplicit = !!opts.explicit;
         try {
             const all = await this._obAll();
             const existing = all.find(x => x && x.id === id);
-            if (existing) attempts = (existing.attempts || 0) + 1;
+            if (existing) {
+                attempts = (existing.attempts || 0) + 1;
+                const ep = existing.payload || {};
+                if (!effExplicit && !ep.explicit && (ep.progress || 0) > effProgress) {
+                    effProgress = ep.progress; effStatus = ep.status || effStatus;
+                }
+                if (ep.explicit && !effExplicit && effProgress <= (ep.progress || 0)) {
+                    /* Queued explicit lowering stands: a later
+                       advance mark at/below it must not resurrect
+                       the episodes the user just unwatched. Only
+                       re-watching ABOVE it supersedes. */
+                    return existing;
+                }
+            }
         } catch (e) {}
         const item = {
             id: id, provider: provider, titleId: title.id,
+            uid: scope.uid, pid: scope.pid,
             payload: {
-                progress: progress, status: status || null,
+                progress: effProgress, status: effStatus, explicit: effExplicit,
                 eps: title.eps || 0, anilistId: title.anilistId || null,
                 malId: title.malId || null, title: title.title || ''
             },
             attempts: attempts,
-            nextAt: Date.now() + this._backoffMs(attempts),
+            nextAt: opts.due ? Date.now() : Date.now() + this._backoffMs(attempts),
             createdAt: Date.now(),
             lastError: reason || 'Sync failed'
         };
         await this._obPut(item);
-        this._outboxIds.add(id);
-        this._outboxCount = this._outboxIds.size;
-        this._outboxReasons[provider] = { titleId: title.id, title: title.title || '', reason: item.lastError };
-        this._scheduleOutboxTick();
+        if (this._isFlushable(item)) {
+            this._outboxIds.add(id);
+            this._outboxCount = this._outboxIds.size;
+            this._outboxReasons[provider] = { titleId: title.id, title: title.title || '', reason: item.lastError };
+            this._scheduleOutboxTick();
+        }
         this._renderSyncIndicator();
         return item;
     },
@@ -6646,12 +7894,25 @@ const Tracker = {
        providers with items keep the latest one's reason. */
     _rebuildOutboxMirror(items) {
         const remaining = {};
-        (items || []).forEach(x => { if (x) remaining[x.provider] = x; });
+        (items || []).forEach(x => { if (x && this._isFlushable(x)) remaining[x.provider] = x; });
         Object.keys(this._outboxReasons).forEach(p => { if (!remaining[p]) delete this._outboxReasons[p]; });
         Object.keys(remaining).forEach(p => {
             const x = remaining[p];
             this._outboxReasons[p] = { titleId: x.titleId, title: (x.payload && x.payload.title) || '', reason: x.lastError || (this._outboxReasons[p] && this._outboxReasons[p].reason) || 'Sync failed' };
         });
+    },
+
+    async _refreshOutboxMirror() {
+        try {
+            const items = await this._obAll();
+            const mine = items.filter(x => x && x.id && this._isFlushable(x));
+            this._outboxIds.clear();
+            mine.forEach(x => this._outboxIds.add(x.id));
+            this._outboxCount = mine.length;
+            this._rebuildOutboxMirror(items);
+            if (mine.length) this._scheduleOutboxTick(); else this._clearOutboxTick();
+        } catch (e) {}
+        this._renderSyncIndicator();
     },
 
     /* Disconnecting a tracker drops its queued pushes: without
@@ -6661,14 +7922,51 @@ const Tracker = {
         try {
             const items = await this._obAll();
             for (const item of items) {
-                if (item.provider === provider) {
+                if (item.provider === provider && this._isFlushable(item)) {
                     await this._obDel(item.id);
                     this._outboxIds.delete(item.id);
                 }
             }
             this._outboxCount = this._outboxIds.size;
+            /* Durable pending must not resurrect this provider
+               on next boot: scrub it from the open scope's
+               intents, clearing intents left with no providers. */
+            const all = this._pendingAll();
+            for (const k of Object.keys(all)) {
+                const r = all[k];
+                if (!r || !this._sameScope(this._rowScope(r), this._openScope)) continue;
+                if (Array.isArray(r.providers) && r.providers.includes(provider)) {
+                    r.providers = r.providers.filter(x => x !== provider);
+                    if (r.providers.length) this._pendingPut(k, r);
+                    else { delete all[k]; this._pendingDel(k); }
+                }
+            }
         } catch (e) {}
         delete this._outboxReasons[provider];
+        this._renderSyncIndicator();
+    },
+
+    /* Profile delete: drop only that account+profile's queued
+       pushes and pending intents. Legacy unscoped rows and the
+       same pid under another account are left alone. */
+    async dropProfileOutbox(pid) {
+        if (!pid) return;
+        const uid = this._scope().uid;
+        try {
+            const items = await this._obAll();
+            for (const item of items) {
+                if (item && item.pid === pid && item.uid === uid) {
+                    await this._obDel(item.id);
+                    this._outboxIds.delete(item.id);
+                }
+            }
+            const all = this._pendingAll();
+            Object.keys(all).forEach(k => {
+                const r = all[k];
+                if (r && r.pid === pid && r.uid === uid) { delete all[k]; this._pendingDel(k); }
+            });
+            await this._refreshOutboxMirror();
+        } catch (e) {}
         this._renderSyncIndicator();
     },
 
@@ -6679,40 +7977,62 @@ const Tracker = {
        request. The AniList mutation response updates the local
        entry: the server's numbers are authoritative. */
     async _pushOutboxItem(item) {
+        /* Defence in depth: flush filters, and the push itself
+           refuses anything not owned by the open scope. Conns
+           are read by the item's pid, never "whoever is active
+           now", and token refresh saves back to that pid. */
+        if (!this._isFlushable(item)) return false;
         const p = item.payload || {};
+        /* Never-regress gate at flush time too: a queued advance
+           item may be stale by the time it retries (tracker moved
+           ahead on another device). Legacy items without the
+           explicit flag are advance mode. Skip = confirmed
+           no-op (delete); hold = keep retrying until the list
+           loads, never blind-push. */
+        const gateTitle = { id: item.titleId, eps: p.eps || 0, anilistId: p.anilistId || null, malId: p.malId || null, title: p.title || '' };
+        const known = await this._knownEntryAsync(item.provider, gateTitle, item.pid);
+        const decision = this._funnelDecision(item.provider, gateTitle, p.progress || 0, known, !!p.explicit);
+        if (decision.action === 'skip') return true;
+        if (decision.action === 'hold') { item.lastError = 'Tracker list not loaded yet — held to avoid regressing ' + item.provider; return false; }
         try {
             if (item.provider === 'AniList') {
-                const conn = Storage.getAnilistConn();
+                const conn = Storage.getAnilistConn(item.pid);
                 if (!conn || !conn.accessToken || !p.anilistId) return false;
-                const token = await App.anilistAccessToken();
+                const token = await App.anilistAccessToken(item.pid);
                 if (!token) return false;
-                const res = await AniList.saveProgress(token, p.anilistId, p.progress, p.status || 'CURRENT');
+                const res = await AniList.saveProgress(token, p.anilistId, decision.progress, decision.status || p.status || 'CURRENT');
                 const saved = res && res.SaveMediaListEntry;
-                if (saved && typeof saved.progress === 'number') {
+                if (saved && typeof saved.progress === 'number' && this._isFlushable(item)) {
                     this._updateCachedEntries({ id: item.titleId, anilistId: p.anilistId, malId: p.malId }, saved.progress, saved.status || null, 'AniList');
                     if (App.currentScreen === 'screen-library') App.renderLibrary();
                 }
                 return true;
             }
             if (item.provider === 'Simkl') {
-                const conn = Storage.getSimklConn();
+                const conn = Storage.getSimklConn(item.pid);
                 if (!conn || !conn.accessToken) return false;
                 const t = { id: item.titleId, title: p.title || '', eps: p.eps || 0, anilistId: p.anilistId || null, malId: p.malId || null };
                 /* Phase 7: same status-in-the-call rule as the
                    live funnel (stored AniList enum, or derived
                    from progress/total when an old item lacks it). */
-                const skStatus = p.status || ((p.eps && p.progress >= p.eps) ? 'COMPLETED' : 'CURRENT');
-                await App._simklCall(conn, tok => Trackers.simklSaveProgress(conn.clientId, tok, t, p.progress, skStatus));
+                const skStatus = decision.status || p.status || ((p.eps && p.progress >= p.eps) ? 'COMPLETED' : 'CURRENT');
+                if (decision.removeFrom) {
+                    await App._simklCall(conn, tok => Trackers.simklRemoveProgress(conn.clientId, tok, t, decision.removeFrom, decision.removeTo), item.pid);
+                    await App._simklCall(conn, tok => Trackers.simklSaveProgress(conn.clientId, tok, t, 0, skStatus), item.pid);
+                } else {
+                    await App._simklCall(conn, tok => Trackers.simklSaveProgress(conn.clientId, tok, t, decision.progress, skStatus), item.pid);
+                }
                 return true;
             }
             if (item.provider === 'MyAnimeList') {
-                const conn = Storage.getMalConn();
+                const conn = Storage.getMalConn(item.pid);
                 if (!conn || !conn.accessToken || !p.malId) return false;
-                const malStatus = (p.status === 'COMPLETED') ? 'completed' : 'watching';
-                const body = { access_token: conn.accessToken, anime_id: p.malId, status: malStatus, num_watched_episodes: p.progress };
+                const malStatusMap = { CURRENT: 'watching', COMPLETED: 'completed', PLANNING: 'plan_to_watch', PAUSED: 'on_hold', DROPPED: 'dropped', REPEATING: 'watching' };
+                const malStatus = malStatusMap[decision.status] || ((p.status === 'COMPLETED') ? 'completed' : 'watching');
+                const body = { access_token: conn.accessToken, anime_id: p.malId, status: malStatus, num_watched_episodes: decision.progress };
                 let r = await App._malRelayPost('/mal/update', body);
                 if (!r.ok && r.status === 401) {
-                    const fresh = await App._malRefreshAccess(conn);
+                    const fresh = await App._malRefreshAccess(conn, item.pid);
                     if (fresh) r = await App._malRelayPost('/mal/update', { ...body, access_token: fresh });
                 }
                 return !!r.ok;
@@ -6728,9 +8048,16 @@ const Tracker = {
        queues one more run after it. force (tap-to-retry)
        attempts everything, even items inside backoff. */
     async flushOutbox(force) {
+        if (this._wiping) return false;
+        /* No profile open (boot/picker/gate) = no flush, ever.
+           Rows wait in storage until their scope opens. */
+        if (!this._openScope || !this._sameScope(this._openScope, this._scope())) return false;
         if (this._flushing) { this._flushQueued = true; return false; }
         const effForce = !!force || this._forceNextFlush;
         this._forceNextFlush = false;
+        const gen = this._scopeGen;
+        const scope = this._openScope;
+        const fenced = () => gen !== this._scopeGen || !this._sameScope(this._openScope, scope);
         this._flushing = true;
         this._outboxSyncing = true;
         this._renderSyncIndicator();
@@ -6739,9 +8066,20 @@ const Tracker = {
             const now = Date.now();
             const deletedTitles = [];
             for (const item of items) {
+                /* Only the open scope's rows: other profiles',
+                   other accounts' and legacy unscoped rows are
+                   skipped untouched (no attempt, no backoff). */
+                if (!this._isFlushable(item)) continue;
                 if (!effForce && item.nextAt && item.nextAt > now) continue;
+                if (fenced()) break;
                 let ok = false, failErr = null;
                 try { ok = await this._pushOutboxItem(item); } catch (e) { ok = false; failErr = e; }
+                /* Scope switched mid-flight: the request itself
+                   used the item's own profile conn, but its
+                   result must not delete/update rows or pending
+                   under the new scope. Leave the item; it retries
+                   (idempotently) when its scope reopens. */
+                if (fenced()) { this._flushQueued = true; break; }
                 if (ok === true || ok === 'drop') {
                     await this._obDel(item.id);
                     this._outboxIds.delete(item.id);
@@ -6757,14 +8095,17 @@ const Tracker = {
                     this._outboxIds.add(item.id);
                 }
             }
-            const rest = await this._obAll();
-            this._outboxIds.clear();
-            rest.forEach(x => { if (x && x.id) this._outboxIds.add(x.id); });
-            this._outboxCount = rest.length;
-            this._rebuildOutboxMirror(rest);
-            deletedTitles.forEach(tid => {
-                if (!rest.some(x => x.titleId === tid)) delete this._pending()[tid];
-            });
+            if (!fenced()) {
+                const rest = await this._obAll();
+                const mine = rest.filter(x => x && x.id && this._isFlushable(x));
+                this._outboxIds.clear();
+                mine.forEach(x => this._outboxIds.add(x.id));
+                this._outboxCount = mine.length;
+                this._rebuildOutboxMirror(rest);
+                deletedTitles.forEach(tid => {
+                    if (!mine.some(x => x.titleId === tid)) this._clearPending(tid, scope);
+                });
+            }
         } catch (e) {
             /* The worker never throws: a storage hiccup just
                means this round did nothing; the timer retries. */
@@ -6822,13 +8163,13 @@ const Tracker = {
        wires the triggers, and immediately flushes what's due
        (marks from a previous session that never landed). */
     async startOutboxWorker() {
-        try {
-            const items = await this._obAll();
-            this._outboxIds.clear();
-            items.forEach(x => { if (x && x.id) this._outboxIds.add(x.id); });
-            this._outboxCount = items.length;
-            this._rebuildOutboxMirror(items);
-        } catch (e) {}
+        /* Boot: restore durable pending intent (converting
+           unfinished pushes to scoped outbox rows) and load the
+           mirror — but flush NOTHING until a profile opens
+           (_scopeOpened kicks the first flush). Legacy rows
+           stay quarantined in storage. */
+        try { await this._restorePending(); } catch (e) {}
+        try { await this._refreshOutboxMirror(); } catch (e) {}
         if (!this._outboxListeners) {
             this._outboxListeners = true;
             try {
@@ -6837,10 +8178,6 @@ const Tracker = {
                     if (document.visibilityState === 'visible') this.flushOutbox(false);
                 });
             } catch (e) {}
-        }
-        if (this._outboxCount > 0) {
-            this._scheduleOutboxTick();
-            this.flushOutbox(false);
         }
         this._renderSyncIndicator();
     }

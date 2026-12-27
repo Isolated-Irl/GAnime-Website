@@ -1403,3 +1403,28 @@ body:not(.glass-off) .nav-tab.active {
 #homeContinueWatching[data-style="poster"] .cw-art { height: 184px; }
 #homeContinueWatching[data-style="cinema"] .cw-card { min-width: min(82vw, 420px); max-width: min(82vw, 420px); }
 #homeContinueWatching[data-style="cinema"] .cw-art { height: clamp(140px, 38vw, 204px); }
+
+.ep-upcoming { cursor: default; opacity: 0.82; }
+.ep-upcoming-badge { position: absolute; left: 8px; bottom: 8px; background: rgba(16,18,24,0.88); color: #fff; border-radius: 999px; padding: 2px 8px; font-size: 12px; font-weight: 800; z-index: 2; }
+.ep-big .ep-upcoming-badge { position: static; margin-left: 6px; }
+.btn-play:disabled { opacity: 0.65; cursor: default; }
+
+/* P2 minor UI: CW dismiss/restore + reduced motion */
+.cw-art { position: relative; }
+.cw-dismiss {
+    position: absolute; top: 6px; right: 6px; width: 28px; height: 28px;
+    border-radius: 50%; border: 1px solid var(--border-subtle);
+    background: rgba(0,0,0,0.55); color: #fff; font-size: 13px;
+    cursor: pointer; display: flex; align-items: center; justify-content: center;
+}
+.cw-card-hidden { opacity: 0.55; }
+.cw-hidden-toggle { margin-left: 10px; vertical-align: middle; }
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+    .splash-screen { display: none !important; }
+}
