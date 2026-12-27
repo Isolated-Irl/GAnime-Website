@@ -1,0 +1,40 @@
+/* ---------- Mobile, iPadOS & Ultrawide Responsive Tuning ---------- */
+@media (max-width: 640px) {
+    .hero-synopsis.justified { text-align: left !important; }
+    .ga-hero-nav { display: none; }
+    .ga-kpi-grid { grid-template-columns: repeat(2, 1fr); }
+    .ga-ext-grid { grid-template-columns: 1fr; }
+    .ga-ep-nav { top: 52px; }
+    .ga-top-tools { gap: 4px; margin-right: 4px; }
+    .ga-icon-btn { width: 34px; height: 34px; }
+}
+
+/* iPad Portrait & Split View */
+@media (min-width: 641px) and (max-width: 1024px) {
+    .poster-grid, #libraryGrid .poster-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    .ga-hero-nav { opacity: 0.72; }
+}
+
+/* iPad Landscape & Laptop */
+@media (min-width: 1025px) and (max-width: 1439px) {
+    .poster-grid, #libraryGrid .poster-grid {
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+}
+
+/* Large Desktop / Ultrawide */
+@media (min-width: 1440px) {
+    .poster-grid, #libraryGrid .poster-grid {
+        grid-template-columns: repeat(7, minmax(0, 1fr));
+    }
+    .screen-pad { max-width: 1480px; margin-inline: auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .hero, .ga-bg-layer, .ga-toast, .ga-dialog-backdrop, .ga-player-hud {
+        animation: none !important;
+        transition: none !important;
+    }
+}

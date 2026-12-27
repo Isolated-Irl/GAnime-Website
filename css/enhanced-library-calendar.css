@@ -1,0 +1,17 @@
+/* ---------- Library & Calendar Extras ---------- */
+.ga-lib-search-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-top: 10px;
+}
+.ga-lib-search-row input { flex: 1; padding: 9px 12px !important; }
+.ga-cal-extras {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+    flex-wrap: wrap;
+}
+

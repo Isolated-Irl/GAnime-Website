@@ -1,0 +1,809 @@
+// App feature module — loaded in index.html order.
+Object.assign(App, {
+    /* ---------- Streams: ID bridge + Select Stream screen ---------- */
+    streamsState: null,
+
+    /* Addons speak IMDb / Kitsu / AniList / MAL ids; our catalog
+       speaks AniList. Bridge: AniList gives the MAL id; Jikan
+       (MAL's public API) exposes the IMDb link; Kitsu's mapping
+       API resolves MAL -> Kitsu. Resolved once, then cached. */
+    /* Item 9 ID-trust helpers. Unresolved beats guessed: a
+       wrong id asks addons for a different show, while a
+       missing dialect simply is not queried. */
+    _normIdTitle(v) {
+        return String(v || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase().replace(/&/g, ' and ')
+            .replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+    },
+    _validKitsuId(v) { return /^\d+$/.test(String(v || '')) ? String(v) : null; },
+    _validImdbId(v) { return /^tt\d+$/.test(String(v || '')) ? String(v) : null; },
+    _validNumericId(v) { return /^\d+$/.test(String(v || '')) ? Number(v) : null; },
+    /* Exact/normalized title + year (when known) + clear format
+       agreement, and the match must be UNIQUE. Anything else is
+       ambiguous and stays unresolved — never first-result. */
+    _exactTitleMatch(candidates, t, titlesOf, yearOf, isMovieOf) {
+        const want = this._normIdTitle(t && t.title);
+        const wantRomaji = this._normIdTitle(t && t.titleRomaji);
+        if (!want && !wantRomaji) return null;
+        const year = (t && /^\d{4}$/.test(String(t.year || ''))) ? String(t.year) : null;
+        const hits = (candidates || []).filter(c => {
+            const titles = (titlesOf(c) || []).map(x => this._normIdTitle(x)).filter(Boolean);
+            if (!titles.includes(want) && !(wantRomaji && titles.includes(wantRomaji))) return false;
+            if (year && String(yearOf(c) || '') !== year) return false;
+            if (t && t.type === 'Movie' && isMovieOf(c) === false) return false;
+            if (t && t.type && t.type !== 'Movie' && isMovieOf(c) === true) return false;
+            return true;
+        });
+        return hits.length === 1 ? hits[0] : null;
+    },
+    async _idFetchJson(url, deadline) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw new Error('id resolution deadline');
+        const r = await fetch(url, { signal: AbortSignal.timeout(Math.min(3500, remaining)) });
+        if (!r.ok) throw new Error('id lookup ' + r.status);
+        return r.json();
+    },
+    _idCacheFresh(entry, t) {
+        if (!entry || !entry.fetchedAt) return false; /* legacy = stale, re-resolve */
+        const age = Date.now() - entry.fetchedAt;
+        if (age < 0) return false;
+        const complete = !!(this._validKitsuId(entry.kitsu)
+            && (Number.isInteger(entry.season) || (t && t.type === 'Movie')));
+        if (complete) return age < 30 * 24 * 3600000;
+        if (entry.kitsu || entry.imdb) return age < 6 * 3600000; /* partial: short */
+        return age < 3600000; /* negative: shortest */
+    },
+
+    async resolveAddonIds(t) {
+        const deadline = Date.now() + 5500;
+        /* 0) Self-heal missing AniList/MAL ids ONLY on an exact,
+           unique title+year match (or same known id). Ambiguous
+           search results attach nothing. */
+        if ((!t.anilistId || !t.malId) && t.title) {
+            try {
+                const found = await Promise.race([
+                    AniList.search(t.title, 10),
+                    new Promise((_, rej) => setTimeout(() => rej(new Error('heal deadline')), Math.max(1, deadline - Date.now())))
+                ]);
+                let heal = null;
+                if (t.anilistId) heal = (found || []).find(x => Number(x.anilistId) === Number(t.anilistId)) || null;
+                else if (t.malId) heal = (found || []).find(x => Number(x.malId) === Number(t.malId)) || null;
+                else heal = this._exactTitleMatch(found, t,
+                    x => [x.title, x.titleRomaji], x => x.year,
+                    x => x.type === 'Movie' ? true : (x.type ? false : null));
+                if (heal) {
+                    if (!t.anilistId) t.anilistId = this._validNumericId(heal.anilistId);
+                    if (!t.malId) t.malId = this._validNumericId(heal.malId);
+                }
+            } catch (e) { /* unresolved — return what we have */ }
+        }
+        const ids = { tt: null, kitsu: null, anilist: this._validNumericId(t.anilistId),
+            mal: this._validNumericId(t.malId), season: null, epOffset: 0 };
+        if (!ids.anilist) return ids;
+        const cache = Storage.getIdMap();
+        const hit = cache[ids.anilist];
+        if (this._idCacheFresh(hit, t)) {
+            ids.tt = this._validImdbId(hit.imdb);
+            ids.kitsu = this._validKitsuId(hit.kitsu);
+            ids.season = Number.isInteger(hit.season) && hit.season > 0 ? hit.season : null;
+            ids.epOffset = Number.isInteger(hit.epOffset) && hit.epOffset > 0 ? hit.epOffset : 0;
+            return ids;
+        }
+        const sources = [];
+        /* 1) PRIMARY: api.ani.zip keyed by AniList id — a direct
+           mapping, not a search, so no title matching needed.
+           Values are still shape-validated before use/cache. */
+        try {
+            const jz = await this._idFetchJson('https://api.ani.zip/mappings?anilist_id=' + ids.anilist, deadline);
+            const m = (jz && jz.mappings) || {};
+            ids.kitsu = this._validKitsuId(m.kitsu_id);
+            ids.tt = this._validImdbId(m.imdb_id);
+            if (!ids.mal) ids.mal = this._validNumericId(m.mal_id);
+            const ep1 = jz && jz.episodes && jz.episodes['1'];
+            if (ep1) {
+                if (Number.isInteger(ep1.seasonNumber) && ep1.seasonNumber > 0) ids.season = ep1.seasonNumber;
+                if (Number.isInteger(ep1.absoluteEpisodeNumber) && ep1.absoluteEpisodeNumber > 1) ids.epOffset = ep1.absoluteEpisodeNumber - 1;
+            }
+            if (ids.kitsu || ids.tt) sources.push('ani.zip');
+        } catch (e) { /* ani.zip down — fallbacks below */ }
+        /* 2) Kitsu mapping table by MAL/AniList id, in parallel.
+           Deterministic priority; distinct ids across rows/hosts
+           for the same query = ambiguous, refuse that query. */
+        if (!ids.kitsu && Date.now() < deadline) {
+            const queries = [];
+            if (ids.mal) queries.push('filter[externalSite]=myanimelist/anime&filter[externalId]=' + ids.mal);
+            queries.push('filter[externalSite]=anilist/anime&filter[externalId]=' + ids.anilist);
+            const jobs = [];
+            queries.forEach((q, qi) => ['https://kitsu.app', 'https://kitsu.io'].forEach((host, hi) => {
+                jobs.push(this._idFetchJson(host + '/api/edge/mappings?' + q + '&include=item', deadline)
+                    .then(j => ({ qi, hi, j })).catch(() => null));
+            }));
+            const results = (await Promise.all(jobs)).filter(Boolean)
+                .sort((a, b) => a.qi - b.qi || a.hi - b.hi);
+            for (const { j } of results) {
+                const foundIds = [...new Set(((j && j.data) || []).map(row => {
+                    const item = row && row.relationships && row.relationships.item && row.relationships.item.data;
+                    if (!item || (item.type && item.type !== 'anime')) return null;
+                    return this._validKitsuId(item.id);
+                }).filter(Boolean))];
+                if (foundIds.length === 1) { ids.kitsu = foundIds[0]; sources.push('kitsu-mapping'); break; }
+                /* >1 distinct = ambiguous mapping; 0 = no mapping.
+                   Either way this query resolves nothing. */
+            }
+        }
+        /* 3) Kitsu title search: exact/normalized title + year,
+           unique, or unresolved. A season-stripped query is only
+           trusted when the year pins the exact entry. */
+        if (!ids.kitsu && t.title && Date.now() < deadline) {
+            const stripped = t.title.replace(/\s+Season\s+\d+.*$/i, '').trim();
+            const tries = (stripped && stripped !== t.title && /^\d{4}$/.test(String(t.year || '')))
+                ? [t.title, stripped] : [t.title];
+            for (const qTitle of tries) {
+                if (ids.kitsu || Date.now() >= deadline) break;
+                try {
+                    const j3 = await this._idFetchJson('https://kitsu.app/api/edge/anime?filter[text]='
+                        + encodeURIComponent(qTitle) + '&page[limit]=10', deadline);
+                    const match = this._exactTitleMatch((j3 && j3.data) || [],
+                        Object.assign({}, t, { title: qTitle }),
+                        item => {
+                            const a = item.attributes || {};
+                            const tt = a.titles || {};
+                            return [a.canonicalTitle, tt.en, tt.en_jp, tt.ja_jp]
+                                .concat(a.abbreviatedTitles || []);
+                        },
+                        item => {
+                            const sd = item.attributes && item.attributes.startDate;
+                            return sd ? String(sd).slice(0, 4) : null;
+                        },
+                        item => {
+                            const sub = String((item.attributes || {}).subtype || '').toLowerCase();
+                            return sub ? sub === 'movie' : null;
+                        });
+                    if (match) {
+                        ids.kitsu = this._validKitsuId(match.id);
+                        if (ids.kitsu) sources.push('kitsu-title');
+                    }
+                } catch (e) { /* unresolved kitsu — other ids still apply */ }
+            }
+        }
+        /* 4) IMDb via Jikan external links: only a real
+           imdb.com/title/tt… link, unique, bounded retry. */
+        if (ids.mal && !ids.tt) {
+            for (let attempt = 0; attempt < 2 && !ids.tt && Date.now() < deadline; attempt++) {
+                try {
+                    const j = await this._idFetchJson('https://api.jikan.moe/v4/anime/' + ids.mal + '/external', deadline);
+                    const foundIds = [...new Set(((j && j.data) || []).map(e => {
+                        const m = /imdb\.com\/title\/(tt\d+)/i.exec((e && e.url) || '');
+                        return m ? m[1] : null;
+                    }).filter(Boolean))];
+                    if (foundIds.length === 1) { ids.tt = foundIds[0]; sources.push('jikan'); }
+                    else if (foundIds.length > 1) break; /* ambiguous — refuse */
+                } catch (e) { /* bridge source down */ }
+                if (!ids.tt && attempt === 0 && deadline - Date.now() > 900) {
+                    await new Promise(res => setTimeout(res, 700));
+                }
+            }
+        }
+        /* Cache v2: partial/negative entries are cached ONLY as
+           incomplete with short TTL (see _idCacheFresh) — never
+           as complete, never forever. This also overwrites any
+           legacy poisoned entry for this title. */
+        cache[ids.anilist] = {
+            imdb: ids.tt, kitsu: ids.kitsu, season: ids.season, epOffset: ids.epOffset,
+            fetchedAt: Date.now(), source: sources.join('+') || 'none',
+            complete: !!(ids.kitsu && (ids.season !== null || t.type === 'Movie'))
+        };
+        Storage.saveIdMap(cache);
+        return ids;
+    },
+
+    /* All id forms this addon understands, best first. Callers
+       query EVERY candidate and merge (the aggregator strategy).
+       CRITICAL dialect rule: IMDb ids take :season:episode, but
+       Kitsu / AniList / MAL ids take ONLY :episode — each of
+       those databases already splits seasons into separate
+       entries, so a season segment makes the id unparseable
+       and addons like Torrentio return empty lists. */
+    streamIdsFor(addon, ids, t, episode) {
+        const prefixes = addon.idPrefixes || [];
+        const wants = p => !prefixes.length || prefixes.some(x => x.indexOf(p) === 0);
+        const ep = episode || 1;
+        const isMovie = t.type === 'Movie';
+        const out = [];
+        /* An IMDb id points at the WHOLE series, so a sequel entry
+           ("Season 2", "2nd Season") must ask for its real season —
+           hardcoding :1: fetched Season 1 for Black Clover Season 2
+           (his live catch, 2026-10-23). Kitsu/AniList/MAL ids are
+           per-season entries already and need no season number. */
+        /* Item 9: IMDb coordinates only from a MEASURED season
+           (ani.zip). No title-regex guess, no default season 1 —
+           a "Part 2" cour or split season would ask for the
+           wrong episodes. Unknown season = tt dialect simply
+           not queried; kitsu/anilist/mal are per-entry exact. */
+        const seasonNum = (Number.isInteger(ids.season) && ids.season > 0) ? ids.season : null;
+        const kitsuId = this._validKitsuId(ids.kitsu);
+        const ttId = this._validImdbId(ids.tt);
+        const anilistId = this._validNumericId(ids.anilist);
+        const malId = this._validNumericId(ids.mal);
+        /* Kitsu first: it is season-exact for anime. No id is
+           ever fabricated from another database's id. */
+        if (kitsuId && wants('kitsu')) out.push(isMovie ? 'kitsu:' + kitsuId : 'kitsu:' + kitsuId + ':' + ep);
+        if (ttId && wants('tt')) {
+            if (isMovie) out.push(ttId);
+            else if (seasonNum !== null) {
+                out.push(ttId + ':' + seasonNum + ':' + ep);
+                /* Long-running series are often indexed by absolute
+                   episode under season 1 (ani.zip measured the
+                   offset — no per-show magic numbers). */
+                if (Number.isInteger(ids.epOffset) && ids.epOffset > 0) out.push(ttId + ':1:' + (ids.epOffset + ep));
+            }
+        }
+        if (anilistId && wants('anilist')) out.push(isMovie ? 'anilist:' + anilistId : 'anilist:' + anilistId + ':' + ep);
+        if (malId && wants('mal')) out.push(isMovie ? 'mal:' + malId : 'mal:' + malId + ':' + ep);
+        return out;
+    },
+
+    playTitle(id, episode) {
+        const t = this.titleById(id);
+        if (t && episode && this.isUpcomingEp(t, episode, this.currentTitleId === id ? this.epDataFor(episode) : null)) return;
+        this.openStreams(id, episode || null);
+    },
+
+    /* Streams back: normal flow just re-shows the already-rendered
+       Details (preserves episode list state). Refresh flow: the
+       Details section is still empty at boot, so a bare navigate
+       would show a blank screen — render it properly instead. */
+    backToDetails() {
+        const st = this.streamsState;
+        const titleId = st ? st.titleId : this.currentTitleId;
+        if (!titleId) { this.goBack(); return; }
+        const box = document.getElementById('screen-details');
+        if (box && box.innerHTML.trim() && this.currentTitleId === titleId) {
+            this.navigate('screen-details');
+        } else {
+            this.openDetails(titleId);
+        }
+    },
+
+    openStreams(titleId, episode) {
+        const guardT = this.titleById(titleId);
+        if (guardT && episode && this.isUpcomingEp(guardT, episode, this.currentTitleId === titleId ? this.epDataFor(episode) : null)) return;
+        /* Addon chips from the first frame (2026-10-26, iOS
+           report): the chips row used to wait for loadStreams'
+           heal + ID-bridge phases, so during the opening seconds
+           of a search no installed addon showed at all — just the
+           "Fetching…" text. Seeding the list synchronously here
+           means every installed addon shows with its spinning
+           circle for the WHOLE search, from tap to results. */
+        const seedAddons = Storage.getAddons().filter(a => a.enabled && (!a.resources.length || a.resources.includes('stream')));
+        this.streamsState = { titleId, episode: episode || null, groups: [], flat: [], loading: true, tab: 'all', supportedOnly: false, addons: seedAddons };
+        this.navigate('screen-streams');
+        this.renderStreams();
+        this.loadStreams();
+    },
+
+    /* Item 8 helpers: identity, ranking, background heal. */
+    _streamKey(s) {
+        if (!s) return '';
+        if (s.url) return 'url:' + String(s.url).trim();
+        if (s.infoHash) {
+            const fi = (s.fileIdx !== undefined && s.fileIdx !== null) ? s.fileIdx
+                : ((s.behaviorHints || {}).fileIdx !== undefined ? s.behaviorHints.fileIdx : '');
+            return 'hash:' + String(s.infoHash).toLowerCase() + ':' + fi;
+        }
+        if (s.externalUrl) return 'ext:' + String(s.externalUrl).trim();
+        return 'name:' + (s.name || '') + '|' + (s.title || s.description || '');
+    },
+
+    _streamResolution(s) {
+        const text = ((s && s.name) || '') + ' ' + ((s && s.title) || '') + ' ' + ((s && s.description) || '');
+        if (/\b(2160p?|4k|uhd)\b/i.test(text)) return 2160;
+        if (/\b1440p?\b/i.test(text)) return 1440;
+        if (/\b1080p?\b/i.test(text)) return 1080;
+        if (/\b720p?\b/i.test(text)) return 720;
+        if (/\b480p?\b/i.test(text)) return 480;
+        if (/\b360p?\b/i.test(text)) return 360;
+        return 0;
+    },
+
+    _streamSizeBytes(s) {
+        const d = this.parseStreamDesc(s || {});
+        const m = /([\d.]+)\s*([KMGT])B/i.exec(d.size || '');
+        if (!m) return 0;
+        const mult = { K: 1e3, M: 1e6, G: 1e9, T: 1e12 }[m[2].toUpperCase()] || 1;
+        return parseFloat(m[1]) * mult;
+    },
+
+    /* Explainable rank, best first: browser-ready, resolution,
+       seeders, size, then original addon order (stable seq).
+       Groups themselves stay in the user's addon order. */
+    _rankStreams(list) {
+        return list.map((s, seq) => ({ s, seq })).sort((a, b) => {
+            const sup = (this.isStreamSupported(b.s) ? 1 : 0) - (this.isStreamSupported(a.s) ? 1 : 0);
+            if (sup) return sup;
+            const res = this._streamResolution(b.s) - this._streamResolution(a.s);
+            if (res) return res;
+            const seed = (parseInt(String(this.parseStreamDesc(b.s).seeders || '0').replace(/,/g, ''), 10) || 0)
+                - (parseInt(String(this.parseStreamDesc(a.s).seeders || '0').replace(/,/g, ''), 10) || 0);
+            if (seed) return seed;
+            const size = this._streamSizeBytes(b.s) - this._streamSizeBytes(a.s);
+            if (size) return size;
+            return a.seq - b.seq;
+        }).map(x => x.s);
+    },
+
+    _dedupeStreams(list) {
+        const seen = new Set();
+        const out = [];
+        for (const s of list || []) {
+            const key = this._streamKey(s);
+            if (key && seen.has(key)) continue;
+            if (key) seen.add(key);
+            out.push(s);
+        }
+        return out;
+    },
+
+    /* Manifest heal runs in the BACKGROUND (never blocks opening
+       streams), in parallel, at most once a week per addon —
+       healedAt is stamped on success AND failure, so addons that
+       legitimately declare no idPrefixes are not refetched on
+       every open. Current search uses records as-is; the healed
+       record benefits the next open. */
+    _healAddonsInBackground(addons) {
+        const WEEK = 7 * 24 * 60 * 60 * 1000;
+        const stale = (addons || []).filter(a => !(a.idPrefixes || []).length
+            && (!a.healedAt || (Date.now() - a.healedAt) > WEEK));
+        if (!stale.length) return;
+        this._addonHealInFlight = this._addonHealInFlight || new Set();
+        const todo = stale.filter(a => !this._addonHealInFlight.has(a.manifestUrl));
+        if (!todo.length) return;
+        todo.forEach(a => this._addonHealInFlight.add(a.manifestUrl));
+        (async () => {
+            const results = await Promise.allSettled(todo.map(async (s) => {
+                try {
+                    const fresh = await Addons.fetchManifest(s.manifestUrl);
+                    fresh.enabled = s.enabled;
+                    fresh.addedAt = s.addedAt || 0;
+                    fresh.healedAt = Date.now();
+                    return { url: s.manifestUrl, record: fresh };
+                } catch (e) {
+                    return { url: s.manifestUrl, record: null };
+                }
+            }));
+            try {
+                const all = Storage.getAddons();
+                let changed = false;
+                for (const r of results) {
+                    if (r.status !== 'fulfilled') continue;
+                    const at = all.findIndex(x => x.manifestUrl === r.value.url);
+                    if (at < 0) continue;
+                    if (r.value.record) all[at] = r.value.record;
+                    else all[at] = Object.assign({}, all[at], { healedAt: Date.now() });
+                    changed = true;
+                }
+                if (changed) Storage.saveAddons(all);
+            } catch (e) { /* healing is best-effort */ }
+            todo.forEach(a => this._addonHealInFlight.delete(a.manifestUrl));
+        })();
+    },
+
+    async loadStreams() {
+        const st = this.streamsState;
+        let t = this.titleById(st.titleId);
+        const addons = Storage.getAddons().filter(a => a.enabled && (!a.resources.length || a.resources.includes('stream')));
+        this._healAddonsInBackground(addons);
+        if (this.streamsState !== st) return;
+        st.addons = addons;
+        if (!addons.length) st.loading = false;
+        this.renderStreams();
+        if (t.isPlaceholder) {
+            t = await this.ensureTitle(st.titleId);
+            if (this.streamsState !== st) return;
+            this.renderStreams();
+        }
+        if (!addons.length) return;
+        let ids = { tt: null, kitsu: null, anilist: t.anilistId || null, mal: t.malId || null };
+        try {
+            ids = await Promise.race([
+                this.resolveAddonIds(t),
+                new Promise(resolve => setTimeout(() => resolve(ids), 6000))
+            ]);
+        } catch (e) { /* keep the fallback ids */ }
+        if (this.streamsState !== st) return;
+        /* Bounded concurrency across ALL candidate requests:
+           addons and their ID forms run in parallel, but a user
+           with many addons cannot fan out unbounded requests. */
+        let active = 0;
+        const waiters = [];
+        const runLimited = async (fn) => {
+            if (active >= 6) await new Promise(res => waiters.push(res));
+            active++;
+            try { return await fn(); }
+            finally {
+                active--;
+                const next = waiters.shift();
+                if (next) next();
+            }
+        };
+        await Promise.allSettled(addons.map(async (addon, idx) => {
+            const addonTypes = addon.types || [];
+            const type = t.type === 'Movie' ? 'movie'
+                : (addonTypes.includes('anime') && !addonTypes.includes('series')) ? 'anime' : 'series';
+            const sids = this.streamIdsFor(addon, ids, t, st.episode);
+            if (!sids.length) {
+                st.groups.push({ addon, idx, streams: [], done: true, note: 'No compatible ID for this title — ' + addon.name + ' understands: ' + ((addon.idPrefixes || []).join(', ') || 'imdb ids') });
+                if (this.streamsState === st) this.renderStreams();
+                return;
+            }
+            /* Partial publish: group appears immediately and fills
+               as each candidate settles, in stable ranked order.
+               One candidate failing/timing out skips only itself. */
+            const group = { addon, idx, streams: [], done: false, sidNote: 'Asked as ' + sids.join(' · ') };
+            st.groups.push(group);
+            const collected = [];
+            let failures = 0;
+            let firstError = null;
+            await Promise.allSettled(sids.map(sid => runLimited(async () => {
+                try {
+                    const found = await Addons.getStreams(addon, type, sid, 25000);
+                    for (const s of found || []) collected.push(s);
+                } catch (e) {
+                    failures++;
+                    if (!firstError) firstError = e;
+                }
+                group.streams = this._rankStreams(this._dedupeStreams(collected));
+                /* Throttled publish: partial results appear fast
+                   without a full DOM rebuild per candidate. */
+                if (!st._renderTimer) {
+                    st._renderTimer = setTimeout(() => {
+                        st._renderTimer = null;
+                        if (this.streamsState === st) this.renderStreams();
+                    }, 200);
+                }
+            })));
+            group.done = true;
+            group.streams = this._rankStreams(this._dedupeStreams(collected));
+            if (!group.streams.length && failures) {
+                group.note = 'Could not fetch: ' + ((firstError && firstError.message) || 'addon did not answer');
+            } else if (failures) {
+                group.note = 'Some ID forms did not answer — showing what arrived.';
+            }
+            if (this.streamsState === st) this.renderStreams();
+        }));
+        st.loading = false;
+        if (this.streamsState === st) this.renderStreams();
+    },
+
+    setStreamTab(tab) {
+        if (!this.streamsState) return;
+        this.streamsState.tab = tab;
+        this.renderStreams();
+    },
+
+    /* Re-fetch every addon's streams from scratch. The old
+       loadStreams' identity guard (streamsState === st) means
+       any late reply from the previous fetch is ignored. */
+    refreshStreams() {
+        if (!this.streamsState) return;
+        const { titleId, episode, tab, supportedOnly } = this.streamsState;
+        const seedAddons = Storage.getAddons().filter(a => a.enabled && (!a.resources.length || a.resources.includes('stream')));
+        this.streamsState = { titleId, episode, groups: [], flat: [], loading: true, tab, supportedOnly: !!supportedOnly, addons: seedAddons };
+        this.renderStreams();
+        this.loadStreams();
+    },
+
+    toggleSupportedFilter() {
+        if (!this.streamsState) return;
+        this.streamsState.supportedOnly = !this.streamsState.supportedOnly;
+        this.renderStreams();
+    },
+
+    /* Browser-playable = a direct URL, not flagged notWebReady,
+       and no surround codec in the release text (same regex the
+       audio badges use — the filter is the badges, enforced). */
+    isStreamSupported(s) {
+        if (!s || !s.url || !/^https?:\/\//i.test(s.url)) return false;
+        if ((s.behaviorHints || {}).notWebReady) return false;
+        const fullText = ((s.name || '') + ' ' + (s.title || '') + ' ' + (s.description || '')).toLowerCase();
+        return !/\b(eac3|e-ac-3|ac3|ac-3|dts|truehd|atmos|5\.1|7\.1)\b/i.test(fullText);
+    },
+
+    renderStreams() {
+        const box = document.getElementById('screen-streams');
+        const st = this.streamsState;
+        if (!box || !st) return;
+        const t = this.titleById(st.titleId);
+        const rawGroups = st.groups.slice().sort((a, b) => a.idx - b.idx);
+        /* Cross-addon dedupe: identical stream (same URL, or same
+           infoHash+fileIdx) shows once, under the earliest addon
+           in the user's order. */
+        const _seenGlobal = new Set();
+        const groups = rawGroups.map(g => Object.assign({}, g, {
+            streams: (g.streams || []).filter(s => {
+                const key = this._streamKey(s);
+                if (key && _seenGlobal.has(key)) return false;
+                if (key) _seenGlobal.add(key);
+                return true;
+            })
+        }));
+        const total = groups.reduce((n, g) => n + g.streams.length, 0);
+        const supportedTotal = groups.reduce((n, g) => n + g.streams.filter(s => this.isStreamSupported(s)).length, 0);
+        st.flat = [];
+        const visible = st.tab === 'all' ? groups : groups.filter(g => g.idx === st.tab);
+        /* No streaming addons at all → the compact popup (Fix
+           6b), worded DMCA-safe (Fix 6c): no "streaming", no
+           brand names — just "No supported addon found". */
+        if (!st.loading && !st.addons.length && !st._noAddonPopupShown) {
+            st._noAddonPopupShown = true;
+            setTimeout(() => {
+                if (this.currentScreen === 'screen-streams') {
+                    this.openModal(`
+                        <h3 class="modal-title">No supported addon found</h3>
+                        <p class="text-secondary">You have not installed any addons yet. Install an addon to discover community anime links.</p>
+                        <button class="btn-primary" onclick="App.closeModal(); App.openAddonSettings()">Manage Addons</button>
+                        <button class="btn-secondary" onclick="App.closeModal()">Close</button>
+                    `);
+                }
+            }, 60);
+        }
+        const listHTML = (!st.loading && !st.addons.length) ? `
+            <div class="settings-group" style="margin-top:16px">
+                <div class="setting-label">No supported addon found</div>
+                <button class="btn-primary" onclick="App.openAddonSettings()">Manage Addons</button>
+            </div>`
+            : (st.loading && !groups.length)
+            ? '<p class="text-secondary" style="margin-top:14px">Fetching streams from your addons…</p>'
+            : visible.map(g => {
+                const shownStreams = st.supportedOnly ? g.streams.filter(s => this.isStreamSupported(s)) : g.streams;
+                return `
+            <div class="stream-group">
+                <div class="stream-group-head">
+                    ${(g.addon.logo && /^https?:\/\//i.test(g.addon.logo)) ? `<img class="stream-group-logo" src="${this.esc(g.addon.logo)}" alt="">` : ''}
+                    <span>${this.esc(g.addon.name)}</span>
+                    <span class="version-chip">${shownStreams.length}${st.supportedOnly ? ' / ' + g.streams.length : ''} streams</span>
+                </div>
+                ${g.note ? `<p class="text-secondary">${this.esc(g.note)}</p>` : ''}
+                ${shownStreams.map(s => this.streamCardHTML(g.addon, s, st)).join('')}
+                ${!g.note && !shownStreams.length ? `<p class="text-secondary">${st.supportedOnly && g.streams.length ? 'No browser-supported streams here — turn off the Supported filter to see all.' : 'No streams found for this title.'}</p>` : ''}
+            </div>`;
+            }).join('');
+        box.innerHTML = `
+            <div class="screen-pad">
+                <div class="streams-head">
+                    <button class="back-btn" onclick="App.backToDetails()">←</button>
+                    ${this._safeImgUrl(t.poster) ? `<img class="streams-poster" src="${this._safeImgUrl(t.poster)}" alt="">` : ''}
+                    <div style="flex:1; min-width:0">
+                        <div class="streams-title">${this.esc(t.title)}</div>
+                        <div class="setting-desc">${t.type === 'Movie' ? 'Movie' : 'Season 1 · Episode ' + (st.episode || 1)} · ${t.year} · ★ ${t.score}</div>
+                        <div class="setting-desc">${st.loading ? 'Asking your addons…' : total + ' streams (' + supportedTotal + ' browser-ready) from ' + groups.length + ' addons'}</div>
+                    </div>
+                    <div class="streams-head-tools">
+                        <button class="ftab ${st.supportedOnly ? 'active' : ''}" onclick="App.toggleSupportedFilter()" title="Show only browser-playable links">✓ Supported${!st.loading ? ' · ' + supportedTotal : ''}</button>
+                        <button class="ftab" onclick="App.refreshStreams()" ${st.loading ? 'disabled' : ''} title="Refresh all streams">${st.loading ? '<span class="chip-spin"></span>' : '↻'} Refresh</button>
+                    </div>
+                </div>
+                ${st.addons.length ? `<div class="stream-tabs">
+                    <button class="ftab ${st.tab === 'all' ? 'active' : ''}" onclick="App.setStreamTab('all')">All · ${st.supportedOnly ? supportedTotal : total}</button>
+                    ${st.addons.map((a, i) => {
+                        /* Fix 6a: chips list STREAMING addons only
+                           (loadStreams already filtered to the
+                           stream resource), and a chip spins while
+                           its addon is still searching. */
+                        const done = groups.some(g => g.idx === i && g.done !== false);
+                        const gObj = done ? groups.find(g => g.idx === i) : null;
+                        const count = gObj ? (st.supportedOnly ? gObj.streams.filter(s => this.isStreamSupported(s)).length : gObj.streams.length) : null;
+                        return `<button class="ftab ${st.tab === i ? 'active' : ''}" onclick="App.setStreamTab(${i})">${done ? '' : '<span class="chip-spin"></span>'}${this._escEp(a.name)}${done ? ' · ' + count : ''}</button>`;
+                    }).join('')}
+                </div>` : ''}
+                ${Storage.getSettings().streamsSearchBar ? `<input class="app-input" type="search" aria-label="Filter streams" placeholder="Filter streams" value="${this.esc(st.query || '')}" oninput="App.filterStreamCards(this.value)">` : ''}
+                <div id="streamList">${listHTML}</div>
+            </div>`;
+        if (st.query && Storage.getSettings().streamsSearchBar) this.filterStreamCards(st.query);
+    },
+
+    filterStreamCards(query) {
+        this.streamsState.query = query;
+        const needle = query.trim().toLowerCase();
+        document.querySelectorAll('#streamList .stream-card').forEach(card => {
+            card.style.display = card.textContent.toLowerCase().includes(needle) ? '' : 'none';
+        });
+    },
+
+    /* Parse an addon stream's free-text description into the
+       pieces the card design needs. Torrentio's shape:
+         line 1: the release filename
+         line 2: "👤 seeders 💾 size ⚙ source"
+         rest:   subtitle / language lines
+       Anything unrecognized falls back to filename + raw lines,
+       so other addons' streams still render cleanly. */
+    parseStreamDesc(s) {
+        const lines = (s.title || s.description || '').split('\n').map(x => x.trim()).filter(Boolean);
+        const out = { file: '', seeders: '', size: '', source: '', info: [] };
+        lines.forEach((rawLine, i) => {
+            const line = rawLine.replace(/️/g, '');
+            if (/👤|💾|⚙/.test(line)) {
+                const seed = /👤\s*([\d,]+)/.exec(line);
+                const size = /💾\s*([\d.]+\s*[KMGT]B)/i.exec(line);
+                const src = /⚙\s*([A-Za-z0-9._-]+)/.exec(line);
+                if (seed) out.seeders = seed[1];
+                if (size) out.size = size[1].replace(/\s+/g, ' ');
+                if (src && !out.source) out.source = src[1];
+            } else if (i === 0 && !out.file) {
+                out.file = line;
+            } else {
+                out.info.push(line);
+            }
+        });
+        return out;
+    },
+
+    streamCardHTML(addon, s, st) {
+        const flatIndex = st.flat.length;
+        st.flat.push({ addon, stream: s });
+        const playable = !!s.url;
+        const nameParts = (s.name || addon.name).split('\n');
+        const addonName = nameParts[0] || addon.name;
+        const quality = (nameParts[1] || '').trim();
+        const qClass = /4k|2160/i.test(quality) ? 'q-gold' : /1080/.test(quality) ? 'q-blue' : /720/.test(quality) ? 'q-grey' : 'q-plain';
+        const d = this.parseStreamDesc(s);
+        const hints = s.behaviorHints || {};
+        /* Browser audio intel: Chromium can't decode AC3/EAC3/
+           DTS/TrueHD/Atmos, so surround releases play silent
+           in-browser. AAC/Opus releases (SubsPlease, Erai-raws,
+           WEB-DL) always have sound. Badges, not gates. */
+        const fullText = ((s.name || '') + ' ' + (s.title || '') + ' ' + (s.description || '')).toLowerCase();
+        const badAudio = /\b(eac3|e-ac-3|ac3|ac-3|dts|truehd|atmos|5\.1|7\.1)\b/i.test(fullText);
+        const goodAudio = /\b(aac|opus|subsplease|erai-raws|horriblesubs)\b/i.test(fullText);
+        /* Unsupported = the addon itself flags it not web-ready,
+           or there is no direct URL to play (magnet/external only).
+           Tapping an unsupported card opens the choice popup
+           (Play in player / Redirect) instead of forcing a path. */
+        const unsupported = !!hints.notWebReady || !playable;
+        const cardAction = unsupported ? `App.openStreamChoice(${flatIndex})` : `App.playStreamAt(${flatIndex})`;
+        /* Compact row: the action buttons sit vertically centred
+           on the middle-left, the metadata flows on the right —
+           the old bottom action row made every card ~35% taller
+           for no information gain. All badges and handlers are
+           unchanged; only the layout moved. */
+        return `
+            <div class="stream-card compact-row ${playable ? 'is-direct' : ''}" ${cardAction ? `onclick="${cardAction}"` : ''}>
+                <div class="sc-right-body">
+                    <div class="sc-top">
+                        <span class="sc-kind">${playable ? '⚡' : '🧲'}</span>
+                        <span class="sc-addon">${this._escEp(addonName)}</span>
+                        ${quality ? `<span class="sc-quality ${qClass}">${this._escEp(quality)}</span>` : ''}
+                        ${d.source ? `<span class="sc-source">${this._escEp(d.source)}</span>` : ''}
+                        ${d.seeders ? `<span class="sc-stat"><span class="sc-stat-ic">👤</span>${d.seeders}</span>` : ''}
+                        ${d.size ? `<span class="sc-stat"><span class="sc-stat-ic">💾</span>${d.size}</span>` : ''}
+                    </div>
+                    ${d.file ? `<div class="sc-file">${this._escEp(d.file)}</div>` : ''}
+                    ${d.info.length ? `<div class="sc-info">${d.info.map(x => this._escEp(x)).join(' · ')}</div>` : ''}
+                    <div class="stream-badges">
+                        ${hints.notWebReady ? '<span class="stream-badge warn">Video may not work in this browser</span>' : ''}
+                        ${badAudio ? '<span class="stream-badge warn">Surround audio (EAC3/5.1) — silent in browser, use MPV/VLC</span>' : ''}
+                        ${goodAudio && !badAudio ? '<span class="stream-badge" style="color:#4ade80; border-color:#4ade8044">✓ Browser audio ready (AAC)</span>' : ''}
+                        ${hints.bingeGroup ? `<span class="stream-badge">Binge: ${this._escEp(hints.bingeGroup)}</span>` : ''}
+                        ${!playable && s.infoHash ? '<span class="stream-badge">Torrent — magnet only</span>' : ''}
+                    </div>
+                </div>
+                <div class="sc-side-actions">
+                    ${playable ? `<button class="btn-primary sc-play-btn" onclick="event.stopPropagation(); App.playStreamAt(${flatIndex})" title="Play stream">▶ Play</button>
+                    <button class="btn-mini sc-copy-btn" onclick="event.stopPropagation(); App.copyStreamLinkAt(${flatIndex}, event)" title="Copy direct link">Copy</button>` : ''}
+                    ${s.infoHash ? `<button class="btn-mini sc-copy-btn" onclick="event.stopPropagation(); App.copyMagnetAt(${flatIndex}, event)">🧲 Magnet</button>` : ''}
+                    ${s.externalUrl ? `<button class="btn-mini sc-copy-btn" onclick="event.stopPropagation(); App.openExternalAt(${flatIndex})">↗ Ext</button>` : ''}
+                </div>
+            </div>`;
+    },
+
+    playStreamAt(i) {
+        const st = this.streamsState;
+        const entry = st && st.flat[i];
+        if (!entry || !entry.stream.url || !/^https?:\/\//i.test(entry.stream.url)) return;
+        const t = this.titleById(st.titleId);
+        const label = t.title + (st.episode ? ' · Episode ' + st.episode : '');
+        Player.open(entry.stream.url, label, entry.stream);
+    },
+
+    /* Tapping an UNSUPPORTED stream (addon-flagged not web-ready,
+       or no direct URL — magnet/external only) pops a small
+       choice window, Gemini-style: the user picks how to proceed
+       instead of the app forcing a path.
+         ▶ Play in player — try it in the built-in player anyway
+           (shown whenever the stream carries a playable URL).
+         ↗ Redirect — hand the link off outside the app: magnet →
+           torrent client, externalUrl → that page, direct URL →
+           the raw link in a new tab (external players pick it up).
+       Redirect is always offered; Play only when a URL exists —
+       a magnet has nothing the browser could play. */
+    openStreamChoice(i) {
+        const entry = this.streamsState && this.streamsState.flat[i];
+        if (!entry) return;
+        const s = entry.stream;
+        const d = this.parseStreamDesc(s);
+        this.openModal(`
+            <h3 class="modal-title">${this._escEp(entry.addon.name)} — may not play in the browser</h3>
+            ${d.file ? `<p class="text-secondary" style="word-break:break-all">${this._escEp(d.file)}</p>` : ''}
+            ${(d.seeders || d.size) ? `<p class="text-secondary">${d.seeders ? '👤 ' + d.seeders + ' seeders' : ''}${d.seeders && d.size ? ' · ' : ''}${d.size ? '💾 ' + d.size : ''}</p>` : ''}
+            ${s.url ? `<button class="btn-primary" onclick="App.closeModal(); App.playStreamAt(${i})">▶ Play in player</button>` : ''}
+            <button class="btn-secondary" onclick="App.redirectStreamAt(${i})">↗ Redirect</button>
+            ${s.infoHash ? `<button class="btn-secondary" onclick="App.copyMagnetAt(${i}, event)">Copy magnet link</button>` : ''}
+            <button class="btn-secondary" onclick="App.closeModal()">Close</button>
+        `);
+    },
+
+    /* The Redirect half of the choice popup: hand the stream's
+       link to whatever lives outside the app. */
+    redirectStreamAt(i) {
+        const entry = this.streamsState && this.streamsState.flat[i];
+        if (!entry) return;
+        const s = entry.stream;
+        this.closeModal();
+        if (s.infoHash && !s.url) { this.openMagnetAt(i); return; }
+        if (s.externalUrl && /^https?:\/\//i.test(s.externalUrl)) { window.open(s.externalUrl, '_blank', 'noopener,noreferrer'); return; }
+        if (s.url && /^https?:\/\//i.test(s.url)) window.open(s.url, '_blank', 'noopener,noreferrer');
+    },
+
+    openMagnetAt(i) {
+        const entry = this.streamsState && this.streamsState.flat[i];
+        if (!entry || !entry.stream.infoHash) return;
+        const a = document.createElement('a');
+        a.href = 'magnet:?xt=urn:btih:' + entry.stream.infoHash;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+    },
+
+    openExternalAt(i) {
+        const entry = this.streamsState && this.streamsState.flat[i];
+        if (entry && entry.stream.externalUrl && /^https?:\/\//i.test(entry.stream.externalUrl)) window.open(entry.stream.externalUrl, '_blank', 'noopener,noreferrer');
+    },
+
+    async copyMagnetAt(i, ev) {
+        const entry = this.streamsState && this.streamsState.flat[i];
+        if (!entry || !entry.stream.infoHash) return;
+        const magnet = 'magnet:?xt=urn:btih:' + entry.stream.infoHash;
+        const btn = ev && ev.target;
+        const done = label => {
+            if (!btn) return;
+            const old = btn.textContent;
+            btn.textContent = label;
+            setTimeout(() => { btn.textContent = old; }, 1800);
+        };
+        let copied = false;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            try { await navigator.clipboard.writeText(magnet); copied = true; } catch (e) { copied = false; }
+        }
+        if (copied) done('Copied ✓');
+        else window.prompt('Copy this magnet link:', magnet);
+    },
+
+    /* Copy Link on stream cards (Fix 6d): copies the stream's
+       direct URL — the handoff external players want. */
+    async copyStreamLinkAt(i, ev) {
+        const entry = this.streamsState && this.streamsState.flat[i];
+        if (!entry || !entry.stream.url) return;
+        const btn = ev && ev.target;
+        let copied = false;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            try { await navigator.clipboard.writeText(entry.stream.url); copied = true; } catch (e) { copied = false; }
+        }
+        if (copied && btn) {
+            const old = btn.textContent;
+            btn.textContent = 'Copied ✓';
+            setTimeout(() => { btn.textContent = old; }, 1800);
+        } else if (!copied) {
+            window.prompt('Copy this stream link:', entry.stream.url);
+        }
+    },
+
+    openAddonSettings() {
+        this.navigate('screen-profile');
+        this.openSettingsPage('addons');
+    },
+
+    closePlayer() {
+        Player.close();
+    },
+
+});

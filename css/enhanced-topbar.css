@@ -1,0 +1,57 @@
+/* ---------- Top Bar Tools (Search / Random / Notif) ---------- */
+.top-bar .tb-right {
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 8px;
+    flex-shrink: 0;
+}
+.top-bar .tb-swap { flex-shrink: 0; }
+.ga-top-tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 6px;
+    flex-shrink: 0;
+}
+/* Crisp knob contrast on checked toggle switches across all themes (incl. Sumi white) */
+.switch input:checked + .switch-track::before {
+    background: var(--on-accent) !important;
+}
+/* Ensure label-wrapped rows (e.g. Episode layout) align identically to other setting rows */
+.setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+}
+.ga-icon-btn {
+    position: relative;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 1px solid rgba(255,255,255,0.12);
+    background: rgba(255,255,255,0.06);
+    color: var(--text-primary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+}
+.ga-icon-btn:hover {
+    background: rgba(255,255,255,0.14);
+    border-color: var(--accent);
+}
+.ga-icon-btn:active { transform: scale(0.94); }
+.ga-notif-dot {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #ff4757;
+    box-shadow: 0 0 0 2px rgba(13,13,13,0.9);
+}
+

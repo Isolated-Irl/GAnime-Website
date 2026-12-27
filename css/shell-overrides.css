@@ -1,0 +1,385 @@
+/* ============================================================
+   EPISODES SECTION (spec v3) — progress, range bar, designs
+   ============================================================ */
+.wp-card {
+    background: var(--bg-elevated); border: 1px solid var(--border-subtle);
+    border-radius: 14px; padding: 14px 16px; margin-bottom: 18px;
+}
+.wp-top { display: flex; justify-content: space-between; align-items: baseline; }
+.wp-lbl { font-size: 14px; font-weight: 700; color: var(--text-secondary); }
+.wp-cnt { font-size: 16px; font-weight: 900; }
+.wp-wave { width: 100%; height: 14px; margin-top: 10px; display: block; }
+
+.ep-barwrap { display: flex; align-items: flex-start; margin-bottom: 6px; }
+.ep-fixed {
+    display: flex; gap: 8px; flex: none; padding: 2px 10px 10px 0;
+    border-right: 1px solid var(--border-subtle); margin-right: 10px;
+}
+.ep-scroll { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 10px; flex: 1; scrollbar-width: none; }
+.ep-scroll::-webkit-scrollbar { display: none; }
+.ep-pill {
+    flex: none; display: flex; align-items: center; gap: 8px; cursor: pointer;
+    background: var(--bg-elevated); border: 1px solid var(--border-subtle); color: var(--text-primary);
+    border-radius: var(--radius-pill); padding: 9px 16px; font-size: 14px; font-weight: 700;
+}
+.ep-pill-n { background: rgba(0, 0, 0, 0.35); border-radius: var(--radius-pill); padding: 1px 8px; font-size: 12px; font-weight: 800; color: var(--text-secondary); }
+.ep-pill.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.ep-pill.on .ep-pill-n { background: color-mix(in srgb, var(--on-accent) 16%, transparent); color: var(--on-accent); }
+.ep-filter-btn {
+    flex: none; display: flex; align-items: center; gap: 8px; cursor: pointer;
+    background: var(--bg-elevated); border: 1px solid var(--border-subtle); color: var(--text-primary);
+    border-radius: var(--radius-pill); padding: 9px 14px; font-size: 14px; font-weight: 700;
+}
+.ep-filter-btn.open { border-color: var(--accent); }
+
+.ep-menu {
+    background: #1c1c1c; border: 1px solid var(--border-subtle);
+    border-radius: 12px; padding: 8px; margin: 2px 0 16px; width: 300px; max-width: 100%;
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
+}
+.ep-menu-title { font-size: 11px; letter-spacing: 1px; color: var(--text-muted); font-weight: 800; padding: 4px 8px 6px; }
+.ep-menu-row {
+    display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+    background: transparent; border: none; color: var(--text-primary);
+    padding: 8px; border-radius: 8px; font-size: 13.5px; font-weight: 600; cursor: pointer;
+}
+@media (hover:hover) { .ep-menu-row:hover { background: rgba(255, 255, 255, 0.07); } }
+.ep-menu-row.on { background: rgba(255, 255, 255, 0.05); }
+.ep-menu-prev { width: 54px; height: 32px; border-radius: 6px; flex: none; position: relative; overflow: hidden; border: 1px solid var(--border-subtle); }
+.ep-menu-epb {
+    position: absolute; left: 4px; bottom: 4px; background: rgba(16, 18, 24, 0.88);
+    border: 1.2px solid #ffffff; color: #ffffff; border-radius: 5px;
+    padding: 1px 6px; font-weight: 900; font-size: 9.5px;
+}
+.ep-menu-ttl { position: absolute; left: 5px; bottom: 5px; font-weight: 800; font-size: 10px; color: #ffffff; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8); }
+.ep-menu-name { flex: 1; }
+.ep-menu-tick { font-weight: 900; }
+
+/* Design 1 — Minimal: picture only, EP + date inside */
+.ep-pic-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(218px, 1fr)); gap: 12px; }
+.ep-pic { aspect-ratio: 16 / 9; border-radius: 12px; position: relative; border: 1px solid var(--border-subtle); cursor: pointer; overflow: hidden; }
+@media (hover:hover) { .ep-pic:hover { border-color: rgba(255, 255, 255, 0.45); } }
+.ep-badge {
+    position: absolute; left: 10px; bottom: 10px;
+    background: rgba(16, 18, 24, 0.87); border: 1.6px solid #ffffff; color: #ffffff;
+    border-radius: 9px; padding: 5px 12px; font-weight: 900; font-size: 13.5px; letter-spacing: 0.4px;
+}
+.ep-date-badge {
+    position: absolute; right: 10px; bottom: 10px;
+    background: rgba(16, 18, 24, 0.72); color: #e8e8e8;
+    border-radius: 7px; padding: 4px 9px; font-weight: 700; font-size: 11.5px;
+}
+/* Minimal design's View eye — marks the episode viewed, feeds
+   Watching Progress (same store as the Detailed tick). */
+.ep-eye {
+    position: absolute; top: 10px; right: 10px; z-index: 2; cursor: pointer;
+    width: 28px; height: 28px; border-radius: 50%; padding: 0;
+    background: rgba(16, 18, 24, 0.62); color: rgba(255, 255, 255, 0.55);
+    border: 1.5px solid rgba(255, 255, 255, 0.35);
+    display: flex; align-items: center; justify-content: center;
+    -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+}
+@media (hover:hover) { .ep-eye:hover { color: #ffffff; border-color: rgba(255, 255, 255, 0.7); } }
+.ep-eye.on { background: #2fbf71; border-color: #2fbf71; color: #ffffff; }
+
+/* Design 2 — Detailed: big cards strip */
+.ep-big-strip { display: flex; gap: 14px; overflow-x: auto; padding-bottom: 8px; }
+.ep-big { width: 342px; flex: none; cursor: pointer; }
+.ep-big-still { height: 172px; border-radius: 14px; position: relative; border: 1px solid var(--border-subtle); overflow: hidden; }
+.ep-big-shade { position: absolute; inset: 0; background: linear-gradient(180deg, transparent 26%, rgba(0, 0, 0, 0.85) 88%); }
+.ep-big-body { position: absolute; left: 0; right: 0; bottom: 0; padding: 12px 14px; z-index: 1; }
+.ep-chip { display: inline-block; background: rgba(255, 255, 255, 0.18); border-radius: 6px; padding: 2px 8px; font-size: 11.5px; font-weight: 800; margin-bottom: 6px; }
+.ep-big-title { font-weight: 800; font-size: 15.5px; line-height: 1.3; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6); }
+.ep-big-syn {
+    font-size: 12.5px; color: #d8d8d8; margin-top: 4px; line-height: 1.45;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.ep-big-foot { display: flex; justify-content: space-between; font-size: 12px; color: #cfcfcf; margin-top: 8px; font-weight: 600; }
+
+/* --- Home loading skeletons (no more fake sample flash) --- */
+.skl-poster {
+    aspect-ratio: 2 / 3; border-radius: 12px; border: 1px solid var(--border-subtle);
+    background: linear-gradient(100deg, #1b1b1b 40%, #282828 50%, #1b1b1b 60%);
+    background-size: 200% 100%; animation: sklShimmer 1.3s linear infinite;
+}
+.skl-hero {
+    min-height: 300px; border-radius: 20px; border: 1px solid var(--border-subtle);
+    background: linear-gradient(100deg, #181818 40%, #242424 50%, #181818 60%);
+    background-size: 200% 100%; animation: sklShimmer 1.3s linear infinite;
+}
+@keyframes sklShimmer { to { background-position: -200% 0; } }
+.cw-art { background-size: cover; }
+
+/* Scrollbars hidden app-wide (Isolated's ask, 2026-10-22):
+   rails and the page still scroll — wheel, touch, drag — but
+   the white bars never show. */
+* { scrollbar-width: none; }
+::-webkit-scrollbar { width: 0; height: 0; }
+
+/* Tracking stage: connect form + Library */
+.mono-box { font-family: ui-monospace, monospace; font-size: 13px; background: var(--bg-elevated); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 10px 12px; word-break: break-all; margin: 8px 0 12px; }
+.form-error { color: #ff8080; font-size: 13px; min-height: 18px; margin-top: 10px; }
+.lib-item { display: flex; flex-direction: column; gap: 8px; }
+.lib-prog { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--text-secondary); font-weight: 700; }
+.lib-prog .wavy-track { flex: 1; }
+.skl-card { aspect-ratio: 2 / 3; border-radius: 14px; background: linear-gradient(100deg, var(--bg-elevated) 40%, rgba(255, 255, 255, 0.07) 50%, var(--bg-elevated) 60%); background-size: 220% 100%; animation: sklShimmer 1.3s linear infinite; }
+
+/* Simkl PIN device code */
+.device-code { color: var(--accent); font-family: ui-monospace, monospace; font-size: 34px; font-weight: 800; letter-spacing: 8px; text-align: center; background: var(--bg-elevated); border: 1.6px dashed var(--border-subtle); border-radius: 14px; padding: 14px 10px; margin-bottom: 10px; }
+
+/* Stream cards are tappable (play / actions) */
+.stream-card { cursor: pointer; }
+
+/* --- Audit fixes (2026-10-23) --- */
+/* Library progress bars (libraryCardHTML uses .wavy-track/.wavy-fill) */
+.wavy-track { height: 5px; background: var(--focus-bg); border-radius: 3px; overflow: hidden; }
+.wavy-fill { height: 100%; background: var(--accent); border-radius: 3px; }
+/* Liquid Glass off: solid nav, no blur */
+#floatingNav.glass-off { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--bg-elevated); }
+/* Hero Style = card */
+body.hero-card-mode .hero, body.hero-card-mode .details-hero { margin: 16px 16px 0; border-radius: 22px; overflow: hidden; }
+
+/* ============================================================
+   SPRINT ADDITIONS (2026-10-23) — top bar, hero v2 bits,
+   Library sources, tracking editor, settings singles,
+   credits, responsive all-devices pass
+   ============================================================ */
+
+/* --- Top bar (Fix 1): slim + fixed --- */
+.top-bar {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 60; height: 54px;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 14px;
+    background: color-mix(in srgb, var(--bg-surface) 82%, transparent);
+    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--border-subtle);
+}
+.tb-brand { display: flex; align-items: center; gap: 3px; background: none; border: none; cursor: pointer; padding: 4px 6px; }
+/* Movable top-bar mark (2026-10-24): rests in the G pose.
+   It animates ONLY while the mouse is on it — folding G→A
+   smoothly — and folds back when the mouse leaves. */
+.tb-mark { width: 30px; height: 30px; flex: none; }
+.tb-fold {
+    transform-box: fill-box; transform-origin: center;
+    transform: rotate(-90deg);
+    transition: transform 0.45s cubic-bezier(0.4, 0, 0.2, 1);
+}
+@media (hover:hover) { .tb-brand:hover .tb-fold { transform: rotate(0deg); transition: transform 0.9s cubic-bezier(0.4, 0, 0.2, 1); } }
+.tb-nime {
+    font-size: 19px; font-weight: 800; letter-spacing: 0.2px;
+    background: linear-gradient(90deg, var(--accent-secondary), var(--accent) 55%, color-mix(in srgb, var(--accent) 62%, #ffffff));
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+/* Theme-synced logo gradient (2026-10-24): every logo surface
+   (splash, top bar, gates) shares these stop classes, so the
+   mark recolours the moment the accent preset changes. The
+   stop-color attributes in the markup stay as the green
+   fallback for anything that can't read CSS variables. */
+.lg0 { stop-color: color-mix(in srgb, var(--accent) 50%, #000000); }
+.lg1 { stop-color: var(--accent-secondary); }
+.lg2 { stop-color: var(--accent); }
+.lg3 { stop-color: color-mix(in srgb, var(--accent) 62%, #ffffff); }
+.brand-mark { width: 46px; height: 46px; }
+.brand-nime { font-size: 28px; }
+.brand-logo { gap: 4px; }
+.tb-right { position: relative; }
+.tb-chip {
+    display: flex; align-items: center; gap: 8px; cursor: pointer;
+    background: var(--bg-elevated); border: 1px solid var(--border-subtle);
+    border-radius: 999px; padding: 4px 12px 4px 4px; color: var(--text-primary);
+}
+.tb-avatar { width: 26px !important; height: 26px !important; font-size: 14px !important; }
+.tb-chip-name { font-size: 13px; font-weight: 700; }
+.tb-caret { font-size: 11px; color: var(--text-muted); }
+/* Slide-expand swap (2026-10-24): alt avatars start collapsed
+   at width 0 and unfold beside the chip; the container grows
+   leftwards across the bar, so the chip visibly slides left. */
+.tb-swap { display: flex; align-items: center; }
+.tb-chip.static { cursor: default; }
+.tb-alts { display: inline-flex; align-items: center; }
+.tb-alt {
+    max-width: 0; opacity: 0; margin-left: 0; padding: 0; border: 1px solid transparent; background: none;
+    overflow: hidden; cursor: pointer; border-radius: 999px; flex: none; height: 34px;
+    display: flex; align-items: center; justify-content: flex-start;
+    transition: max-width 0.38s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.3s ease, margin 0.38s cubic-bezier(0.4, 0, 0.2, 1), padding 0.38s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.tb-swap.open .tb-alt {
+    max-width: 160px; opacity: 1; margin-left: 7px; padding: 3px 11px 3px 3px;
+    background: var(--bg-elevated); border-color: var(--border-subtle);
+}
+.tb-alt-name { font-size: 12.5px; font-weight: 700; color: var(--text-primary); white-space: nowrap; margin-left: 6px; }
+.tb-swap.open .tb-alt-all { padding: 3px 10px; justify-content: center; }
+.tb-alt-all {
+    color: var(--text-secondary); font-size: 15px; font-weight: 800;
+}
+.tb-swap .tb-caret { transition: transform 0.3s ease; }
+.tb-swap.open .tb-caret { transform: rotate(180deg); }
+.app-viewport { padding-top: 54px; }
+.settings-sidebar { top: 70px; }
+
+/* --- Splash logo ---
+   Blending fix (2026-10-24, approach checked against the
+   reference build's BootSplash): the logo file carries NO
+   background of its own — the splash paints the black-green
+   gradient full-screen and a soft emerald glow sits behind
+   the mark, so there are no rectangle edges to see. */
+.splash-screen {
+    background:
+        radial-gradient(ellipse 65% 48% at 50% 46%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%),
+        linear-gradient(160deg, color-mix(in srgb, var(--accent) 7%, #04070a), color-mix(in srgb, var(--accent) 18%, #04070a));
+    overflow: hidden;
+}
+.splash-screen::before {
+    content: ''; position: absolute; left: 50%; top: 46%;
+    width: 340px; height: 340px; transform: translate(-50%, -50%);
+    background: radial-gradient(circle, color-mix(in srgb, var(--accent) 28%, transparent), transparent 65%);
+    filter: blur(28px); border-radius: 50%;
+    animation: splashGlow 2.4s ease-in-out infinite;
+}
+@keyframes splashGlow { 0%, 100% { opacity: 0.65; } 50% { opacity: 1; } }
+.splash-logo { width: min(320px, 72vw); height: auto; display: block; position: relative; z-index: 1; }
+.splash-screen { transition: opacity 0.5s ease; }
+.splash-screen.splash-fading { opacity: 0; pointer-events: none; }
+/* Splash motion (2026-10-24): the mark DRAWS itself while it
+   folds G→A (one smooth cubic-bezier, no step jumps), slides
+   left, and the letters rise in staggered. ~1.75s total. */
+.splash-path {
+    stroke-dasharray: 959; stroke-dashoffset: 959;
+    animation: splashDraw 1s cubic-bezier(0.4, 0, 0.2, 1) 0.05s forwards;
+}
+@keyframes splashDraw { to { stroke-dashoffset: 0; } }
+.splash-fold {
+    transform-box: fill-box; transform-origin: center;
+    animation: splashFold 1s cubic-bezier(0.4, 0, 0.2, 1) 0.05s both;
+}
+@keyframes splashFold { from { transform: rotate(-90deg); } to { transform: rotate(0deg); } }
+.splash-slide { animation: splashSlide 0.55s cubic-bezier(0.4, 0, 0.2, 1) 0.85s both; }
+@keyframes splashSlide { from { transform: translateX(0); } to { transform: translateX(-240px); } }
+.splash-letter { opacity: 0; animation: splashLetter 0.35s ease-out forwards; }
+@keyframes splashLetter { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
+
+/* --- Settings SINGLES (Fix 7) + heading alignment (Fix 8c) --- */
+.settings-group { background: transparent; border: none; border-radius: 0; overflow: visible; }
+.setting-row {
+    background: var(--bg-card); border: 1px solid var(--border-subtle);
+    border-radius: 14px; margin-bottom: 10px;
+}
+.setting-row:last-child { border-bottom: 1px solid var(--border-subtle); }
+.settings-side-title { font-size: 24px; padding: 0 8px 12px; }
+.settings-panel .panel-title { margin-top: 0; }
+
+/* --- Hero / Details shared bits (Fixes 3, 4) --- */
+.hero-chips { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 10px; }
+.hchip {
+    background: rgba(10,10,14,0.55); border: 1px solid rgba(255,255,255,0.22);
+    -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+    color: #fff; font-size: 12px; font-weight: 700;
+    border-radius: 999px; padding: 4px 11px;
+}
+.hero-title-sub { font-size: 15px; color: rgba(255,255,255,0.75); font-weight: 600; margin-top: 4px; }
+.hero-genres { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 12px; }
+.gpill {
+    background: rgba(255,255,255,0.13); border: 1px solid rgba(255,255,255,0.25);
+    color: #fff; font-size: 12.5px; font-weight: 600; cursor: pointer;
+    border-radius: 999px; padding: 5px 12px;
+}
+@media (hover:hover) { .gpill:hover { background: rgba(255,255,255,0.26); } }
+.justified { text-align: justify; }
+.lib-wrap { position: relative; }
+.lib-menu {
+    position: absolute; left: 0; top: calc(100% + 8px); min-width: 190px; z-index: 40;
+    background: var(--bg-elevated); border: 1px solid var(--border-subtle);
+    border-radius: 13px; padding: 5px; box-shadow: 0 16px 40px rgba(0,0,0,0.5);
+}
+.lib-menu-row {
+    display: block; width: 100%; text-align: left; background: none; border: none; cursor: pointer;
+    color: var(--text-primary); font-size: 13.5px; font-weight: 600; padding: 9px 11px; border-radius: 8px;
+}
+@media (hover:hover) { .lib-menu-row:hover { background: var(--focus-bg); } }
+.lib-menu-row.active { color: var(--accent); }
+.lib-menu-row.danger { color: #f87171; }
+.trailer-frame { position: relative; padding-top: 56.25%; border-radius: 12px; overflow: hidden; margin-bottom: 14px; background: #000; }
+.trailer-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+
+/* --- Save-episode bookmark (mirrors the eye, opposite corner) --- */
+.ep-save {
+    position: absolute; top: 10px; left: 10px; z-index: 2; cursor: pointer;
+    width: 28px; height: 28px; border-radius: 50%; padding: 0;
+    background: rgba(16, 18, 24, 0.62); color: rgba(255, 255, 255, 0.55);
+    border: 1.5px solid rgba(255, 255, 255, 0.35);
+    display: flex; align-items: center; justify-content: center;
+    -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+}
+@media (hover:hover) { .ep-save:hover { color: #ffffff; border-color: rgba(255, 255, 255, 0.7); } }
+.ep-save.on { background: #b98a1c; border-color: #e8b93c; color: #ffffff; }
+
+/* --- Library header + sources row (Fix 2) --- */
+.lib-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lib-head .screen-title { margin: 0; }
+.lib-sources { margin: 12px 0 16px; }
+
+/* --- Tracking page (Fix 8b) + credits (Fix 8a) --- */
+.tracker-stat-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 20px; }
+.tracker-stat-card { background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 14px; padding: 13px 14px; }
+.tsc-top { display: flex; align-items: center; justify-content: space-between; }
+.tsc-name { font-weight: 800; font-size: 14.5px; }
+.tsc-dot { width: 9px; height: 9px; border-radius: 50%; background: #5b5b66; }
+.tsc-dot.on { background: #2fbf71; box-shadow: 0 0 8px rgba(47,191,113,0.8); }
+.tsc-state { font-size: 12.5px; color: var(--text-secondary); margin: 7px 0 10px; }
+.cw-source-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 20px; }
+.cw-source-card {
+    text-align: left; cursor: pointer; background: var(--bg-card);
+    border: 1.5px solid var(--border-subtle); border-radius: 14px; padding: 14px;
+    color: var(--text-primary); display: flex; flex-direction: column; gap: 3px;
+}
+.cw-source-card.active { border-color: var(--accent); }
+.cw-source-name { font-weight: 800; font-size: 14.5px; }
+.cw-source-sub { font-size: 12px; color: var(--text-secondary); }
+.credit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.credit-card { background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 14px; padding: 15px; margin-bottom: 12px; }
+.credit-grid .credit-card { margin-bottom: 0; }
+.credit-title { font-weight: 800; font-size: 14.5px; margin-bottom: 6px; }
+.credit-body { font-size: 13px; color: var(--text-secondary); line-height: 1.5; }
+
+/* --- Tracking editor (Fix 5) --- */
+.te-head { display: flex; gap: 13px; align-items: center; margin-bottom: 14px; }
+.te-poster { width: 52px; height: 74px; object-fit: cover; border-radius: 9px; }
+.te-chiprow { display: flex; gap: 8px; align-items: center; }
+.te-tool-chip { background: var(--accent); color: var(--on-accent); font-size: 11px; font-weight: 800; border-radius: 999px; padding: 3px 10px; }
+.te-score { font-size: 12.5px; color: var(--text-secondary); font-weight: 700; }
+.te-card { border: 1px solid var(--border-subtle); border-radius: 15px; padding: 14px; margin-bottom: 12px; background: var(--bg-card); }
+.te-card-head { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; flex-wrap: wrap; }
+.te-brand { width: 30px; height: 30px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 900; color: #fff; }
+.te-brand.al { background: #02a9ff; }
+.te-brand.mal { background: #2e51a2; }
+.te-brand.sk { background: #e63946; }
+.te-name { font-weight: 800; font-size: 15px; }
+.te-conn { font-size: 12px; color: var(--text-secondary); margin-left: auto; }
+.te-readonly { background: var(--focus-bg); border-radius: 999px; font-size: 11px; font-weight: 700; padding: 3px 9px; color: var(--text-secondary); }
+.te-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.te-label { font-size: 12px; font-weight: 700; color: var(--text-secondary); margin-bottom: 6px; }
+.te-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
+.te-stepper { display: inline-flex; align-items: center; gap: 10px; }
+.te-range { width: 100%; }
+.te-adv { margin-top: 12px; }
+.te-adv summary { cursor: pointer; font-size: 13px; font-weight: 700; color: var(--text-secondary); margin-bottom: 10px; }
+.te-note { font-size: 12.5px; color: var(--text-secondary); line-height: 1.5; }
+.te-count { color: var(--text-muted); font-weight: 600; }
+.te-result { font-size: 13px; font-weight: 700; margin-top: 10px; }
+.te-result.ok { color: #2fbf71; }
+.te-result.err { color: #f87171; }
+.te-footer { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
+.te-footer .btn-secondary, .te-footer .btn-primary { flex: 1; }
+.te-dirty { flex: 1; font-size: 12.5px; color: var(--text-secondary); font-weight: 600; }
+.te-footer .btn-primary[disabled] { opacity: 0.45; cursor: not-allowed; }
+
+/* --- Stream chips spinner (Fix 6a) + actions right (Fix 6d) --- */
+.chip-spin {
+    display: inline-block; width: 12px; height: 12px; margin-right: 7px; vertical-align: -2px;
+    border: 2px solid rgba(255,255,255,0.35); border-top-color: #fff; border-radius: 50%;
+    animation: chipSpin 0.7s linear infinite;
+}
+@keyframes chipSpin { to { transform: rotate(360deg); } }
+.stream-actions { justify-content: flex-end; align-items: center; }
+.profile-card.is-disabled { opacity: 0.55; cursor: default; }
+

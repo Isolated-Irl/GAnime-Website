@@ -1,0 +1,108 @@
+/* --- Responsive: all devices (Fix 12) --- */
+@media (max-width: 900px) {
+    .settings-layout { flex-direction: column; }
+    .settings-sidebar {
+        width: 100%; position: static; flex-direction: row; align-items: center; flex-wrap: wrap;
+    }
+    .settings-side-title { padding: 0 8px 0 2px; }
+    .tracker-stat-row { grid-template-columns: 1fr; }
+    .hero-title { font-size: 30px; }
+}
+@media (max-width: 640px) {
+    .screen-pad { padding: 14px 11px; }
+    .tb-nime { font-size: 16px; }
+    .tb-chip-name { display: none; }
+    .hero-title { font-size: 25px; }
+    .ep-big { width: 84vw; }
+    .te-grid { grid-template-columns: 1fr; }
+    .cw-source-row { grid-template-columns: 1fr; }
+    /* Tracking cards bigger on mobile (2026-10-27): fill the blank space. */
+    .tracker-stat-card { padding: 20px; }
+    .tsc-name { font-size: 18px; }
+    .tsc-state { font-size: 13.5px; }
+    .tracker-stat-card .btn-mini { padding: 9px 16px; font-size: 13px; }
+    .cw-source-card { padding: 18px 20px; }
+    .cw-source-name { font-size: 17px; }
+    .cw-source-sub { font-size: 13px; }
+    .stream-tabs { flex-wrap: wrap; }
+    /* Homepage hero, mobile (2026-10-27, v3): v2's full-bleed +
+       hidden-title layout is reverted — the card box, title,
+       synopsis and buttons are back exactly as before. Only the ART
+       changes on mobile (poster instead of banner, picked in
+       renderHero). Avatar pill + smaller bottom bar below stay. */
+    /* Homepage hero, mobile (2026-10-27, v4): description gone,
+       name first in the lower cluster, genre below it, meta row
+       below genre, Details first in the button row, Play removed,
+       dots centred. Markup untouched — desktop keeps everything. */
+    #homeHero .hero-content { display: flex; flex-direction: column; }
+    #homeHero .hero-title { order: 1; }
+    #homeHero .hero-title-sub { order: 2; }
+    #homeHero .hero-genres { order: 3; margin-bottom: 12px; }
+    #homeHero .hero-chips { order: 4; }
+    #homeHero .hero-synopsis { display: none; }
+    #homeHero .hero-actions { order: 5; }
+    #homeHero .hero-actions .btn-play { display: none; }
+    #homeHero .hero-actions .btn-details { order: -1; }
+    #homeHero .hero-dots { order: 6; justify-content: center; }
+    /* Home hero tall again (2026-10-27): v4's shorter card was a
+       side effect, never asked for — restore the old tall frame,
+       v4 order kept, content bottom-aligned so the name stays low.
+       NOTE: #homeHero is only the wrapper — the height belongs on
+       the .hero card inside it, or the card stays short and the
+       wrapper leaves a black gap (bug seen live 2026-10-27 16:41). */
+    #homeHero .hero { min-height: 600px; }
+    /* Details hero, mobile (2026-10-27, v2): clean banner on top,
+       everything below on dark — replaces the shrink row (v1).
+       Desktop details untouched. */
+    .details-hero { min-height: 200px; padding: 16px; }
+    /* Full banner (v3): a real image fitted to mobile width, nothing
+       cut — replaces the cropped background strip when present. */
+    .details-hero.has-banner-img { padding: 0; min-height: 0; }
+    .details-hero.has-banner-img .back-btn { position: absolute; top: 12px; left: 12px; z-index: 2; margin-bottom: 0; }
+    .details-hero.has-banner-img::after { display: none; }
+    .details-banner-img { width: 100%; height: 200px; object-fit: fill; display: block; }
+    .details-below { display: flex; flex-direction: column; padding: 16px; }
+    .details-below .hero-chips { margin-bottom: 10px; }
+    .details-below .hero-title { font-size: 30px; }
+    .details-below .hero-title-sub { margin-top: 4px; }
+    .details-below .hero-genres { margin-top: 12px; }
+    .details-divider { height: 1px; background: var(--border-subtle); margin: 16px 0; }
+    .details-about-h { font-size: 19px; font-weight: 800; margin-bottom: 8px; }
+    .details-below .hero-synopsis { margin-top: 0; }
+    .details-next-ep { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: 13.5px; font-weight: 600; margin-top: 14px; }
+    .details-below .btn-play { width: 100%; padding: 15px; font-size: 16px; margin-top: 16px; justify-content: center; text-align: center; }
+    .details-btn-row { display: flex; gap: 8px; margin-top: 12px; }
+    .details-btn-row .lib-wrap { flex: 1; min-width: 0; }
+    /* Icon-only minis (v3): no text labels, icons sized up. */
+    .details-btn-row .btn-ghost { flex: 1; min-width: 0; padding: 13px 6px; font-size: 21px; justify-content: center; text-align: center; }
+    .details-btn-row .btn-ghost svg { width: 22px; height: 22px; }
+    .details-btn-row .lib-wrap .btn-ghost { width: 100%; }
+    /* All-watched state: green tick, reverting drops back to ghost. */
+    .details-btn-row .btn-ghost.is-watched { background: #22c55e; border-color: #22c55e; color: #fff; }
+    /* Top-bar avatar pill (2026-10-27): the name hides on mobile but
+       the chip kept its wide right padding, pushing the avatar left
+       in its pill — symmetric padding centres it again. */
+    .tb-chip { padding: 4px; }
+    /* Bottom shortcut bar, mobile (2026-10-27): same icons, just
+       a little smaller. */
+    .floating-pill-nav { padding: 6px; }
+    .nav-tab { padding: 6px 10px; min-width: 52px; font-size: 10px; }
+    .nav-tab svg { width: 20px; height: 20px; }
+}
+
+/* --- Compact stream cards: actions middle-left, info right --- */
+.streams-head-tools { display: flex; gap: 8px; align-items: center; margin-left: auto; flex-wrap: wrap; }
+.stream-card.compact-row { display: flex; align-items: center; gap: 14px; padding: 10px 14px; margin-bottom: 8px; }
+.sc-side-actions { display: flex; flex-direction: row; align-items: center; gap: 6px; flex-shrink: 0; }
+.sc-play-btn { width: auto !important; padding: 8px 14px !important; font-size: 13px !important; border-radius: 10px !important; white-space: nowrap; }
+.sc-copy-btn { padding: 8px 11px !important; font-size: 12px !important; border-radius: 10px !important; white-space: nowrap; }
+.sc-right-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.stream-card.compact-row .sc-top { margin-bottom: 0; flex-wrap: wrap; gap: 6px; }
+.stream-card.compact-row .sc-file { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stream-card.compact-row .sc-info { margin-top: 0; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stream-card.compact-row .sc-stat { padding: 2px 8px; font-size: 11.5px; }
+@media (max-width: 640px) {
+    .stream-card.compact-row { gap: 10px; padding: 9px 11px; }
+    .sc-side-actions { flex-direction: column; align-items: stretch; }
+}
+

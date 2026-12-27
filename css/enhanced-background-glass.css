@@ -1,0 +1,98 @@
+/* ---------- Ambient Dynamic Background & Custom BG Layer ---------- */
+.ga-bg-layer {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    transition: background 0.65s ease, opacity 0.65s ease;
+}
+body.has-dynamic-bg .ga-bg-layer {
+    background: radial-gradient(ellipse 90% 55% at 50% 0%, color-mix(in srgb, var(--ga-dyn-color, var(--accent)) 36%, transparent) 0%, transparent 72%);
+}
+body.has-custom-bg .ga-bg-layer::before {
+    content: "";
+    position: fixed;
+    inset: -12px;
+    background-image: var(--ga-custom-bg);
+    background-size: cover;
+    background-position: center;
+    filter: blur(18px) saturate(1.1);
+    opacity: 0.3;
+}
+body.has-custom-bg .ga-bg-layer::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    background: linear-gradient(180deg, rgba(10,10,12,0.55), rgba(10,10,12,0.88));
+}
+
+/* ---------- Glass UI Intensity Levels ---------- */
+body.glass-off .floating-pill-nav,
+body.glass-off .settings-group,
+body.glass-off .ga-dialog-card,
+body.glass-off .ga-cmd-card {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+body.glass-dark .floating-pill-nav,
+body.glass-dark .ga-dialog-card,
+body.glass-dark .ga-cmd-card {
+    background: rgba(14, 14, 18, 0.88);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+}
+body.glass-balanced .floating-pill-nav,
+body.glass-balanced .ga-dialog-card,
+body.glass-balanced .ga-cmd-card {
+    background: rgba(20, 20, 26, 0.72);
+    backdrop-filter: blur(20px) saturate(1.25);
+    -webkit-backdrop-filter: blur(20px) saturate(1.25);
+}
+body.glass-vivid .floating-pill-nav,
+body.glass-vivid .settings-group,
+body.glass-vivid .ga-dialog-card,
+body.glass-vivid .ga-cmd-card,
+body.glass-vivid .stream-card,
+body.glass-vivid .wp-card {
+    background: color-mix(in srgb, var(--bg-elevated) 54%, transparent);
+    backdrop-filter: blur(28px) saturate(1.55);
+    -webkit-backdrop-filter: blur(28px) saturate(1.55);
+    border-color: rgba(255, 255, 255, 0.16);
+}
+
+/* Accent gradient sheen toggle */
+body.accent-gradient .btn-primary,
+body.accent-gradient .btn-play {
+    background: linear-gradient(135deg, var(--accent) 0%, var(--accent-secondary) 100%);
+}
+
+/* Catalog accent underline */
+body.catalog-underline .rail-head .section-label::after,
+body.catalog-underline .home-section > .section-label::after {
+    content: "";
+    display: block;
+    width: 34px;
+    height: 3px;
+    margin-top: 5px;
+    border-radius: 99px;
+    background: var(--accent);
+}
+
+/* ---------- Small helper buttons ---------- */
+.btn-xs {
+    padding: 6px 12px !important;
+    font-size: 12px !important;
+    border-radius: 10px !important;
+    min-height: 30px;
+}
+.btn-danger {
+    background: #ef4444;
+    color: #fff;
+    border: none;
+    border-radius: 12px;
+    padding: 10px 18px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.btn-danger:hover { background: #dc2626; }
+

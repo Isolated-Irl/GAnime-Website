@@ -1,0 +1,67 @@
+/* ---------- Smart Streams Bar ---------- */
+.ga-stream-smartbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin: 12px 0;
+}
+.ga-filter-chips { display: flex; gap: 6px; flex-wrap: wrap; flex: 1; }
+.ga-pin-btn {
+    margin-left: auto;
+    padding: 3px 9px;
+    border-radius: 99px;
+    border: 1px solid rgba(255,255,255,0.16);
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 11px;
+    cursor: pointer;
+}
+.ga-pin-btn.on { color: var(--accent); border-color: var(--accent); background: var(--accent-surface); }
+.ga-last-badge { color: var(--accent) !important; border-color: var(--accent) !important; }
+
+/* ---------- Insights / Taste DNA & Score Charts ---------- */
+.ga-kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 10px 0 14px; }
+.ga-kpi {
+    padding: 12px 8px;
+    border-radius: 12px;
+    background: rgba(255,255,255,0.05);
+    text-align: center;
+    border: 1px solid rgba(255,255,255,0.08);
+}
+.ga-kpi strong { display: block; font-size: 19px; color: var(--accent); }
+.ga-kpi span { font-size: 11px; color: var(--text-muted); }
+.ga-stat-sec { margin-top: 14px; }
+.ga-pill-stats { display: flex; gap: 10px; flex-wrap: wrap; font-size: 13px; color: var(--text-secondary); }
+.ga-bar-row { display: grid; grid-template-columns: 100px 1fr 28px; align-items: center; gap: 8px; margin: 6px 0; font-size: 12.5px; }
+.ga-bar-track { height: 8px; border-radius: 99px; background: rgba(255,255,255,0.08); overflow: hidden; }
+.ga-bar-fill { height: 100%; background: var(--accent); border-radius: 99px; }
+.ga-score-cols { display: flex; align-items: flex-end; gap: 6px; height: 84px; padding-top: 8px; }
+.ga-sc-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 10.5px; color: var(--text-muted); }
+.ga-sc-bar { width: 100%; max-width: 28px; border-radius: 5px 5px 2px 2px; background: linear-gradient(180deg, var(--accent), color-mix(in srgb, var(--accent) 45%, #000)); }
+
+/* ---------- Random Picker & Notifications ---------- */
+.ga-rand-card { display: flex; gap: 14px; margin-top: 10px; align-items: flex-start; }
+.ga-rand-img { width: 92px; height: 132px; object-fit: cover; border-radius: 12px; flex-shrink: 0; }
+.ga-rand-title { font-size: 16px; font-weight: 800; }
+.ga-rand-meta { font-size: 12px; color: var(--accent); margin: 4px 0 6px; }
+.ga-rand-syn { font-size: 13px; color: var(--text-secondary); line-height: 1.45; margin: 0; }
+.ga-notif-list { display: flex; flex-direction: column; gap: 8px; max-height: 55dvh; overflow-y: auto; }
+.ga-notif-row {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px;
+    border-radius: 12px;
+    border: 1px solid rgba(255,255,255,0.08);
+    background: rgba(255,255,255,0.04);
+    color: var(--text-primary);
+    text-align: left;
+    cursor: pointer;
+}
+.ga-notif-row:hover { border-color: var(--accent); }
+.ga-notif-row img, .ga-notif-ph { width: 42px; height: 58px; border-radius: 8px; object-fit: cover; background: #222; flex-shrink: 0; }
+.ga-notif-txt strong { display: block; font-size: 13px; }
+.ga-notif-txt span { font-size: 12px; color: var(--text-muted); }
+

@@ -1,0 +1,68 @@
+/* ============================================================
+   STEP 2 ADDITIONS — profile cards, manage list, modals, header
+   ============================================================ */
+.profile-card {
+    background: none; border: none; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+    color: var(--text-primary); padding: 6px; min-width: 92px;
+}
+.profile-avatar {
+    width: 72px; height: 72px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 30px; font-weight: 800; color: #ffffff;
+    border: 3px solid transparent;
+}
+@media (hover:hover) { .profile-card:hover .profile-avatar { border-color: var(--accent); } }
+.profile-avatar.small { width: 40px; height: 40px; font-size: 17px; }
+.profile-avatar.add-avatar { background: var(--bg-card); color: var(--text-secondary); font-size: 34px; }
+.profile-name { font-size: 14px; font-weight: 600; }
+.primary-badge {
+    font-size: 9px; font-weight: 800; letter-spacing: 1px;
+    color: var(--accent); border: 1px solid var(--accent);
+    padding: 2px 6px; border-radius: var(--radius-pill);
+}
+
+.profile-header-card {
+    display: flex; align-items: center; gap: 14px;
+    background: var(--bg-card); border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card); padding: 16px; margin-bottom: 20px;
+}
+.profile-header-card .profile-avatar { width: 54px; height: 54px; font-size: 22px; }
+.profile-header-text { flex: 1; text-align: left; }
+.profile-header-name { font-size: 17px; font-weight: 700; }
+
+.btn-mini {
+    background: var(--bg-elevated); color: var(--text-primary);
+    border: 1px solid var(--border-subtle); border-radius: 10px;
+    padding: 7px 12px; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.btn-mini.danger { color: #f43f5e; }
+
+.modal-backdrop {
+    position: fixed; inset: 0; z-index: 400;
+    background: rgba(0, 0, 0, 0.66);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    display: flex; align-items: center; justify-content: center; padding: 20px;
+    overflow-y: auto;
+}
+.modal-card {
+    background: var(--bg-elevated); border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card); padding: 22px;
+    width: 100%; max-width: 400px;
+    /* Tall editors (tracking editor: 3 provider cards + sliders)
+       used to overflow the flex container with no scroll area of
+       their own, so scrolls fell through to the page behind. The
+       card now caps to viewport height and scrolls internally. */
+    max-height: calc(100dvh - 40px); overflow-y: auto;
+    display: flex; flex-direction: column; gap: 14px; text-align: center;
+}
+.modal-title { font-size: 19px; font-weight: 800; }
+
+.manage-list { display: flex; flex-direction: column; gap: 10px; }
+.manage-row { display: flex; align-items: center; gap: 10px; text-align: left; }
+.manage-name { flex: 1; font-size: 14px; font-weight: 600; }
+
+.accent-gradient .btn-primary {
+    background: linear-gradient(135deg, var(--accent), var(--accent-secondary));
+}
+

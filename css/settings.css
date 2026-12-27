@@ -1,0 +1,140 @@
+/* ============================================================
+   STEP 3 ADDITIONS — settings map
+   ============================================================ */
+.settings-section { margin-bottom: 24px; }
+.settings-group {
+    background: var(--bg-card); border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card); overflow: hidden;
+}
+.setting-row {
+    display: flex; align-items: center; gap: 12px;
+    padding: 13px 16px; border-bottom: 1px solid var(--border-subtle);
+}
+.setting-row:last-child { border-bottom: none; }
+.setting-row.clickable { cursor: pointer; }
+.setting-text { flex: 1; text-align: left; }
+.setting-label { font-size: 14px; font-weight: 600; }
+.setting-desc { font-size: 12px; color: var(--text-muted); margin-top: 2px; line-height: 1.4; }
+.setting-value { font-size: 13px; color: var(--text-secondary); }
+.setting-chevron { font-size: 22px; color: var(--text-muted); }
+
+.switch { position: relative; display: inline-block; width: 46px; height: 26px; flex-shrink: 0; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.switch-track {
+    position: absolute; inset: 0; cursor: pointer;
+    background: var(--focus-bg); border-radius: var(--radius-pill);
+    /* Visible outline even when OFF, so a disabled toggle never
+       reads as a blank white circle in glare or screenshots. */
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    transition: background 0.2s;
+}
+.switch-track::before {
+    content: ''; position: absolute; width: 20px; height: 20px;
+    left: 3px; top: 2px; border-radius: 50%; background: #ffffff;
+    transition: transform 0.2s;
+}
+.switch input:checked + .switch-track { background: var(--accent); }
+.switch input:checked + .switch-track::before { transform: translateX(18px); }
+
+.setting-select, .setting-number {
+    background: var(--bg-elevated); color: var(--text-primary);
+    border: 1px solid var(--border-subtle); border-radius: 10px;
+    padding: 8px 10px; font-size: 13px; outline: none; max-width: 170px;
+}
+.setting-number { width: 84px; text-align: center; }
+
+.accent-swatches { display: flex; gap: 9px; }
+.swatch {
+    width: 34px; height: 34px; border-radius: 50%; cursor: pointer;
+    border: 3px solid transparent; padding: 0;
+}
+.swatch.active { border-color: #ffffff; }
+
+/* ============================================================
+   STEP 3 TWEAKS ADDITIONS — sidebar settings, sub-pages,
+   theme grid, provider cards, sliders, Add Profile screen
+   ============================================================ */
+.settings-layout { display: flex; gap: 22px; align-items: flex-start; }
+.settings-sidebar {
+    width: 208px; flex-shrink: 0; position: sticky; top: 16px;
+    background: var(--bg-elevated); border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card); padding: 14px;
+    display: flex; flex-direction: column; gap: 6px;
+}
+.settings-side-title { font-size: 21px; font-weight: 800; padding: 2px 8px 10px; }
+.side-tab {
+    text-align: left; background: none; border: none; cursor: pointer;
+    color: var(--text-secondary); font-size: 14px; font-weight: 600;
+    padding: 10px 12px; border-radius: 10px;
+}
+.side-tab.active { background: var(--focus-bg); color: var(--text-primary); }
+.settings-panel { flex: 1; min-width: 0; }
+.panel-title { font-size: 24px; font-weight: 800; margin-bottom: 14px; }
+
+.subpage-header { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.back-btn {
+    width: 36px; height: 36px; border-radius: 10px; cursor: pointer;
+    background: var(--bg-card); border: 1px solid var(--border-subtle);
+    color: var(--text-primary); font-size: 17px;
+}
+.subpage-title { font-size: 22px; font-weight: 800; }
+
+.btn-white {
+    background: #ffffff; color: #111111; border: none; cursor: pointer;
+    border-radius: 12px; padding: 13px 18px; font-size: 15px; font-weight: 700; width: 100%;
+}
+.settings-footer { text-align: center; color: var(--text-muted); font-size: 12px; margin-top: 26px; line-height: 1.7; }
+
+.theme-grid { display: flex; flex-wrap: wrap; gap: 18px 26px; padding: 18px 16px; }
+.theme-choice {
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+    background: none; border: none; cursor: pointer; color: var(--text-secondary);
+}
+.theme-dot {
+    width: 46px; height: 46px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 19px; font-weight: 800; color: #111111;
+    border: 2px solid var(--border-subtle);
+}
+.theme-choice.active .theme-dot { border-color: #ffffff; }
+.theme-name { font-size: 12px; font-weight: 600; }
+.theme-bar { width: 26px; height: 3px; border-radius: 2px; }
+
+.provider-card {
+    background: var(--bg-card); border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card); padding: 20px; margin-bottom: 14px;
+}
+.provider-brand { font-size: 25px; font-weight: 800; margin-bottom: 6px; }
+.provider-link { color: var(--text-primary); font-size: 13px; font-weight: 600; cursor: pointer; }
+
+input[type="range"].setting-range { flex: 1; max-width: 300px; accent-color: var(--accent); }
+.slider-value { font-size: 13px; color: var(--text-secondary); min-width: 42px; text-align: right; }
+
+#addProfileScreen { align-items: flex-start; overflow-y: auto; }
+.add-profile-root {
+    width: 100%; max-width: 640px; margin: 0 auto;
+    display: flex; flex-direction: column; gap: 16px; text-align: left;
+}
+.np-preview-card {
+    display: flex; gap: 14px; align-items: center;
+    background: var(--bg-card); border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-card); padding: 16px;
+}
+.profile-avatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.profile-avatar.lg-avatar { width: 62px; height: 62px; font-size: 29px; }
+.np-preview-title { font-size: 17px; font-weight: 700; }
+.np-block { display: flex; flex-direction: column; gap: 8px; }
+.avatar-grid { display: flex; flex-wrap: wrap; gap: 10px; }
+.avatar-option {
+    width: 52px; height: 52px; border-radius: 50%; padding: 0;
+    border: 3px solid transparent; font-size: 25px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+}
+.avatar-option.active { border-color: #ffffff; }
+
+@media (max-width: 760px) {
+    .settings-layout { flex-direction: column; }
+    .settings-sidebar { width: 100%; position: static; flex-direction: row; align-items: center; }
+    .settings-side-title { padding: 2px 8px; }
+}
+

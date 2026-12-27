@@ -1,0 +1,80 @@
+/* ---------- External Player Picker & Info Grid & Player Extras ---------- */
+.ga-ext-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 8px; }
+.ga-ext-btn {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 12px;
+    border-radius: 12px;
+    border: 1px solid rgba(255,255,255,0.12);
+    background: rgba(255,255,255,0.05);
+    color: var(--text-primary);
+    text-decoration: none;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.14s ease, background 0.14s ease;
+}
+.ga-ext-btn:hover { border-color: var(--accent); background: rgba(255,255,255,0.1); }
+.ga-ext-btn span { font-size: 11px; color: var(--text-muted); }
+.ga-info-grid { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.ga-info-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: rgba(255,255,255,0.04);
+    font-size: 13px;
+}
+.ga-ear-row, .ga-ear-nudge { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; justify-content: center; }
+.ga-ear-readout { text-align: center; font-weight: 700; font-size: 15px; color: var(--accent); margin: 10px 0; }
+
+.ga-player-hud {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 95;
+    padding: 10px 18px;
+    border-radius: 99px;
+    background: rgba(0,0,0,0.72);
+    color: #fff;
+    font-weight: 800;
+    font-size: 15px;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.18s ease;
+}
+.ga-player-hud.show { opacity: 1; }
+
+.ga-next-card {
+    position: absolute;
+    right: max(18px, env(safe-area-inset-right));
+    bottom: max(92px, calc(74px + env(safe-area-inset-bottom)));
+    z-index: 90;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 16px;
+    border-radius: 16px;
+    background: rgba(16, 16, 22, 0.92);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(255,255,255,0.16);
+    color: #fff;
+    box-shadow: 0 14px 38px rgba(0,0,0,0.55);
+}
+.ga-next-txt strong { display: block; font-size: 13.5px; }
+.ga-next-txt span { font-size: 12px; color: var(--accent); }
+.ga-next-btns { display: flex; gap: 6px; }
+
+.ga-inline-inp { max-width: 220px; padding: 7px 10px !important; font-size: 12.5px !important; }
+
+/* Right-align AniSkip button on player (matching Nuvio Enhanced) */
+#aniskipBtn {
+    left: auto !important;
+    right: max(18px, env(safe-area-inset-right)) !important;
+    bottom: max(88px, calc(70px + env(safe-area-inset-bottom))) !important;
+}
+

@@ -1,0 +1,69 @@
+/* ---------- Hero Carousel Polish ---------- */
+.hero {
+    position: relative;
+    overflow: hidden;
+    animation: gaHeroFade 0.35s ease;
+}
+@keyframes gaHeroFade {
+    from { opacity: 0.72; }
+    to { opacity: 1; }
+}
+.ga-hero-trailer {
+    position: absolute;
+    inset: -14%;
+    width: 128%;
+    height: 128%;
+    border: 0;
+    pointer-events: none;
+    z-index: 0;
+    opacity: 0.85;
+}
+.hero .hero-shade { z-index: 1; }
+.hero .hero-content { z-index: 2; position: relative; }
+.ga-hero-nav {
+    position: absolute;
+    bottom: 20px;
+    top: auto;
+    transform: none;
+    z-index: 3;
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    border: 1px solid rgba(255,255,255,0.22);
+    background: rgba(0,0,0,0.48);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    color: #fff;
+    font-size: 24px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    opacity: 0.78;
+    transition: opacity 0.2s ease, background 0.2s ease, transform 0.14s ease;
+}
+.ga-hero-nav.prev { right: 66px; left: auto; }
+.ga-hero-nav.next { right: 20px; }
+.hero:hover .ga-hero-nav, .ga-hero-nav:focus-visible { opacity: 1; }
+.ga-hero-nav:hover { background: rgba(0,0,0,0.78); transform: scale(1.06); }
+
+/* ---------- Continue Watching Upgrades ---------- */
+.cw-hide-title .cw-title { display: none; }
+.cw-hide-sub .cw-info .setting-desc { display: none; }
+.ga-cw-plus {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    padding: 4px 8px;
+    border-radius: 8px;
+    border: 1px solid rgba(255,255,255,0.25);
+    background: rgba(0,0,0,0.68);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 800;
+    cursor: pointer;
+    z-index: 3;
+}
+.ga-cw-plus:hover { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+
