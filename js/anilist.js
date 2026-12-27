@@ -358,6 +358,10 @@ const AniList = {
     },
 
     async browse(f = {}, perPage, page) {
+        return (await this.browsePage(f,perPage,page)).items;
+    },
+
+    async browsePage(f = {}, perPage, page) {
         const norm = v => (v === '' || v === undefined || v === null) ? null : v;
         const arr = v => (Array.isArray(v) && v.length > 0) ? v : null;
         const intVal = v => (v !== '' && v != null && !isNaN(parseInt(v, 10))) ? parseInt(v, 10) : null;
@@ -398,12 +402,15 @@ const AniList = {
         }
         const query = `query (${decls.join(', ')}) {
             Page(page: $page, perPage: $perPage) {
+                pageInfo { total hasNextPage }
                 media(${mediaArgs.join(', ')}) { ${this.FIELDS} }
             }
         }`;
         const data = await this._post(query, vars);
         const media = (data && data.Page && data.Page.media) || [];
-        return media.map(m => this.mapMedia(m));
+        const info=data?.Page?.pageInfo;
+        const items=media.map(m=>this.mapMedia(m));
+        return {items,total:Number.isFinite(info?.total)?info.total:null,hasNextPage:typeof info?.hasNextPage==='boolean'?info.hasNextPage:media.length>=(perPage||36)};
     },
 
     /* Hydrated-title TTL is status-aware: airing titles change
