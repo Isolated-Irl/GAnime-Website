@@ -285,6 +285,7 @@ const App = {
            re-shows both on the next sign-in. */
         document.getElementById('appViewport').classList.add('hidden');
         document.getElementById('floatingNav').classList.add('hidden');
+        this.setAuthMode('signin', false);
         document.getElementById('authGateScreen').classList.remove('hidden');
     },
 

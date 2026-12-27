@@ -48,6 +48,7 @@
     <link rel="stylesheet" href="css/enhanced-streams-insights.css">
     <link rel="stylesheet" href="css/enhanced-player.css">
     <link rel="stylesheet" href="css/enhanced-responsive.css">
+    <link rel="stylesheet" href="css/auth.css">
     <!-- Theme pre-paint: sets --accent and WCAG-safe --on-accent before first paint. -->
     <script src="js/config.js"></script>
     <script>
@@ -88,19 +89,25 @@
     <noscript><div style="padding:24px;text-align:center;color:#fff;background:#111">GAnime needs JavaScript enabled to run.</div></noscript>
 
     <!-- ENTRY: SIGN-IN GATE -->
-    <section id="authGateScreen" class="full-screen-gate hidden">
-        <div class="gate-card">
-            <div class="brand-logo"><svg class="tb-mark brand-mark" viewBox="0 0 512 512" aria-hidden="true"><defs><linearGradient id="gateGrad1" gradientUnits="userSpaceOnUse" x1="60" y1="512" x2="450" y2="0"><stop class="lg0" offset="0" stop-color="#064E3B"/><stop class="lg1" offset="0.45" stop-color="#059669"/><stop class="lg2" offset="0.75" stop-color="#10B981"/><stop class="lg3" offset="1" stop-color="#A3E635"/></linearGradient></defs><g class="tb-fold"><path d="M 300 300 L 105 430 L 265 95 L 415 415" fill="none" stroke="url(#gateGrad1)" stroke-width="50" stroke-linejoin="miter" stroke-miterlimit="12" stroke-linecap="butt"/><path d="M 448 398 l 17 17 -17 17 -17 -17 Z" fill="url(#gateGrad1)"/></g></svg><span class="tb-nime brand-nime">nime</span></div>
-            <h1 class="gate-heading">Welcome back</h1>
-            <p class="gate-subtext">Sign in with your existing account</p>
-            <form class="gate-form" onsubmit="App.handleSignIn(event)">
-                <input type="email" id="authEmail" class="app-input" placeholder="Email address" autocomplete="email" required>
-                <input type="password" id="authPassword" class="app-input" placeholder="Password" autocomplete="current-password" required>
-                <button type="submit" class="btn-primary">Sign In</button>
-                <button type="button" class="btn-secondary" onclick="App.handleSignUp(this)">Create Account</button>
-                <button type="button" class="btn-text-link" onclick="App.handleForgotPassword()">Forgot password?</button>
-            </form>
-            <button class="btn-secondary" onclick="App.enterGuestMode()">Continue without an account</button>
+    <section id="authGateScreen" class="full-screen-gate hidden" aria-labelledby="authHeading">
+        <div class="auth-layout">
+            <aside class="auth-intro" aria-hidden="true">
+                <div class="auth-art"><span></span><span></span><span></span><div class="auth-art-play">&#9654;</div></div>
+                <div class="auth-intro-copy"><p class="auth-eyebrow">YOUR ANIME SPACE</p><h2>Find your next<br>favorite story.</h2><p>Discover anime, build your library and keep your progress in one place.</p></div>
+            </aside>
+            <div class="auth-card">
+                <div class="brand-logo"><svg class="tb-mark brand-mark" viewBox="0 0 512 512" aria-hidden="true"><defs><linearGradient id="gateGrad1" gradientUnits="userSpaceOnUse" x1="60" y1="512" x2="450" y2="0"><stop class="lg0" offset="0" stop-color="#064E3B"/><stop class="lg1" offset="0.45" stop-color="#059669"/><stop class="lg2" offset="0.75" stop-color="#10B981"/><stop class="lg3" offset="1" stop-color="#A3E635"/></linearGradient></defs><g class="tb-fold"><path d="M 300 300 L 105 430 L 265 95 L 415 415" fill="none" stroke="url(#gateGrad1)" stroke-width="50" stroke-linejoin="miter" stroke-miterlimit="12" stroke-linecap="butt"/><path d="M 448 398 l 17 17 -17 17 -17 -17 Z" fill="url(#gateGrad1)"/></g></svg><span class="tb-nime brand-nime">nime</span></div>
+                <div class="auth-heading"><p class="auth-eyebrow" id="authEyebrow">YOUR ANIME SPACE</p><h1 id="authHeading">Welcome back</h1><p id="authSubtitle">Sign in to pick up where you left off.</p></div>
+                <form id="authForm" class="auth-form" method="post" onsubmit="App.handleAuthSubmit(event)">
+                    <label class="auth-field" for="authEmail"><span>Email address</span><input id="authEmail" name="email" type="email" autocomplete="email" inputmode="email" autocapitalize="none" spellcheck="false" placeholder="you@example.com" required></label>
+                    <div id="authPasswordRow" class="auth-field"><label for="authPassword">Password</label><div class="auth-password-input"><input id="authPassword" name="password" type="password" autocomplete="current-password" placeholder="Enter your password" required><button type="button" id="authReveal" class="auth-reveal" aria-label="Show password" aria-pressed="false" onclick="App.toggleAuthPassword()">Show</button></div><p id="authPasswordHelp" class="auth-help" hidden>Use at least 6 characters.</p></div>
+                    <button type="button" id="authForgot" class="auth-text auth-forgot" onclick="App.setAuthMode('reset')">Forgot password?</button>
+                    <p id="authMessage" class="auth-message" role="status" aria-live="polite" hidden></p>
+                    <button id="authSubmit" type="submit" class="auth-primary">Sign in</button>
+                </form>
+                <div class="auth-switch"><span id="authSwitchText">New to GAnime?</span> <button type="button" id="authSwitch" class="auth-text" onclick="App.setAuthMode(App._authMode === 'signin' ? 'signup' : 'signin')">Create account</button></div>
+                <div id="authGuestArea"><div class="auth-divider"><span>or</span></div><button type="button" id="authGuest" class="auth-guest" onclick="App.enterGuestMode()">Continue as guest <span aria-hidden="true">&#8594;</span></button><p class="auth-help auth-guest-note">No account needed. Guest data stays on this device.</p></div>
+            </div>
         </div>
     </section>
 

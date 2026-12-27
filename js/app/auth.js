@@ -1,50 +1,93 @@
-// App feature module — loaded in index.html order.
+// Auth UI state and Firebase account actions. Cloud routing remains unchanged.
 Object.assign(App, {
-    /* ---------- Auth: Firebase (Spark, REST) — Phase 1 ----------
-       The old skeleton ("any input signs in") is GONE. If Firebase
-       is not configured, Sign In / Create Account do NOT fake a
-       login — they tell the user to use Guest mode until a Firebase
-       project is connected. Sign In and Create Account are separate:
-       never offer creation on a wrong-password error. */
+    _authMode: 'signin',
+    _authPending: false,
+    _authEl(id) { return document.getElementById(id); },
     _clearAuthPassword() {
-        const pw = document.getElementById('authPassword');
-        if (pw) pw.value = '';
+        const pw = this._authEl('authPassword');
+        if (pw) { pw.value = ''; pw.type = 'password'; }
+        const reveal = this._authEl('authReveal');
+        if (reveal) { reveal.textContent = 'Show'; reveal.setAttribute('aria-label', 'Show password'); reveal.setAttribute('aria-pressed', 'false'); }
     },
-
-    _authFormValues() {
-        const em = document.getElementById('authEmail');
-        const pw = document.getElementById('authPassword');
-        return { email: em ? em.value.trim() : '', password: pw ? pw.value : '' };
+    toggleAuthPassword() {
+        if (this._authPending) return;
+        const pw = this._authEl('authPassword'), reveal = this._authEl('authReveal');
+        const visible = pw.type === 'password';
+        pw.type = visible ? 'text' : 'password';
+        reveal.textContent = visible ? 'Hide' : 'Show';
+        reveal.setAttribute('aria-label', visible ? 'Hide password' : 'Show password');
+        reveal.setAttribute('aria-pressed', String(visible));
     },
-
-    _authBusy(btn, busy) {
-        if (!btn) return;
-        if (busy) { btn.disabled = true; btn.dataset._label = btn.textContent; btn.textContent = 'Please wait…'; }
-        else { btn.disabled = false; if (btn.dataset._label) btn.textContent = btn.dataset._label; }
+    _authMessage(message = '', success = false) {
+        const el = this._authEl('authMessage');
+        el.textContent = message; el.hidden = !message;
+        el.classList.toggle('is-success', success);
     },
-
-    async handleSignIn(event) {
-        if (event) event.preventDefault();
-        const { email, password } = this._authFormValues();
-        if (!email || !password) { alert('Enter your email and password.'); return; }
-        if (typeof FirebaseAuth === 'undefined' || !FirebaseAuth.isConfigured()) {
-            alert('Live login is not connected yet. Use "Continue without an account" (Guest mode) for now — your data stays on this device until Firebase is connected.');
-            return;
+    setAuthMode(mode = 'signin', focus = true) {
+        if (this._authPending || !['signin','signup','reset'].includes(mode)) return;
+        this._authMode = mode;
+        const signup = mode === 'signup', reset = mode === 'reset';
+        this._clearAuthPassword(); this._authMessage();
+        this._authEl('authEyebrow').textContent = reset ? 'ACCOUNT RECOVERY' : signup ? 'MAKE IT YOURS' : 'YOUR ANIME SPACE';
+        this._authEl('authHeading').textContent = reset ? 'Reset password' : signup ? 'Create your account' : 'Welcome back';
+        this._authEl('authSubtitle').textContent = reset ? 'Enter your email to receive a reset link.' : signup ? 'Keep your library and progress together.' : 'Sign in to pick up where you left off.';
+        const pw = this._authEl('authPassword');
+        pw.required = !reset; pw.disabled = reset; pw.autocomplete = signup ? 'new-password' : 'current-password';
+        if (signup) pw.minLength = 6; else pw.removeAttribute('minlength');
+        this._authEl('authPasswordRow').hidden = reset;
+        this._authEl('authPasswordHelp').hidden = !signup;
+        this._authEl('authForgot').hidden = mode !== 'signin';
+        this._authEl('authSubmit').textContent = reset ? 'Send reset link' : signup ? 'Create account' : 'Sign in';
+        this._authEl('authSwitchText').textContent = reset ? 'Remember your password?' : signup ? 'Already have an account?' : 'New to GAnime?';
+        this._authEl('authSwitch').textContent = mode === 'signin' ? 'Create account' : 'Back to sign in';
+        this._authEl('authGuestArea').hidden = reset;
+        if (focus) { this._authEl('authHeading').setAttribute('tabindex', '-1'); this._authEl('authHeading').focus(); }
+    },
+    _authBusy(busy) {
+        this._authPending = busy;
+        this._authEl('authForm').setAttribute('aria-busy', String(busy));
+        for (const id of ['authEmail','authPassword','authReveal','authForgot','authSubmit','authSwitch','authGuest']) {
+            this._authEl(id).disabled = busy || (id === 'authPassword' && this._authMode === 'reset');
         }
-        const btn = event && event.target ? event.target.querySelector('button[type="submit"]') : null;
-        this._authBusy(btn, true);
+        this._authEl('authSubmit').textContent = busy ? 'Please wait…' : this._authMode === 'reset' ? 'Send reset link' : this._authMode === 'signup' ? 'Create account' : 'Sign in';
+    },
+    _authError(err, mode) {
+        const code = String(err && err.code || '');
+        if (/TIMEOUT/.test(code) || err instanceof TypeError) return 'Could not connect. Check your connection and try again.';
+        if (/TOO_MANY|QUOTA/.test(code)) return 'Too many requests. Please try again later.';
+        if (/INVALID_LOGIN|INVALID_PASSWORD|EMAIL_NOT_FOUND|USER_DISABLED/.test(code)) return 'Incorrect email or password. Please try again.';
+        if (/EMAIL_EXISTS/.test(code)) return 'An account with this email already exists. Try signing in.';
+        if (/WEAK_PASSWORD|PASSWORD_DOES_NOT_MEET/.test(code)) return 'Choose a stronger password and try again.';
+        if (/INVALID_EMAIL/.test(code)) return 'Enter a valid email address.';
+        return mode === 'signup' ? 'Could not create your account. Please try again.' : 'Could not sign in. Please try again.';
+    },
+    async handleAuthSubmit(event) {
+        if (event) event.preventDefault();
+        if (this._authPending) return;
+        const mode = this._authMode, form = this._authEl('authForm');
+        if (!form.reportValidity()) return;
+        const email = this._authEl('authEmail').value.trim(), password = this._authEl('authPassword').value;
+        this._authMessage();
+        if (typeof FirebaseAuth === 'undefined' || !FirebaseAuth.isConfigured()) {
+            this._authMessage('Account services are currently unavailable. You can still use guest mode.'); return;
+        }
+        this._authBusy(true);
         try {
-            const session = await FirebaseAuth.signIn(email, password);
+            if (mode === 'reset') {
+                const message = 'If an account exists for that email, a reset link will be sent.';
+                try { await FirebaseAuth.sendPasswordReset(email); this._authMessage(message, true); }
+                catch (err) {
+                    if (/EMAIL_NOT_FOUND|USER_DISABLED/.test(String(err && err.code || ''))) this._authMessage(message, true);
+                    else this._authMessage('Could not request a reset link. Please try again later.');
+                }
+                return;
+            }
+            const session = mode === 'signup' ? await FirebaseAuth.signUp(email, password) : await FirebaseAuth.signIn(email, password);
             this._clearAuthPassword();
             Storage.saveAuthState(session);
-            /* Sign-in pull (2026-10-26 fix): sign-in used to go
-               straight to the picker on local data only, so a
-               wiped device was pushed to create a brand-new
-               profile even though the cloud had its profiles. */
             await this._pullThenRoute();
-        } catch (err) {
-            alert('Sign-in error: ' + (err && err.message ? err.message : 'Authentication failed'));
-        } finally { this._authBusy(btn, false); }
+        } catch (err) { this._authMessage(this._authError(err, mode)); }
+        finally { this._authBusy(false); }
     },
 
     /* Pull-then-route (2026-10-26 fix): a FRESH syncNow, not the
@@ -91,43 +134,9 @@ Object.assign(App, {
         `);
     },
 
-    async handleSignUp(btn) {
-        const { email, password } = this._authFormValues();
-        if (!email || !password) { alert('Enter your email and password.'); return; }
-        if (typeof FirebaseAuth === 'undefined' || !FirebaseAuth.isConfigured()) {
-            alert('Live login is not connected yet. Use "Continue without an account" (Guest mode) for now.');
-            return;
-        }
-        if (password.length < 6) { alert('Password must be at least 6 characters.'); return; }
-        this._authBusy(btn, true);
-        try {
-            const session = await FirebaseAuth.signUp(email, password);
-            this._clearAuthPassword();
-            Storage.saveAuthState(session);
-            /* Same sign-in pull as handleSignIn: a fresh account
-               pulls (empty cloud) and lands on create-first, while
-               an existing device's local profiles push up. */
-            await this._pullThenRoute();
-        } catch (err) {
-            alert('Create account error: ' + (err && err.message ? err.message : 'Authentication failed'));
-        } finally { this._authBusy(btn, false); }
-    },
-
-    async handleForgotPassword() {
-        const { email } = this._authFormValues();
-        if (!email) { alert('Enter your email first, then tap Forgot password.'); return; }
-        if (typeof FirebaseAuth === 'undefined' || !FirebaseAuth.isConfigured()) {
-            alert('Live login is not connected yet.'); return;
-        }
-        try {
-            await FirebaseAuth.sendPasswordReset(email);
-            alert('If an account exists for that email, a password reset link has been sent.');
-        } catch (err) {
-            alert('If an account exists for that email, a password reset link has been sent.');
-        }
-    },
-
     enterGuestMode() {
+        if (this._authPending) return;
+        this._clearAuthPassword();
         Storage.saveAuthState({ signedIn: false, isGuest: true, email: null });
         this.showProfilePicker();
     },
