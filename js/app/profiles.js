@@ -77,7 +77,7 @@ Object.assign(App, {
     npManageMode(manage){
     this._npManaging=!!manage;
     const picker=this.npEl('npPickerContent'),panel=this.npEl('npManageContent'),screen=this.npEl('profilePickerScreen');
-    if(picker)picker.hidden=manage;if(panel)panel.hidden=!manage;if(screen)screen.setAttribute('aria-labelledby',manage?'npManageHeading':'npPickerHeading');
+    if(picker)picker.hidden=manage;if(panel)panel.hidden=!manage;if(screen){screen.setAttribute('aria-labelledby',manage?'npManageHeading':'npPickerHeading');screen.scrollTop=0;}
     this.renderProfiles();
   },
 
@@ -148,9 +148,39 @@ Object.assign(App, {
 
     npCategory(a){return a.category||(['Ghost','Uni','Drago','Alien'].includes(a.name)?'Fantasy':a.name==='Bot'?'Icons':'Animals');},
 
+    npAvatarItems(){
+        const n=this._np;
+        return Config.AVATAR_CATALOG.filter(a=>n.category==='All'||this.npCategory(a)===n.category);
+    },
+
+    npVisibleAvatars(){
+        const all=this.npAvatarItems();
+        if(this._npExpanded||all.length<=8)return all;
+        const first=all.slice(0,8),selected=all.find(a=>a.name===this._np.avatarName);
+        if(selected&&!first.includes(selected))first[7]=selected;
+        return first;
+    },
+
+    npUpdateAvatarGrid(){
+        const grid=this.npEl('npGrid'),more=this.npEl('npMoreAvatars');
+        if(grid)grid.innerHTML=this.npOptions();
+        const count=this.npAvatarItems().length;
+        if(more){
+            more.hidden=count<=8;
+            more.setAttribute('aria-expanded',String(!!this._npExpanded));
+            more.textContent=this._npExpanded?'Show fewer avatars':'More avatars ('+(count-8)+' more)';
+        }
+    },
+
+    npToggleAvatars(){
+        this._npExpanded=!this._npExpanded;
+        this.npUpdateAvatarGrid();
+        if(!this._npExpanded)this.npEl('npAvatarScroll')?.scrollTo(0,0);
+    },
+
     npOptions(){
     const n=this._np;
-    return Config.AVATAR_CATALOG.filter(a=>n.category==='All'||this.npCategory(a)===n.category).map(a=>`<button type="button" class="np-avatar-choice" data-avatar="${this.npEscape(a.name)}" aria-label="${this.npEscape(a.name)}" aria-pressed="${a.name===n.avatarName&&!n.avatarUrl}" onclick="App.npSetAvatar(this.dataset.avatar)"><span class="np-face" style="--avatar-color:${a.bg}">${this.npAvatarArt(a.name)}<span class="np-check">${this.npIcon('check')}</span></span><span class="np-avatar-name">${this.npEscape(a.name)}</span></button>`).join('');
+    return this.npVisibleAvatars().map(a=>`<button type="button" class="np-avatar-choice" data-avatar="${this.npEscape(a.name)}" aria-label="${this.npEscape(a.name)}" aria-pressed="${a.name===n.avatarName&&!n.avatarUrl}" onclick="App.npSetAvatar(this.dataset.avatar)"><span class="np-face" style="--avatar-color:${a.bg}">${this.npAvatarArt(a.name)}<span class="np-check">${this.npIcon('check')}</span></span><span class="np-avatar-name">${this.npEscape(a.name)}</span></button>`).join('');
   },
 
     npEditorBack(){
@@ -161,12 +191,12 @@ Object.assign(App, {
     npOpenSubview(view){
     if(!this._np||!['avatars','theme'].includes(view))return;
     this._npSubviewSnapshot={avatarName:this._np.avatarName,avatarUrl:this._np.avatarUrl,accentId:this._np.accentId};
-    this._npView=view;this.renderAddProfile();this.npEl('npHeading')?.focus();
+    this._npView=view;this._npExpanded=false;if(view==='avatars')this._np.category='All';this.renderAddProfile();this.npEl('npHeading')?.focus();
   },
 
     npCloseSubview(apply){
     if(!this._np)return;
-    if(apply&&this._npView==='avatars'&&!this.npPreviewUrl()){this.npEl('npUrlInput')?.focus();return;}
+    if(apply&&this._npView==='avatars'&&!this.npPreviewUrl()){const custom=this.npEl('npCustom');if(custom)custom.open=true;this.npEl('npUrlInput')?.focus();return;}
     if(!apply&&this._npSubviewSnapshot)Object.assign(this._np,this._npSubviewSnapshot);
     this._npSubviewSnapshot=null;this._npView='editor';this.renderAddProfile();this.npEl('npHeading')?.focus();
   },
@@ -174,13 +204,14 @@ Object.assign(App, {
     renderAddProfile(){
     const root=this.npEl('addProfileRoot'),n=this._np;if(!root||!n)return;
     const profiles=Storage.getProfiles(),editing=this._editId?Storage.getProfile(this._editId):null,primary=editing?!!editing.isPrimary:profiles.length===0;
-    const view=this._npView||'editor',a=Config.AVATAR_CATALOG.find(a=>a.name===n.avatarName)||Config.AVATAR_CATALOG[0],theme=Config.ACCENT_PRESETS.find(p=>p.id===n.accentId)||Config.ACCENT_PRESETS[0];
+    const view=this._npView||'editor';root.dataset.view=view;this.npEl('addProfileScreen').dataset.view=view;
+    const a=Config.AVATAR_CATALOG.find(a=>a.name===n.avatarName)||Config.AVATAR_CATALOG[0],theme=Config.ACCENT_PRESETS.find(p=>p.id===n.accentId)||Config.ACCENT_PRESETS[0];
     n.category=n.category||'All';n.accentId=theme.id;
     const back=(profiles.length||view!=='editor')?`<button type="button" class="np-icon-btn" aria-label="Back" onclick="App.npEditorBack()">${this.npIcon('back')}</button>`:'';
     const heading=view==='avatars'?'Choose avatar':view==='theme'?'Appearance':editing?'Edit profile':'Create profile';
     const header=`<header class="np-header">${back}<h1 id="npHeading" tabindex="-1">${heading}</h1></header>`;
     if(view==='avatars'){
-      root.innerHTML=header+`<div class="np-subview"><div class="np-subhead"><span id="npAvatarLabel">${this.npEscape(a.name)}</span><button type="button" class="np-text" onclick="App.npRandom()">${this.npIcon('shuffle')} Random</button></div><div class="np-chips" aria-label="Avatar categories">${['All','Animals','Fantasy','Icons'].map(c=>`<button type="button" class="np-chip" data-category="${c}" aria-pressed="${n.category===c}" onclick="App.npSetCategory(this.dataset.category)">${c}</button>`).join('')}</div><div id="npGrid" class="np-grid">${this.npOptions()}</div><section class="np-custom" id="npCustom"><label for="npUrlInput" class="np-label">Custom avatar</label><div class="np-url"><input type="url" id="npUrlInput" class="np-input" inputmode="url" maxlength="2048" autocomplete="off" placeholder="https://example.com/avatar.png" value="${this.npEscape(n.avatarUrl)}" oninput="App.npSetUrl(this.value)" onchange="App.npPreviewUrl()"><button type="button" class="np-text" onclick="App.npPreviewUrl()">Preview</button></div><div class="np-custom-preview"><span id="npAvatar" class="np-face np-small" style="--avatar-color:${a.bg}"><span id="npEmoji">${this.npAvatarArt(a.name)}</span><img id="npImage" hidden alt="" referrerpolicy="no-referrer" onload="App.npImageState(this,true)" onerror="App.npImageState(this,false)"></span><p id="npUrlMessage" class="np-muted" role="status">Optional HTTPS image link.</p></div><button type="button" class="np-text" onclick="App.npSetAvatar(App._np.avatarName)">Remove custom image</button></section><button type="button" class="np-save" onclick="App.npCloseSubview(true)">Use avatar</button></div>`;
+      root.innerHTML=header+`<div class="np-subview np-avatar-subview"><div class="np-avatar-tools"><div class="np-subhead"><span id="npAvatarLabel">${this.npEscape(a.name)}</span><button type="button" class="np-text" onclick="App.npRandom()">${this.npIcon('shuffle')} Random</button></div><div class="np-chips" aria-label="Avatar categories">${['All','Animals','Fantasy','Icons'].map(c=>`<button type="button" class="np-chip" data-category="${c}" aria-pressed="${n.category===c}" onclick="App.npSetCategory(this.dataset.category)">${c}</button>`).join('')}</div></div><div class="np-avatar-scroll" id="npAvatarScroll" tabindex="0" aria-label="Avatar choices"><div id="npGrid" class="np-grid">${this.npOptions()}</div><button id="npMoreAvatars" type="button" class="np-text np-more" aria-controls="npGrid" aria-expanded="false" onclick="App.npToggleAvatars()">More avatars</button><details class="np-custom" id="npCustom"${n.avatarUrl?' open':''}><summary>Custom image <span aria-hidden="true">+</span></summary><label for="npUrlInput" class="np-label">Image URL</label><div class="np-url"><input type="url" id="npUrlInput" class="np-input" inputmode="url" maxlength="2048" autocomplete="off" placeholder="https://example.com/avatar.png" value="${this.npEscape(n.avatarUrl)}" oninput="App.npSetUrl(this.value)" onchange="App.npPreviewUrl()"><button type="button" class="np-text" onclick="App.npPreviewUrl()">Preview</button></div><div class="np-custom-preview"><span id="npAvatar" class="np-face np-small" style="--avatar-color:${a.bg}"><span id="npEmoji">${this.npAvatarArt(a.name)}</span><img id="npImage" hidden alt="" referrerpolicy="no-referrer" onload="App.npImageState(this,true)" onerror="App.npImageState(this,false)"></span><p id="npUrlMessage" class="np-muted" role="status">Optional HTTPS image link.</p></div><button type="button" class="np-text" onclick="App.npSetAvatar(App._np.avatarName)">Remove custom image</button></details></div><div class="np-avatar-footer"><button type="button" class="np-save" onclick="App.npCloseSubview(true)">Use avatar</button></div></div>`;this.npUpdateAvatarGrid();
     }else if(view==='theme'){
       root.innerHTML=header+`<div class="np-subview"><div class="np-theme-preview" id="npArt" style="--preview-accent:${theme.color}"><span id="npSwatch" style="background:${theme.color}"></span><strong id="npThemeName">${this.npEscape(theme.name)}</strong><small>Profile accent</small></div><div class="np-theme-grid">${Config.ACCENT_PRESETS.map(t=>`<button type="button" class="np-theme-choice" data-theme="${this.npEscape(t.id)}" aria-pressed="${t.id===theme.id}" onclick="App.npSetTheme(this.dataset.theme)"><span class="np-color" style="--theme-color:${t.color}">${this.npIcon('check')}</span><span>${this.npEscape(t.name)}</span></button>`).join('')}</div><button type="button" class="np-save" onclick="App.npCloseSubview(true)">Apply theme</button></div>`;
     }else{
@@ -202,7 +233,7 @@ Object.assign(App, {
 
     npSetName(v){if(!this._np)return;this._np.name=v;const a=this.npEl('npPreviewName'),b=this.npEl('npChars');if(a)a.textContent=v.trim()||'New profile';if(b)b.textContent=v.length+'/40';this.npMessage();},
 
-    npSetCategory(c){if(!this._np||!['All','Animals','Fantasy','Icons'].includes(c))return;this._np.category=c;const grid=this.npEl('npGrid'),root=this.npEl('addProfileRoot');if(grid)grid.innerHTML=this.npOptions();if(root)root.querySelectorAll('[data-category]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.category===c)));},
+    npSetCategory(c){if(!this._np||!['All','Animals','Fantasy','Icons'].includes(c))return;this._np.category=c;this._npExpanded=false;const root=this.npEl('addProfileRoot');this.npUpdateAvatarGrid();this.npEl('npAvatarScroll')?.scrollTo(0,0);if(root)root.querySelectorAll('[data-category]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.category===c)));},
 
     npSetUrl(v){if(!this._np)return;this._np.avatarUrl=v.trim();this.npMessage();},
 
@@ -210,7 +241,7 @@ Object.assign(App, {
 
     npImageState(im,ok){if(im!==this.npEl('npImage')||!this._np||im.getAttribute('src')!==this.npUrl(this._np.avatarUrl))return;im.hidden=!ok;const em=this.npEl('npEmoji'),m=this.npEl('npUrlMessage');if(em)em.hidden=ok;if(m)m.textContent=ok?'Custom image preview is ready.':'Image unavailable. The built-in avatar will be used as a fallback.';},
 
-    npSetAvatar(name){if(!this._np||!Config.AVATAR_CATALOG.some(a=>a.name===name))return;this._np.avatarName=name;this._np.avatarUrl='';const i=this.npEl('npUrlInput'),m=this.npEl('npUrlMessage');if(i)i.value='';if(m)m.textContent='Use an HTTPS image link.';this.npMessage();this.npRefresh();},
+    npSetAvatar(name){if(!this._np||!Config.AVATAR_CATALOG.some(a=>a.name===name))return;this._np.avatarName=name;this._np.avatarUrl='';const i=this.npEl('npUrlInput'),m=this.npEl('npUrlMessage');if(i)i.value='';if(m)m.textContent='Use an HTTPS image link.';this.npMessage();if(this._npView==='avatars'&&!this.npEl('npGrid')?.querySelector('[data-avatar="'+name+'"]'))this.npUpdateAvatarGrid();this.npRefresh();},
 
     npRandom(){if(!this._np)return;const n=this._np,items=Config.AVATAR_CATALOG.filter(a=>(n.category==='All'||this.npCategory(a)===n.category)&&a.name!==n.avatarName);if(items.length)this.npSetAvatar(items[Math.floor(Math.random()*items.length)].name);},
 
@@ -221,7 +252,7 @@ Object.assign(App, {
     npDraft(){
     const n=this._np;if(!n)return null;const name=String(n.name||'').trim(),avatarUrl=this.npUrl(n.avatarUrl);
     if(!name||name.length>40){this.npMessage('Enter a profile name between 1 and 40 characters.');this.npEl('npName')?.focus();return null;}
-    if(n.avatarUrl&&!avatarUrl){this.npOpenSubview('avatars');this.npPreviewUrl();this.npEl('npUrlInput')?.focus();return null;}
+    if(n.avatarUrl&&!avatarUrl){this.npOpenSubview('avatars');const custom=this.npEl('npCustom');if(custom)custom.open=true;this.npPreviewUrl();this.npEl('npUrlInput')?.focus();return null;}
     return {name,avatarName:Config.AVATAR_CATALOG.some(a=>a.name===n.avatarName)?n.avatarName:Config.AVATAR_CATALOG[0].name,avatarUrl,accentId:Config.ACCENT_PRESETS.some(t=>t.id===n.accentId)?n.accentId:Config.DEFAULT_SETTINGS.accentId,usePrimaryAddons:!!n.usePrimaryAddons};
   },
 
@@ -323,8 +354,8 @@ Object.assign(App, {
     const profiles=Storage.getProfiles(),target=profiles.find(p=>p.id===id);if(profiles.length<=1||!target)return;
     const next=profiles.filter(p=>p.id!==id)[0];
     this._npDeleteId=id;
-    this.openModal(`<div class="np-delete-dialog"><span class="np-delete-icon">${this.npIcon('trash')}</span><h3 class="modal-title">Delete ${this.npEscape(target.name)}?</h3><p>This profile’s local watch history, library and preferences will be removed. This cannot be undone.</p>${target.isPrimary?`<p class="np-delete-warning">${this.npEscape(next.name)} will become primary. The current primary’s addon list will be transferred to that profile.</p>`:''}<div class="np-dialog-actions"><button type="button" class="np-text" onclick="App.npCancelDelete()">Cancel</button><button type="button" class="np-delete-btn" onclick="App.deleteProfileConfirmed(App._npDeleteId)">Delete profile</button></div></div>`);
-    this.npEl('modalRoot')?.querySelector('.modal-card')?.classList.add('np-delete-card');
+    this.openModal(`<div class="np-delete-dialog"><span class="np-delete-icon">${this.npIcon('trash')}</span><h3 class="modal-title">Delete profile?</h3><p><strong>${this.npEscape(target.name)}</strong> and its local watch history, library and preferences will be permanently removed.</p>${target.isPrimary?`<p class="np-delete-warning">${this.npEscape(next.name)} will become primary. The current primary’s addon list will be transferred to that profile.</p>`:''}<div class="np-dialog-actions"><button type="button" class="np-text" onclick="App.npCancelDelete()">Cancel</button><button type="button" class="np-delete-btn" onclick="App.deleteProfileConfirmed(App._npDeleteId)">Delete</button></div></div>`);
+    const card=this.npEl('modalRoot')?.querySelector('.modal-card');if(card){card.classList.add('np-delete-card');card.parentElement?.classList.add('np-delete-backdrop');}
   },
 
     npCancelDelete(){this._npDeleteId=null;this.closeModal();},

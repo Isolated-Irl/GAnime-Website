@@ -112,3 +112,93 @@
 @media(min-width:800px) and (min-aspect-ratio:1/1){#addProfileScreen .add-profile-root:has(.np-editor){max-width:780px}#addProfileScreen .np-editor{grid-template-columns:minmax(190px,.8fr) minmax(0,1.4fr);align-items:start;gap:48px;padding:20px 0}#addProfileScreen .np-identity{padding-top:14px}#addProfileScreen .np-change-face{width:150px;height:150px}}
 @media(max-width:360px){#profilePickerScreen,#addProfileScreen{padding-inline:14px}#profilePickerScreen .np-manage-list{padding-inline:10px}#profilePickerScreen .np-manage-row{gap:7px}#profilePickerScreen .np-manage-row .np-icon-btn{width:40px;height:44px}#addProfileScreen .np-grid{grid-template-columns:repeat(auto-fill,minmax(65px,1fr))}}
 @media(prefers-reduced-motion:reduce){#profilePickerScreen .np-face,#addProfileScreen .np-switch>span:after{transition:none}}
+
+/* Compact profile flow and shared entry glass. */
+#profilePickerScreen,#addProfileScreen {
+    --np-glass-solid:#262331;
+    --np-glass-tint:rgba(35,31,47,.66);
+    --np-glass-line:#ffffff30;
+    background:radial-gradient(ellipse at 6% 8%,#49315f 0,transparent 52%),radial-gradient(ellipse at 100% 92%,#1d4257 0,transparent 55%),var(--np-bg);
+}
+#profilePickerScreen .np-picker-shell {gap:8px;max-width:680px}
+#profilePickerScreen .brand-logo {margin-bottom:clamp(10px,2.5vh,22px)}
+#profilePickerScreen .np-picker-grid {gap:clamp(10px,3vw,24px);margin:clamp(18px,3.5vh,32px) 0 10px}
+#profilePickerScreen .np-profile-choice {gap:6px}
+#profilePickerScreen .np-picker-shell>.np-manage-btn {font-size:13px;min-height:44px;padding:8px 14px;border:0;background:#ffffff09}
+#profilePickerScreen .np-picker-shell>.np-manage-btn svg {width:17px;height:17px}
+#profilePickerScreen .np-add-choice .np-face {background:var(--np-glass-solid);border-color:#d0bcff66;box-shadow:inset 0 1px 0 #ffffff15}
+#profilePickerScreen .np-manage-shell {margin:0 auto auto;gap:18px;padding-top:clamp(4px,3vh,28px)}
+#profilePickerScreen .np-manage-shell .np-header {gap:8px}
+#profilePickerScreen .np-manage-shell .np-header h1 {font-size:clamp(20px,4vw,28px)}
+#profilePickerScreen .np-manage-list {padding-inline:14px}
+#profilePickerScreen .np-manage-row {padding:13px 0}
+#profilePickerScreen #npManageAdd {justify-self:stretch;background:#d0bcff16;border-color:#d0bcff65}
+#addProfileScreen .add-profile-root[data-view="editor"],#addProfileScreen .add-profile-root[data-view="theme"] {margin:0 auto auto;padding-top:clamp(0px,3vh,26px)}
+#addProfileScreen .np-fields {padding:18px;border-radius:24px;background:var(--np-glass-solid);border:1px solid var(--np-glass-line)}
+#addProfileScreen .np-theme-preview,#profilePickerScreen .np-manage-list {background:var(--np-glass-solid);border:1px solid var(--np-glass-line)}
+#addProfileScreen .np-input {background:#16131e80}
+#addProfileScreen[data-view="avatars"] {overflow:hidden;align-items:stretch}
+#addProfileScreen .add-profile-root[data-view="avatars"] {display:flex;flex-direction:column;flex:1;min-height:0;height:100%;margin:0 auto;max-width:700px;padding:0}
+#addProfileScreen .add-profile-root[data-view="avatars"]>.np-header {flex:none;margin-bottom:8px}
+#addProfileScreen .np-avatar-subview {display:flex;flex-direction:column;gap:0;flex:1;min-height:0}
+#addProfileScreen .np-avatar-tools {flex:none;display:grid;gap:8px;padding-bottom:12px}
+#addProfileScreen .np-avatar-tools .np-chips {gap:6px}
+#addProfileScreen .np-avatar-tools .np-chip {min-height:40px;padding:7px 12px}
+#addProfileScreen .np-avatar-scroll {flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:5px 3px 16px;outline-offset:-2px}
+#addProfileScreen .np-avatar-scroll .np-grid {grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 10px}
+#addProfileScreen .np-avatar-scroll .np-face {max-width:78px}
+#addProfileScreen .np-avatar-scroll .np-more {display:flex;width:100%;margin:9px 0 12px;background:#d0bcff10}
+#addProfileScreen .np-custom {display:block;padding:0 12px;border:1px solid var(--np-glass-line);border-radius:16px;background:var(--np-glass-solid)}
+#addProfileScreen .np-custom summary {display:flex;align-items:center;justify-content:space-between;min-height:48px;cursor:pointer;list-style:none;font-size:14px;font-weight:550}
+#addProfileScreen .np-custom summary::-webkit-details-marker {display:none}
+#addProfileScreen .np-custom summary span {font-size:22px;color:var(--np-primary)}
+#addProfileScreen .np-custom[open] {padding-bottom:10px}
+#addProfileScreen .np-custom[open] summary span {transform:rotate(45deg)}
+#addProfileScreen .np-custom .np-url {margin:8px 0}
+#addProfileScreen .np-avatar-footer {flex:none;padding:8px 0 0;border-top:1px solid #ffffff18}
+#addProfileScreen .np-avatar-footer .np-save {margin:0}
+#modalRoot .np-delete-backdrop {background:rgba(10,8,15,.52);backdrop-filter:none;-webkit-backdrop-filter:none}
+#modalRoot .np-delete-card {
+    background:#393142;border:1px solid #ffffff32;border-radius:28px;max-width:360px;
+    box-shadow:0 18px 50px #0006,inset 0 1px 0 #ffffff16;padding:24px;
+    font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+}
+#modalRoot .np-delete-dialog {gap:14px}
+#modalRoot .np-delete-icon {width:52px;height:52px;border-radius:18px;display:grid;place-items:center;background:#ffb4ab20}
+#modalRoot .np-delete-dialog h3 {font-size:23px;font-weight:550;letter-spacing:-.025em;margin:0}
+#modalRoot .np-delete-dialog p {text-align:center;line-height:1.55;font-weight:400;margin:0}
+#modalRoot .np-delete-dialog p strong {font-weight:550;color:#f3edf7}
+#modalRoot .np-dialog-actions {display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px}
+#modalRoot .np-dialog-actions button {min-height:46px;width:100%;font-size:14px}
+#modalRoot .np-dialog-actions .np-text {background:#ffffff14;color:#eaddff}
+@supports ((backdrop-filter:blur(20px)) or (-webkit-backdrop-filter:blur(20px))) {
+    body:not(.glass-off) #profilePickerScreen .np-add-choice .np-face,
+    body:not(.glass-off) #profilePickerScreen .np-manage-list,
+    body:not(.glass-off) #addProfileScreen .np-fields,
+    body:not(.glass-off) #addProfileScreen .np-theme-preview,
+    body:not(.glass-off) #addProfileScreen .np-custom {
+        background:var(--np-glass-tint);
+        backdrop-filter:blur(24px) saturate(135%);
+        -webkit-backdrop-filter:blur(24px) saturate(135%);
+        box-shadow:inset 0 1px 0 #ffffff12,0 8px 28px #0002;
+    }
+    body:not(.glass-off) #modalRoot .np-delete-card {
+        background:rgba(48,40,59,.78);
+        backdrop-filter:blur(24px) saturate(135%);
+        -webkit-backdrop-filter:blur(24px) saturate(135%);
+    }
+}
+@media(min-width:800px) and (min-aspect-ratio:1/1) {
+    #addProfileScreen .np-avatar-scroll .np-grid {grid-template-columns:repeat(4,minmax(0,1fr))}
+    #addProfileScreen .np-avatar-scroll .np-face {max-width:100px}
+    #profilePickerScreen .np-manage-shell {padding-top:clamp(16px,6vh,64px)}
+}
+@media(max-width:360px) {
+    #addProfileScreen .np-fields {padding:14px}
+    #addProfileScreen .np-avatar-tools .np-chip {padding-inline:10px}
+    #addProfileScreen .np-avatar-scroll .np-grid {gap:10px 8px}
+}
+@media(prefers-reduced-motion:no-preference) {
+    #modalRoot .np-delete-card {animation:npGlassDialogIn .18s cubic-bezier(.2,.8,.2,1)}
+    @keyframes npGlassDialogIn {from{opacity:0;transform:translateY(8px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}
+}
