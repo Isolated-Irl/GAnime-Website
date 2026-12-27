@@ -730,3 +730,15 @@ body:has(#screen-calendar.active-screen) #topBar{display:none!important}
 @media(max-width:360px){#screen-calendar .mh-cal-time-group{grid-template-columns:37px minmax(0,1fr);gap:5px}#screen-calendar .mh-cal-time-cards{padding-left:6px}#screen-calendar .mh-cal-time-cards .cal2-row{gap:6px;padding:7px}}
 
 #screen-calendar .cal2-day-count{display:block!important}
+
+/* Mobile date shortcut replaces calendar export. Tablet keeps sidebar picker. */
+#screen-calendar .mh-cal-mobile-date{display:none}
+@media(max-width:767px){
+ #screen-calendar .mh-cal-date-tools{display:none}
+ #screen-calendar .mh-cal-mobile-date{display:flex;align-items:center;min-width:0;max-width:145px}
+ #screen-calendar .mh-cal-mobile-date input{box-sizing:border-box;width:100%;min-width:0;min-height:42px;margin:0;border:1px solid var(--border-subtle);border-radius:99px;background:var(--bg-elevated);color:var(--text-primary);color-scheme:dark;font:inherit;font-size:12px;padding:7px 9px}
+ #screen-calendar .mh-cal-mobile-date input::-webkit-calendar-picker-indicator{margin:0;padding:0;cursor:pointer}
+ #screen-calendar .mh-cal-mobile-date input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+ #screen-calendar .mh-cal-heading h1{min-width:0}
+}
+@media(max-width:360px){#screen-calendar .mh-cal-mobile-date{max-width:126px}#screen-calendar .mh-cal-mobile-date input{padding-inline:6px;font-size:11px}#screen-calendar .mh-cal-heading{gap:6px}}

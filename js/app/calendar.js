@@ -283,11 +283,10 @@ Object.assign(App, {
             rows = '<div class="mh-cal-empty"><strong>'+ (this._calPartial?'No matching releases in partial data':calFilter==='all'?'No scheduled releases':'No '+calFilter+' releases')+'</strong><p>Try another day. AniList schedules may change.</p></div>';
         }
 
-        const weekCount=Object.values(pool).reduce((n,d)=>n+d.length,0);
         const busy=this.calLoading||this._calCooldownActive();
         const notice=this.calFailed?'Refresh failed · '+(this.calPool?'Showing saved schedule':'Schedule unavailable'):this.calLoading?'Refreshing…':this._calPartial?'Partial schedule':this._calStale?'Saved schedule':this.calPool?'AniList schedule':'Loading schedule';
         root.innerHTML = `
-        <div class="mh-cal-heading"><h1>Calendar</h1><button class="mh-cal-action" aria-label="Export week" title="Export week as .ics" ${weekCount?'':'disabled'} onclick="App.calExportWeek()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg></button><button class="mh-cal-action" aria-label="Refresh schedule" ${busy?'disabled':''} onclick="App.refreshCalendar()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 7v5h-5M20 12a8 8 0 1 0-2 5"/></svg></button></div>
+        <div class="mh-cal-heading"><h1>Calendar</h1><div class="mh-cal-mobile-date"><input type="date" aria-label="Jump to date" title="Jump to date" value="${this._calDateKey(selectedDate)}" onchange="App.calJumpDate(this.value)"></div><button class="mh-cal-action" aria-label="Refresh schedule" ${busy?'disabled':''} onclick="App.refreshCalendar()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 7v5h-5M20 12a8 8 0 1 0-2 5"/></svg></button></div>
         <div class="mh-cal-layout"><aside class="mh-cal-sidebar"><div class="mh-cal-nav"><button class="mh-cal-action" aria-label="Previous week" onclick="App.calNav(-1)">‹</button><div class="mh-cal-range"><strong>${rangeLabel}</strong><small>${this.calWeekOffset===0?'This week':this.calWeekOffset===-1?'Last week':this.calWeekOffset===1?'Next week':'Weekly schedule'}</small></div><button class="mh-cal-action" aria-label="Next week" onclick="App.calNav(1)">›</button><button class="mh-cal-today" onclick="App.calToday()">Today</button></div>
         <div class="cal2-strip">${strip}</div><div class="mh-cal-date-tools"><label class="mh-cal-date-label">Jump to date<input type="date" aria-label="Jump to date" value="${this._calDateKey(selectedDate)}" onchange="App.calJumpDate(this.value)"></label></div>
         <div class="mh-cal-tools"><div class="cal2-filters">${['all','upcoming','aired'].map(f=>`<button aria-pressed="${calFilter===f}" class="cal2-filter ${calFilter===f?'active':''}" onclick="App.calSetFilter('${f}')">${f==='all'?'All':f==='upcoming'?'Upcoming':'Aired'}</button>`).join('')}</div><span class="mh-cal-zone">${this.esc(zone.replaceAll('_',' '))}</span></div></aside><main class="mh-cal-agenda">
@@ -301,7 +300,6 @@ Object.assign(App, {
         }
     },
 
-    calExportWeek(){if(this.calPool&&this._calPoolWeek===this._calDateKey(this._calWeekMonday()))AniListExtra.exportCalendarICS(Object.values(this.calPool).flat(),this._calPoolWeek);},
     calNav(dir) {
         if(dir!==1&&dir!==-1)return;
         this.calWeekOffset += dir;
