@@ -53,354 +53,178 @@ Object.assign(App, {
         return icons[key] || icons.ALL;
     },
 
-    librarySourceTab: 'Local',
-    localLibFilter: 'ALL',
-    librarySortMenuOpen: false,
-
-    setLibrarySource(src) {
-        this.librarySourceTab = src;
-        /* Errors belong to the previous tab: without this reset, a
-           MAL error would keep showing on the Simkl tab (and every
-           other tab) until Retry cleared it. */
-        this.trackingError = '';
-        if (src !== 'Local') {
-            /* Same partial-overwrite bug as setCwSource — fixed
-               the same way (merge one key, keep everything else). */
-            Storage.updateSetting('librarySource', src);
-            if (this.trackingListsProvider !== src) {
-                /* Per-provider memory: a tab you already loaded
-                   shows instantly from its own cache instead of
-                   refetching. A cache older than 60 s still shows
-                   instantly, then refreshes in the background. */
-                const cached = this.trackingCache[src];
-                if (cached) {
-                    this.trackingLists = cached.lists;
-                    this.trackingListsAt = cached.at;
-                    this.trackingListsProvider = src;
-                    if (Date.now() - cached.at > 60000) {
-                        this.fetchTrackingLists().then(() => { if (this.currentScreen === 'screen-library') this.renderLibrary(); });
-                    }
-                } else {
-                    this.trackingLists = null;
-                    this.trackingListsAt = 0;
-                }
+    librarySourceTab:'Local',
+    localLibFilter:'ALL',
+    librarySortMenuOpen:false,
+    _libSources:['Local','AniList','MyAnimeList','Simkl'],
+    _libStatuses:[['ALL','All'],['CURRENT','Watching'],['COMPLETED','Completed'],['PLANNING','Plan to Watch'],['PAUSED','On Hold'],['DROPPED','Dropped'],['REPEATING','Rewatching']],
+    _libContext(){
+        const auth=Storage.getAuthState()||{};
+        const key=String(auth.signedIn&&!auth.isGuest?auth.uid||'account':'guest')+'|'+Storage.getActiveProfileId();
+        if(this._libContextKey!==key){
+            this._libContextKey=key;this._libStates={};this._libMenu=null;
+            const s=Storage.getSettings();
+            this.librarySourceTab=this._libSources.includes(s.libraryDefaultSource)?s.libraryDefaultSource:'Local';
+            if(s.libraryRemember!==false&&this._libSources.includes(s.libraryLastSource))this.librarySourceTab=s.libraryLastSource;
+            this._libRenderedSig=null;
+        }
+        return key;
+    },
+    _libState(src){
+        this._libContext();src=src||this.librarySourceTab;
+        const s=Storage.getSettings(),saved=s.libraryRemember!==false?(s.libraryViews||{})[src]||{}:{};
+        return this._libStates[src]||(this._libStates[src]={filter:this._libStatuses.some(p=>p[0]===saved.filter)?saved.filter:'ALL',sort:this.LIBRARY_SORTS.some(p=>p[0]===saved.sort)?saved.sort:'UPDATED_DESC',view:['grid','list'].includes(saved.view)?saved.view:(s.libraryLayout==='list'?'list':'grid'),query:'',scroll:0});
+    },
+    _libSave(){
+        const s=Storage.getSettings(),st=this._libState();
+        if(s.libraryRemember===false)return;
+        Storage.updateSetting('libraryViews',{...(s.libraryViews||{}),[this.librarySourceTab]:{filter:st.filter,sort:st.sort,view:st.view}});
+        Storage.updateSetting('libraryLastSource',this.librarySourceTab);
+    },
+    setLibrarySource(src){
+        this._libContext();if(!this._libSources.includes(src))return;
+        this._libState().scroll=window.scrollY||0;this.librarySourceTab=src;this._libMenu=null;this._libSave();this.renderLibrary();window.scrollTo(0,this._libState().scroll||0);
+    },
+    setLibrarySort(value){if(!this.LIBRARY_SORTS.some(p=>p[0]===value))return;this._libState().sort=value;this._libMenu=null;this._libSave();this.renderLibrary();},
+    toggleLibrarySortMenu(){this._libMenu=this._libMenu==='sort'?null:'sort';this.renderLibrary();},
+    toggleLibraryStatusMenu(){this._libMenu=this._libMenu==='status'?null:'status';this.renderLibrary();},
+    setLibraryFilter(key){if(!this._libStatuses.some(p=>p[0]===key))return;this._libState().filter=key;this._libMenu=null;this._libSave();this.renderLibrary();},
+    setLocalLibFilter(key){this.setLibraryFilter(this._libStatuses.find(p=>p[1]===key)?.[0]||key);},
+    setLibraryView(v){if(!['grid','list'].includes(v))return;this._libState().view=v;this._libSave();this.renderLibrary();},
+    setLibraryQuery(q){this._libState().query=String(q);this._libMenu=null;this.renderLibrary();},
+    _libNormalize(v){return String(v||'').normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();},
+    _libMatches(t,q){const words=this._libNormalize(q).split(' ').filter(Boolean);const hay=this._libNormalize([t.title,t.titleRomaji,t.titleEnglish,t.titleNative,...(Array.isArray(t.synonyms)?t.synonyms:[])].filter(Boolean).join(' '));return words.every(w=>hay.includes(w));},
+    _libConn(src){return src==='AniList'?Storage.getAnilistConn():src==='MyAnimeList'?Storage.getMalConn():src==='Simkl'?Storage.getSimklConn():null;},
+    _libConnected(src){const c=this._libConn(src);return !!(c&&(c.accessToken||(src==='MyAnimeList'&&c.hasList)));},
+    _libProgress(e){
+        const t=e.media,ep=Math.max(0,Number(t.nextEp)||0);
+        const total=t.type==='Movie'?1:Math.max(0,Number(t.announcedTotal??t.eps)||0);
+        const n=Math.max(0,Math.floor(Number(e.progress)||0));
+        const release=t.nextRelease?new Date(t.nextRelease).getTime():NaN;
+        const aired=ep?Math.min(total||Infinity,ep-(Number.isFinite(release)&&release<=Date.now()?0:1)):0;
+        const denom=total||aired;
+        const caught=aired>0&&['CURRENT','REPEATING'].includes(e.status)&&(!total||aired<total)&&(Array.isArray(e.watchedEps)?e.watchedEps.filter(v=>v<=aired).length>=aired:n>=aired);
+        return {n,total,aired,pct:denom?Math.min(100,Math.round(n/denom*100)):null,caught};
+    },
+    _libLocalRecords(){
+        const lib=Storage.getLocalLibrary(),watched=Storage.getWatched(),entries=[],saved=[];
+        const fresh=[];
+        for(const [id,e] of Object.entries(lib)){
+            const m=e.meta||{},cached=this.titleCache[id]||{};
+            const t={...m,id,title:m.title||'Unknown title',poster:m.poster||'',cover:m.cover||'',hue:m.hue||210,eps:m.announcedTotal??(m.nextEp?0:m.total||0),...cached};
+            if(!cached.id)fresh.push(t);
+            const eps=[...new Set(((watched[id]||{}).eps||[]).filter(n=>Number.isFinite(Number(n))&&Number(n)>0).map(Number))];
+            const status=this._libStatuses.find(p=>p[1]===e.status)?.[0];
+            if(status)entries.push({entryId:id,media:t,status,progress:eps.length,watchedEps:eps,furthest:eps.length?Math.max(...eps):0,updatedAt:Math.max(e.updatedAt||0,watched[id]?.updatedAt||0),createdAt:e.createdAt||0,completedAt:e.completedAt||0,score:e.score||0});
+            if((e.savedEps||[]).length)saved.push({media:t,eps:[...new Set(e.savedEps)].sort((a,b)=>a-b)});
+        }
+        if(fresh.length)this.cacheTitles(fresh,{fetchedAt:0});
+        return {entries,saved};
+    },
+    _libRemoteRecords(lists){
+        const seen=new Set(),entries=[];
+        for(const [key,g] of Object.entries(lists||{}))for(const e of g.entries||[]){
+            if(!e?.media?.id)continue;
+            const m=e.media,k=m.anilistId?'a'+m.anilistId:m.malId?'m'+m.malId:m.id;
+            if(seen.has(k))continue;seen.add(k);
+            const cached=this.titleCache[m.id]||{};const media={...m,...cached,id:m.id};
+            entries.push({...e,status:e.status||key,media});
+        }const missing=entries.map(e=>e.media).filter(t=>!this.titleCache[t.id]);if(missing.length)this.cacheTitles(missing,{fetchedAt:0});return entries;
+    },
+    _libSortRecords(entries,mode){
+        const num=v=>Number(v)||0;
+        const value=e=>{switch(mode){case 'COMPLETED_DESC':return num(e.completedAt);case 'ADDED_DESC':return num(e.createdAt);case 'PROGRESS_DESC':return this._libProgress(e).pct??-1;case 'SCORE_DESC':return num(e.score);case 'AVG_SCORE_DESC':return num(e.media.scorePct)||num(e.media.score)*10;case 'YEAR_DESC':return num(e.media.year);default:return num(e.updatedAt);}};
+        return entries.slice().sort((a,b)=>mode==='TITLE_ASC'?String(a.media.title||'').localeCompare(String(b.media.title||'')):(value(b)-value(a))||String(a.media.title||'').localeCompare(String(b.media.title||'')));
+    },
+    _libEmpty(title,desc,action=''){return `<div class="mh-lib-empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="5" y="3" width="15" height="15" rx="2"/><path d="M16 21H4a2 2 0 0 1-2-2V7"/></svg><h2>${this.esc(title)}</h2><p>${this.esc(desc)}</p>${action}</div>`;},
+    libProgHTML(e){
+        const p=this._libProgress(e),s=Storage.getSettings();
+        return `${s.libraryProgressBars!==false&&p.pct!==null?'<div class="wavy-track"><div class="wavy-fill" style="width:'+p.pct+'%"></div></div>':''}<span>${p.n}${p.total?' / '+p.total:''} eps${p.caught?' · Caught up':''}</span>`;
+    },
+    libraryCardHTML(e){
+        const s=Storage.getSettings(),p=this._libProgress(e);
+        const badge=s.libraryEpisodeBadge!==false?`<span class="lib-ep-badge">${p.n}${p.total?'/'+p.total:''}</span>`:'';
+        return `<div class="lib-item" data-lib-tid="${this._sid(e.media.id)}">${this.posterCardHTML(e.media,badge)}<div class="lib-prog">${this.libProgHTML(e)}</div></div>`;
+    },
+    _libListCard(e){
+        const t=e.media,im=this._safeImgUrl(t.poster),label=this._libStatuses.find(p=>p[0]===e.status)?.[1]||'';
+        return `<div class="mh-lib-list-card" role="button" tabindex="0" data-lib-tid="${this._sid(t.id)}" onclick="App.openDetails('${this._sid(t.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();App.openDetails('${this._sid(t.id)}')}"><div class="mh-lib-thumb">${im?'<img src="'+im+'" alt="" loading="lazy">':''}</div><div class="mh-lib-list-info"><strong>${this.esc(t.title)}</strong><small>${this.esc(label)}${t.year?' · '+this.esc(String(t.year)):''}</small><div class="lib-prog">${this.libProgHTML(e)}</div></div><span aria-hidden="true">›</span></div>`;
+    },
+    _libSyncHTML(src){
+        const st=this._libState(src),n=typeof Tracker!=='undefined'?Tracker._outboxCount||0:0;
+        if(typeof Tracker!=='undefined'&&Tracker._outboxSyncing)return '<span class="mh-lib-sync">Sending updates…</span>';
+        if(n>0)return `<button class="mh-lib-sync" onclick="Tracker.retryOutbox()">${n} pending · Retry</button>`;
+        if(src==='Local')return '';
+        if(!this._libConnected(src))return '';
+        if(st.loading)return '<span class="mh-lib-sync">Refreshing…</span>';
+        if(st.error)return '<span class="mh-lib-sync">Refresh failed</span>';
+        if(st.cached)return '<span class="mh-lib-sync">Cached list</span>';
+        return st.fetchedAt?'<span class="mh-lib-sync">Updated '+this.esc(new Date(st.fetchedAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}))+'</span>':'';
+    },
+    _libRenderControls(controls,src,entries){
+        const st=this._libState(src),s=Storage.getSettings(),active=document.activeElement,old=controls.querySelector('#mhLibQuery'),focused=active===old,start=old?.selectionStart,end=old?.selectionEnd;
+        const count=key=>key==='ALL'?entries.length:entries.filter(e=>e.status===key).length;
+        const statusLabel=key=>(this._libStatuses.find(p=>p[0]===key)?.[1]||'All')+(s.libraryStatusCounts!==false?' · '+count(key):'');
+        const sortLabel=this.LIBRARY_SORTS.find(p=>p[0]===st.sort)?.[1]||'Last Updated';
+        const menu=(kind,options,selected,handler)=>this._libMenu===kind?`<div class="mh-lib-menu" role="group">${options.map(([k,v])=>'<button type="button" aria-pressed="'+(k===selected)+'" onclick="App.'+handler+'(\''+k+'\')">'+this.esc(v)+(k===selected?' <span aria-hidden="true">✓</span>':'')+'</button>').join('')}</div>`:'';
+        const auth=Storage.getAuthState(),localLabel=auth?.signedIn&&!auth.isGuest?'Cloud':'Local';
+        controls.innerHTML=`<div class="mh-lib-heading"><h1>Library</h1><button class="mh-lib-icon" aria-label="Taste DNA" title="Taste DNA" onclick="GAnimePlus.openInsightsModal(App.librarySourceTab)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m12 2 2.8 7.2L22 12l-7.2 2.8L12 22l-2.8-7.2L2 12l7.2-2.8z"/></svg></button><button class="mh-lib-icon" title="Refresh library" aria-label="Refresh library" onclick="App.retryLibrary()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M20 7v5h-5M20 12a8 8 0 1 0-2 5"/></svg></button></div>
+        <div class="mh-lib-sources">${this._libSources.map(k=>'<button type="button" aria-pressed="'+(src===k)+'" class="'+(src===k?'on':'')+'" onclick="App.setLibrarySource(\''+k+'\')">'+(k==='Local'?localLabel:k==='MyAnimeList'?'MAL':k)+'</button>').join('')}</div>
+        <div class="mh-lib-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input id="mhLibQuery" type="text" inputmode="search" aria-label="Search library" placeholder="Search your library…" value="${this.esc(st.query)}" oninput="if(!event.isComposing)App.setLibraryQuery(this.value)" oncompositionend="App.setLibraryQuery(this.value)">${st.query?'<button aria-label="Clear library search" onclick="App.setLibraryQuery(\'\')">×</button>':''}</div>
+        <div class="mh-lib-toolbar"><div class="mh-lib-select mh-lib-status"><button class="mh-lib-pill" aria-expanded="${this._libMenu==='status'}" onclick="App.toggleLibraryStatusMenu()">${this.statusIconSVG(this._libStatuses.find(p=>p[0]===st.filter)?.[1]||'ALL')}<span>${statusLabel(st.filter)}</span><span>⌄</span></button>${menu('status',this._libStatuses.map(([k])=>[k,statusLabel(k)]),st.filter,'setLibraryFilter')}</div><div class="mh-lib-select"><button class="mh-lib-pill" aria-expanded="${this._libMenu==='sort'}" onclick="App.toggleLibrarySortMenu()">${this.sortIconSVG()}<span>${this.esc(sortLabel)}</span></button>${menu('sort',this.LIBRARY_SORTS,st.sort,'setLibrarySort')}</div><div class="mh-lib-views"><button class="mh-lib-icon ${st.view==='grid'?'on':''}" aria-label="Grid view" aria-pressed="${st.view==='grid'}" onclick="App.setLibraryView('grid')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg></button><button class="mh-lib-icon ${st.view==='list'?'on':''}" aria-label="List view" aria-pressed="${st.view==='list'}" onclick="App.setLibraryView('list')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 6h2m4 0h8M5 12h2m4 0h8M5 18h2m4 0h8"/></svg></button></div></div>
+        <div class="mh-lib-status-chips">${this._libStatuses.map(([k])=>'<button class="'+(st.filter===k?'on':'')+'" aria-pressed="'+(st.filter===k)+'" onclick="App.setLibraryFilter(\''+k+'\')">'+statusLabel(k)+'</button>').join('')}</div>
+        <div class="mh-lib-summary"><span id="mhLibCount"></span>${this._libSyncHTML(src)}</div>`;
+        if(!this._libDismissBound){this._libDismissBound=true;document.addEventListener('click',e=>{if(this.currentScreen==='screen-library'&&this._libMenu&&!e.target.closest('.mh-lib-select')){this._libMenu=null;this.renderLibrary();}});document.addEventListener('keydown',e=>{if(e.key==='Escape'&&this.currentScreen==='screen-library'&&this._libMenu){this._libMenu=null;this.renderLibrary();}});}
+        if(focused){const el=controls.querySelector('#mhLibQuery');el?.focus({preventScroll:true});try{el?.setSelectionRange(start,end);}catch(e){}}
+    },
+    async _libLoad(src,force=false){
+        const context=this._libContext(),st=this._libState(src),pid=Storage.getActiveProfileId();
+        if(src==='Local'||!this._libConnected(src)||st.loading)return;
+        const conn=this._libConn(src),cacheScope=this.trackingCache;
+        const alive=()=>this._libContext()===context&&this._libState(src)===st&&this._libConnected(src)&&this.trackingCache===cacheScope;
+        st.cacheScope=cacheScope;st.loading=true;st.error=null;
+        const update=()=>{if(alive()&&this.currentScreen==='screen-library'&&this.librarySourceTab===src)this.renderLibrary();};
+        try{
+            if(!st.lists&&!force&&typeof TrackStore!=='undefined'){
+                const stored=await TrackStore.getList(src,pid);
+                if(!alive())return;
+                if(stored){st.lists=TrackStore.expandLists(stored.lists);st.cached=true;update();}
             }
-        }
-        this.renderLibrary();
+            const lists=await this.fetchTrackingLists(force,src);
+            if(!alive())return;
+            if(lists){st.lists=lists;const cache=this.trackingCache[src];st.cached=!!(cache?.cached||cache?.cachedOnly);st.fetchedAt=st.cached?0:(cache?.at||0);}
+            else st.error='Could not refresh '+src+'.';
+        }catch(e){if(alive())st.error='Could not refresh '+src+'.';}
+        finally{st.loading=false;st.attemptedAt=Date.now();update();}
     },
-
-    setLocalLibFilter(key) {
-        this.localLibFilter = key;
-        this.renderLibrary();
-    },
-
-    /* The Local source (Fix 2/4c): statuses from Add to Library
-       + the saved-episodes section. Bookmark is gone — saved
-       episodes live here, inside Local. */
-    libraryLocalHTML() {
-        const lib = Storage.getLocalLibrary();
-        const statuses = ['Watching', 'Completed', 'Plan to Watch', 'On Hold', 'Dropped', 'Rewatching'];
-        const ids = Object.keys(lib);
-        const counts = {};
-        statuses.forEach(s => { counts[s] = ids.filter(id => lib[id].status === s).length; });
-        const filter = this.localLibFilter || 'Watching';
-        const chips = ['ALL'].concat(statuses).map(k => {
-            const label = k === 'ALL' ? 'All' : k;
-            const count = k === 'ALL' ? ids.filter(id => lib[id].status).length : counts[k];
-            return `<button class="ftab ${filter === k ? 'active' : ''}" onclick="App.setLocalLibFilter('${k}')">${label} · ${count}</button>`;
-        }).join('');
-        const watchedMap = Storage.getWatched();
-        const entryTitle = id => {
-            const meta = (lib[id] && lib[id].meta) || {};
-            const t = { id, title: meta.title || 'Unknown title', poster: meta.poster || '', cover: meta.cover || '', hue: meta.hue || 210, year: meta.year || '', type: meta.type || 'TV', eps: meta.total || 0, score: '—', anilistId: meta.anilistId || null };
-            this.cacheTitles([t], { fetchedAt: 0 });
-            return this.titleCache[id] || t;
-        };
-        const shown = ids.filter(id => lib[id].status && (filter === 'ALL' || lib[id].status === filter));
-        /* Local sort (2026-10-27 fix): the sort button used to do
-           nothing here — only tracker lists were sorted. Mirror
-           sortLibraryEntries with local fields (updatedAt exists on
-           every entry; addedAt/completedAt/score do not, so Added
-           falls back to updatedAt, Completed puts finished titles
-           first, and score sorts keep order when no score exists). */
-        const sortMode = this.librarySort || 'UPDATED_DESC';
-        const localSort = (a, b) => {
-            const ea = lib[a], eb = lib[b];
-            const ma = ea.meta || {}, mb = eb.meta || {};
-            const seenA = ((watchedMap[a] || {}).eps || []).length, seenB = ((watchedMap[b] || {}).eps || []).length;
-            const progA = ma.total ? seenA / ma.total : 0, progB = mb.total ? seenB / mb.total : 0;
-            switch (sortMode) {
-                case 'COMPLETED_DESC': {
-                    const ca = ea.status === 'Completed' ? 1 : 0, cb = eb.status === 'Completed' ? 1 : 0;
-                    return (cb - ca) || ((eb.updatedAt || 0) - (ea.updatedAt || 0));
-                }
-                case 'ADDED_DESC': return (eb.updatedAt || 0) - (ea.updatedAt || 0);
-                case 'PROGRESS_DESC': return (progB - progA) || ((eb.updatedAt || 0) - (ea.updatedAt || 0));
-                case 'SCORE_DESC':
-                case 'AVG_SCORE_DESC': return (parseFloat(mb.scorePct) || parseFloat(mb.score) || 0) - (parseFloat(ma.scorePct) || parseFloat(ma.score) || 0);
-                case 'YEAR_DESC': return (parseInt(mb.year, 10) || 0) - (parseInt(ma.year, 10) || 0);
-                case 'TITLE_ASC': return (ma.title || '').localeCompare(mb.title || '');
-                case 'UPDATED_DESC':
-                default: return (eb.updatedAt || 0) - (ea.updatedAt || 0);
-            }
-        };
-        shown.sort(localSort);
-        const cards = shown.map(id => {
-            const t = entryTitle(id);
-            const total = this.episodeTotal(t);
-            const seen = ((watchedMap[id] || {}).eps || []).length;
-            /* Same caught-up rule as the tracker cards: no total +
-               airing show fills against episodes out so far, and
-               no bar at all when neither is known. */
-            const aired = (!total && t.nextEp) ? (t.nextEp - 1) : 0;
-            const denom = total || aired;
-            const pct = denom ? Math.min(100, Math.round((seen / denom) * 100)) : 0;
-            const bar = denom ? `<div class="lib-prog"><div class="wavy-track"><div class="wavy-fill" style="width:${pct}%"></div></div></div>` : '';
-            const badge = `<span class="lib-ep-badge">${total ? seen + '/' + total : seen}</span>`;
-            return `<div class="lib-item">${this.posterCardHTML(t, badge)}${bar}</div>`;
-        }).join('');
-        const savedIds = ids.filter(id => (lib[id].savedEps || []).length);
-        const savedHTML = savedIds.length ? `
-            <div class="section-head" style="margin-top:22px">SAVED EPISODES</div>
-            <div class="search-grid">${savedIds.map(id => {
-                const t = entryTitle(id);
-                return `<div class="lib-item">${this.posterCardHTML(t)}<div class="lib-prog"><span>${lib[id].savedEps.slice().sort((a, b) => a - b).map(n => 'EP ' + n).join(' · ')}</span></div></div>`;
-            }).join('')}</div>` : '';
-        return `
-            <div class="stream-tabs lib-status-row" style="margin-bottom:14px">${chips}</div>
-            ${cards ? `<div class="search-grid">${cards}</div>` : `<p class="text-secondary">${filter === 'ALL' ? 'Nothing in your Local library yet — Add to Library on any title puts it here.' : 'No titles with this status yet.'}</p>`}
-            ${savedHTML}`;
-    },
-
-    renderLibrary() {
-        const controls = document.getElementById('libraryControls');
-        const grid = document.getElementById('libraryGrid');
-        if (!controls || !grid) return;
-        const source = this.librarySourceTab || 'Local';
-        const auth = Storage.getAuthState();
-        const localLabel = auth && auth.signedIn ? 'Cloud' : 'Local';
-        const srcBtn = (key, label) => `<button class="ftab ${source === key ? 'active' : ''}" onclick="App.setLibrarySource('${key}')">${label}</button>`;
-        const sortMenu = this.librarySortMenuOpen ? `<div class="lib-sort-menu">${this.LIBRARY_SORTS.map(p => `<button class="lib-sort-row ${this.librarySort === p[0] ? 'on' : ''}" onclick="App.setLibrarySort('${p[0]}')">${p[1]}</button>`).join('')}</div>` : '';
-        const headerHTML = `
-            <div class="lib-head"><h2 class="screen-title">Library</h2></div>
-            <div class="stream-tabs lib-sources">${srcBtn('Local', localLabel)}${srcBtn('AniList', 'AniList')}${srcBtn('MyAnimeList', 'MAL')}${srcBtn('Simkl', 'Simkl')}<button class="lib-sort-icon" onclick="App.toggleLibrarySortMenu()" title="Sort">${this.sortIconSVG()}</button></div>${sortMenu}
-            <div style="margin-top:10px">${Tracker.syncIndicatorHTML()}</div>`;
-        if (source === 'Local') {
-            this._libRenderedSig = null;
-            controls.innerHTML = headerHTML;
-            grid.innerHTML = this.libraryLocalHTML();
-            return;
+    retryLibrary(){const src=this.librarySourceTab;if(src==='Local'){this.renderLibrary();return;}this._libLoad(src,true);this.renderLibrary();},
+    renderLibrary(){
+        this._libContext();
+        const controls=document.getElementById('libraryControls'),grid=document.getElementById('libraryGrid');if(!controls||!grid)return;
+        const src=this.librarySourceTab,st=this._libState(src),s=Storage.getSettings();
+        let entries=[],saved=[];
+        if(src==='Local'){({entries,saved}=this._libLocalRecords());}
+        else if(this._libConnected(src)){
+            const ram=this.trackingCache[src];
+            if(st.cacheScope!==this.trackingCache){st.lists=null;st.error=null;st.attemptedAt=0;st.loading=false;st.cacheScope=this.trackingCache;}
+            if(ram?.lists){st.lists=ram.lists;st.cached=!!(ram.cached||ram.cachedOnly);st.fetchedAt=st.cached?0:ram.at;}
+            entries=this._libRemoteRecords(st.lists);
+            if(!st.loading&&!st.error&&Date.now()-(st.attemptedAt||0)>60000&&(!ram?.at||Date.now()-ram.at>60000||!st.lists))this._libLoad(src);
         }
-        /* Heal a tab/preference divergence: the visible tab is the
-           user's selection, so when it names a connected tracker
-           but the preference drifted (Back-button return after a
-           profile switch, or a cloud settings merge reverting it),
-           adopt the tab as the preference and restore its cached
-           list — exactly as tapping the tab would. Without this,
-           a connected tab showed the "not connected" card whenever
-           the preference and the tab disagreed. */
-        if (this.activeTrackerName() !== source) {
-            const srcConn0 = source === 'AniList' ? Storage.getAnilistConn()
-                : source === 'Simkl' ? Storage.getSimklConn()
-                : source === 'MyAnimeList' ? Storage.getMalConn() : null;
-            if (srcConn0 && (srcConn0.accessToken || (source === 'MyAnimeList' && srcConn0.hasList))) {
-                this.trackingError = '';
-                Storage.updateSetting('librarySource', source);
-                const cached = this.trackingCache[source];
-                if (cached) {
-                    this.trackingLists = cached.lists;
-                    this.trackingListsAt = cached.at;
-                    this.trackingListsProvider = source;
-                    if (Date.now() - cached.at > 60000) {
-                        this.fetchTrackingLists().then(() => { if (this.currentScreen === 'screen-library') this.renderLibrary(); });
-                    }
-                } else {
-                    this.trackingLists = null;
-                    this.trackingListsAt = 0;
-                }
-            }
+        this._libRenderControls(controls,src,entries);
+        const shown=this._libSortRecords(entries.filter(e=>(st.filter==='ALL'||st.filter===e.status)&&this._libMatches(e.media,st.query)),st.sort);
+        const count=controls.querySelector('#mhLibCount');if(count)count.textContent=shown.length+' title'+(shown.length===1?'':'s')+(st.query?' matching search':'');
+        if(src!=='Local'&&!this._libConnected(src)){
+            const fn=src==='AniList'?'connectAnilistOneClick':src==='Simkl'?'connectSimklOneClick':'connectMalOneClick';
+            grid.innerHTML=this._libEmpty(src+' is not connected','Connect your account to view this library.','<button class="mh-lib-primary" onclick="App.'+fn+'()">Connect</button>');return;
         }
-        const active = this.activeTrackerName();
-        const conn = active === 'AniList' ? Storage.getAnilistConn()
-            : active === 'Simkl' ? Storage.getSimklConn()
-            : active === 'MyAnimeList' ? Storage.getMalConn() : null;
-        if (active !== source || !conn) {
-            this._libRenderedSig = null;
-            const opener = source === 'AniList' ? 'App.connectAnilistOneClick()' : source === 'Simkl' ? 'App.connectSimklOneClick()' : 'App.connectMalOneClick()';
-            controls.innerHTML = headerHTML;
-            grid.innerHTML = `
-                <div class="provider-card">
-                    <div class="provider-brand">${source === 'MyAnimeList' ? 'MyAnimeList' : source} is not connected</div>
-                    <button class="btn-white" onclick="${opener}">Connect ${source === 'MyAnimeList' ? 'MAL' : source}</button>
-                </div>`;
-            return;
-        }
-        /* Tracker layer Phase 2 (instant open): if the displayed
-           slot is empty, restore this tab's list from RAM first —
-           a Retry or a back-button return can leave the slot empty
-           while RAM still holds the list. */
-        if (!this.trackingLists || this.trackingListsProvider !== source) {
-            const ram = this.trackingCache[source];
-            if (ram) {
-                this.trackingLists = ram.lists;
-                this.trackingListsAt = ram.at;
-                this.trackingListsProvider = source;
-            }
-        }
-        const chips = [{ key: 'ALL', label: 'All' }].concat(AniList.LIST_STATUSES).map(s => {
-            const count = s.key === 'ALL'
-                ? Object.values(this.trackingLists || {}).reduce((n, g) => n + (g.entries || []).length, 0)
-                : ((this.trackingLists || {})[s.key] || {}).entries?.length || 0;
-            return `<button class="ftab ${this.libraryFilter === s.key ? 'active' : ''}" onclick="App.setLibraryFilter('${s.key}')">${s.label}${this.trackingLists ? ' · ' + count : ''}</button>`;
-        }).join('');
-        controls.innerHTML = headerHTML + `
-            <p class="text-secondary" style="margin-bottom:12px">${active}${conn.user && conn.user.name ? ' · @' + this.esc(conn.user.name) : ''}</p>
-            <div class="stream-tabs" style="align-items:center">${chips}</div>`;
-        /* Full-page error only when nothing is displayed. A list
-           on screen plus a failed refresh shows as a chip above
-           the cards (see below), never a wipe. */
-        if (this.trackingError && !this.trackingLists) {
-            this._libRenderedSig = null;
-            grid.innerHTML = `<p class="text-secondary">${this.esc(this.trackingError)}</p><button class="btn-secondary" onclick="App.retryLibrary()">Retry</button>`;
-            return;
-        }
-        if (!this.trackingLists) {
-            /* Tracker layer Phase 2: no skeleton if a persisted
-               list exists. The store read is async, so this render
-               returns WITHOUT touching the grid (previous content
-               stays) and the read's callback either renders the
-               cached list or falls back to skeleton + fetch. */
-            if (typeof TrackStore !== 'undefined') {
-                if (this._libStoreLoading && this._libStoreLoading[source]) return;
-                (this._libStoreLoading || (this._libStoreLoading = {}))[source] = true;
-                const pid = Storage.getActiveProfileId();
-                const skeletonHTML = '<div class="search-grid">' + Array.from({ length: 12 }, () => '<div class="skl-card"></div>').join('') + '</div>';
-                const showSkeletonAndFetch = () => {
-                    this._libRenderedSig = null;
-                    grid.innerHTML = skeletonHTML;
-                    this.fetchTrackingLists().then(() => { if (this.currentScreen === 'screen-library') this.renderLibrary(); });
-                };
-                TrackStore.getList(source, pid).then(stored => {
-                    delete this._libStoreLoading[source];
-                    if (this.currentScreen !== 'screen-library' || this.librarySourceTab !== source) return;
-                    if (stored) {
-                        const lists = TrackStore.expandLists(stored.lists);
-                        this.trackingCache[source] = { lists, at: stored.at };
-                        this.trackingLists = lists;
-                        this.trackingListsAt = stored.at;
-                        this.trackingListsProvider = source;
-                        this.renderLibrary();
-                        /* Stale-while-revalidate: the cached list
-                           is on screen now; refresh behind it
-                           unless a fetch is already running. */
-                        if (!this.trackingFetch) this.fetchTrackingLists().then(() => { if (this.currentScreen === 'screen-library') this.renderLibrary(); });
-                    } else if (!this.trackingLists) {
-                        showSkeletonAndFetch();
-                    }
-                }).catch(() => {
-                    delete this._libStoreLoading[source];
-                    if (this.currentScreen !== 'screen-library' || this.librarySourceTab !== source || this.trackingLists) return;
-                    showSkeletonAndFetch();
-                });
-                return;
-            }
-            this._libRenderedSig = null;
-            grid.innerHTML = '<div class="search-grid">' + Array.from({ length: 12 }, () => '<div class="skl-card"></div>').join('') + '</div>';
-            this.fetchTrackingLists().then(() => { if (this.currentScreen === 'screen-library') this.renderLibrary(); });
-            return;
-        }
-        /* Stale display: a mark on Details only zeroes the
-           timestamps, it never re-fetches Library — so coming back
-           here kept showing old bars until a tab switch. Mirror
-           setLibrarySource: keep showing the stale list, refresh
-           it in the background. The cooldown stops a failed
-           refresh from re-kicking on every re-render. */
-        const staleAt = this.trackingListsAt || 0;
-        if (staleAt === 0 || Date.now() - staleAt > 60000) {
-            if (!this.trackingFetch && Date.now() - (this._libBgAt || 0) > 30000) {
-                this._libBgAt = Date.now();
-                this.fetchTrackingLists().then(() => { if (this.currentScreen === 'screen-library') this.renderLibrary(); });
-            }
-        }
-        const groups = this.libraryFilter === 'ALL'
-            ? AniList.LIST_STATUSES.map(s => (this.trackingLists[s.key] || {}).entries || [])
-            : [((this.trackingLists[this.libraryFilter] || {}).entries || [])];
-        const entries = this.sortLibraryEntries([].concat.apply([], groups));
-        /* Tracker layer Phase 3: a render with fallback cards
-           still waiting on AniList retries them (max 3 rounds).
-           Placed before the diff-skip, so even a render that
-           changes nothing still gets its retry chance. */
-        this._kickHydrationRetry(source);
-        /* Tracker layer Phase 2: rewrite the grid only when
-           something actually changed (list content, filter, sort,
-           or the refresh-error state) — a background refresh that
-           lands identical data must not rewrite hundreds of cards
-           and flicker the screen. The chip rides on the same grid
-           write, so a failed refresh adds it without wiping. */
-        /* The sig also covers total + next episode: a refresh
-           that only announces a total or drops a new episode
-           used to leave the card's old text on screen, because
-           status/progress alone hadn't changed. */
-        const listSig = entries.map(e => e.entryId + ':' + e.status + ':' + (e.progress || 0) + ':' + ((e.media && e.media.eps) || 0) + ':' + ((e.media && e.media.nextEp) || 0)).join('|');
-        const sig = source + '|' + this.libraryFilter + '|' + this.librarySort + '|' + (this.trackingRefreshError ? 'ERR' : '') + '|' + listSig;
-        const refreshChip = this.trackingRefreshError
-            ? `<div style="margin:0 0 12px"><span class="text-secondary">Couldn't refresh</span> <button class="btn-secondary" onclick="App.retryLibrary()">Retry</button></div>`
-            : '';
-        if (!entries.length) {
-            grid.innerHTML = refreshChip + '<p class="text-secondary">This list is empty on ' + this.esc(active) + '.</p>';
-            this._libRenderedSig = sig;
-            return;
-        }
-        if (sig === this._libRenderedSig) return;
-        grid.innerHTML = refreshChip + `<div class="search-grid">${entries.map(e => this.libraryCardHTML(e)).join('')}</div>`;
-        this._libRenderedSig = sig;
-    },
-
-    /* The progress line under a Library card, factored out of
-       libraryCardHTML so a hydrated card patch can refresh it
-       without rebuilding the whole card (Phase 3). Output is
-       identical to the old inline version. */
-    libProgHTML(e) {
-        const t = e.media;
-        const total = this.episodeTotal(t);
-        /* Caught-up bar (all tabs): with no announced total, an
-           airing show fills against episodes out so far (nextEp -
-           1), so the bar moves as you watch and as new episodes
-           drop. With neither a total nor a next episode, no bar
-           renders at all — a 0% bar would wrongly read as
-           "nothing watched". */
-        const aired = (!total && t.nextEp) ? (t.nextEp - 1) : 0;
-        const denom = total || aired;
-        const pct = denom ? Math.min(100, Math.round((e.progress / denom) * 100)) : 0;
-        const bar = denom ? `<div class="wavy-track"><div class="wavy-fill" style="width:${pct}%"></div></div>` : '';
-        return `${bar}
-            <span>${e.progress}${total ? ' / ' + total : ''} eps</span>`;
-    },
-
-    libraryCardHTML(e) {
-        return `<div class="lib-item">
-            ${this.posterCardHTML(e.media)}
-            <div class="lib-prog">${this.libProgHTML(e)}</div>
-        </div>`;
-    },
-
-    setLibraryFilter(key) {
-        this.libraryFilter = key;
-        if (key === 'COMPLETED' && this.librarySort === 'UPDATED_DESC') this.librarySort = 'COMPLETED_DESC';
-        this.renderLibrary();
-    },
-
-    retryLibrary() {
-        /* Tracker layer Phase 2: Retry never wipes a displayed
-           list — it clears the errors, forces the list stale, and
-           re-renders (a displayed list stays up while the refresh
-           runs; with nothing displayed, the store/skeleton path
-           runs as usual). */
-        this.trackingError = '';
-        this.trackingRefreshError = '';
-        this.trackingListsAt = 0;
-        this._libBgAt = 0;
-        this.renderLibrary();
+        if(src!=='Local'&&!st.lists){grid.innerHTML=st.error?this._libEmpty('Could not load library',st.error,'<button class="mh-lib-primary" onclick="App.retryLibrary()">Retry</button>'):'<div class="mh-lib-empty" role="status">Loading library…</div>';return;}
+        const render=rows=>st.view==='list'?'<div class="mh-lib-list">'+rows.map(e=>this._libListCard(e)).join('')+'</div>':'<div class="search-grid mh-lib-grid">'+rows.map(e=>this.libraryCardHTML(e)).join('')+'</div>';
+        const savedRows=s.librarySavedEpisodes!==false?saved.filter(e=>this._libMatches(e.media,st.query)):[];
+        let html=shown.length?render(shown):this._libEmpty(st.query?'No matching titles':entries.length?'No titles with this status':'Your library is empty',st.query?'Try another title or spelling.':entries.length?'Choose another status to see your collection.':'Add anime to start building your collection.',!st.query&&!entries.length?'<button class="mh-lib-primary" onclick="App.navTo(\'screen-search\')">Explore anime</button>':'');
+        if(savedRows.length)html+='<h2 class="mh-lib-section">Saved episodes</h2><div class="search-grid mh-lib-grid">'+savedRows.map(e=>'<div class="lib-item">'+this.posterCardHTML(e.media)+'<div class="lib-prog">'+this.esc(e.eps.map(n=>'EP '+n).join(' · '))+'</div></div>').join('')+'</div>';
+        if(grid._mhLibraryHTML!==html||grid._mhLibrarySource!==src||grid.innerHTML===''){grid.innerHTML=html;grid._mhLibraryHTML=html;grid._mhLibrarySource=src;}
+        if(src!=='Local')this._kickHydrationRetry?.(src);
     },
 
 });

@@ -149,6 +149,13 @@ const Config = {
 
         // Tracking sources (real app Tracking page)
         librarySource: 'Auto',
+        libraryDefaultSource: 'Local',
+        libraryRemember: true,
+        libraryLayout: 'grid',
+        libraryProgressBars: true,
+        libraryEpisodeBadge: true,
+        libraryStatusCounts: true,
+        librarySavedEpisodes: true,
         watchProgressSource: 'Local',
         continueWatchingSource: 'tracked',   // 'tracked' | 'cloud' (Fix 8b selector)
 

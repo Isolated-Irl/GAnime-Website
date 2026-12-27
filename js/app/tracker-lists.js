@@ -176,13 +176,13 @@ Object.assign(App, {
         }
     },
 
-    async _fetchMalListsViaRelay(onDone) {
-        const mal = Storage.getMalConn();
+    async _fetchMalListsViaRelay(onDone,pid) {
+        const mal = Storage.getMalConn(pid);
         if (!mal || !mal.accessToken) return null;
         let token = mal.accessToken;
         let r = await this._malRelayPost('/mal/list', { access_token: token });
         if (!r.ok && r.status === 401) {
-            const fresh = await this._malRefreshAccess(mal);
+            const fresh = await this._malRefreshAccess(mal,pid);
             if (fresh) { token = fresh; r = await this._malRelayPost('/mal/list', { access_token: token }); }
         }
         if (!r.ok || !Array.isArray(r.data.data)) return null;
@@ -190,15 +190,49 @@ Object.assign(App, {
         /* Fill in @name on the first relay load (login alone can't:
            MAL's name lookup needs this relay). Re-read first so a
            refresh-save above isn't clobbered. */
-        const fresh = Storage.getMalConn() || mal;
+        const fresh = Storage.getMalConn(pid) || mal;
         if (!fresh.user) {
             const me = await this._malRelayPost('/mal/me', { access_token: token });
-            if (me.ok && me.data.name) Storage.saveMalConn({ ...fresh, user: { id: me.data.id || '', name: me.data.name, avatar: (me.data.picture || '') } });
+            if (me.ok && me.data.name) Storage.saveMalConn({ ...fresh, user: { id: me.data.id || '', name: me.data.name, avatar: (me.data.picture || '') } },pid);
         }
         return lists;
     },
 
-    async fetchTrackingLists(force) {
+    async _fetchLibraryProvider(force,provider){
+        const pid=Storage.getActiveProfileId(),context=this._libContext(),st=this._libState(provider),cacheScope=this.trackingCache;
+        const initial=this._libConn(provider);
+        const alive=()=>this._libContextKey===context&&Storage.getActiveProfileId()===pid&&this._libState(provider)===st&&this._libConnected(provider)&&this.trackingCache===cacheScope;
+        const ram=this.trackingCache[provider];
+        if(!force&&ram?.lists&&Date.now()-ram.at<60000)return ram.lists;
+        let lists=null,cached=false,storedAt=0;
+        // Do not reconcile or push progress just because a user browses a library.
+        if(provider==='AniList'){
+            const token=await this.anilistAccessToken(pid);
+            if(token&&initial?.user&&alive())lists=await AniList.myLists(token,initial.user.id);
+        }else if(provider==='Simkl'&&initial?.accessToken){
+            lists=await this._simklCall(initial,tok=>Trackers.simklLists(initial.clientId,tok,()=>{}, {force:true,cachedLists:null}),pid);
+        }else if(provider==='MyAnimeList'){
+            if(initial?.accessToken)lists=await this._fetchMalListsViaRelay(()=>{},pid);
+            if(!lists&&typeof TrackStore!=='undefined'){
+                const stored=await TrackStore.getList(provider,pid);
+                if(stored){lists=TrackStore.expandLists(stored.lists);storedAt=stored.at||0;cached=true;}
+            }
+        }
+        if(!alive()||!lists)return null;
+        if(!cached){
+            const media=Object.values(lists).flatMap(g=>(g.entries||[]).map(e=>e.media).filter(Boolean));
+            this.cacheTitles(media);
+            if(typeof TrackStore!=='undefined')await TrackStore.putList(provider,pid,lists);
+            if(!alive())return null;
+        }
+        Tracker._applyPendingOverlay(lists);
+        this.trackingCache[provider]={lists,at:cached?storedAt:Date.now(),cached};
+        this._hydrationRounds[provider]=0;
+        return lists;
+    },
+
+    async fetchTrackingLists(force,libraryProvider) {
+        if(libraryProvider)return this._fetchLibraryProvider(force,libraryProvider);
         const active = this.activeTrackerName();
         if (active === 'Local') return null;
         if (!force && this.trackingLists && this.trackingListsProvider === active && Date.now() - this.trackingListsAt < 60000) return this.trackingLists;
@@ -317,7 +351,7 @@ Object.assign(App, {
                        must not be clobbered by the old tab's late
                        answer (the map keeps the late data anyway). */
                     const now = Date.now();
-                    this.trackingCache[active] = { lists, at: now };
+                    this.trackingCache[active] = { lists, at: now, cached:listsFromStore };
                     /* Tracker layer Phase 2: persist EVERY
                        provider's list after a successful fetch
                        (Phase 1 only did MAL). Skipped for
@@ -403,9 +437,10 @@ Object.assign(App, {
             if (!fresh) return;
             const oldTid = e.media.id;
             e.media = fresh;
-            this._patchLibraryCard(oldTid, fresh, e);
+            // The new renderer owns complete cards, including badges and list mode.
             patched++;
         }));
+        if(patched&&this.currentScreen==='screen-library'&&this.librarySourceTab===provider)this.renderLibrary();
         if (patched && typeof TrackStore !== 'undefined') {
             try { TrackStore.putList(provider, Storage.getActiveProfileId(), cached.lists); } catch (err) {}
         }
@@ -448,9 +483,10 @@ Object.assign(App, {
         if (typeof AniList === 'undefined' || !AniList.byMalIds) return;
         (this._hydrationRounds || (this._hydrationRounds = {}))[provider] = rounds + 1;
         (this._hydrationInFlight || (this._hydrationInFlight = {}))[provider] = true;
+        const cacheScope=this.trackingCache,pid=Storage.getActiveProfileId();
         AniList.byMalIds(pending).then(
-            r => { this._hydrationInFlight[provider] = false; this._applyHydrated(provider, r.byMal); },
-            () => { this._hydrationInFlight[provider] = false; }
+            r => {if(this.trackingCache!==cacheScope||Storage.getActiveProfileId()!==pid)return;this._hydrationInFlight[provider] = false; this._applyHydrated(provider, r.byMal); },
+            () => {if(this.trackingCache===cacheScope&&Storage.getActiveProfileId()===pid)this._hydrationInFlight[provider] = false; }
         );
     },
 

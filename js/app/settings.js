@@ -51,6 +51,7 @@ Object.assign(App, {
             case 'layout':        panel = this.pageLayout(); break;
             case 'homescreen':    panel = this.pageHomescreen(); break;
             case 'posters':       panel = this.pagePosters(); break;
+            case 'librarylayout': panel = this.pageLibraryLayout(); break;
             case 'homecw':        panel = this.pageHomeCW(); break;
             case 'addons':        panel = this.pageAddons(); break;
             case 'playback':      panel = this.pagePlayback(); break;
@@ -356,7 +357,7 @@ Object.assign(App, {
                 ${statCard('MyAnimeList', !!(mal && (mal.accessToken || mal.hasList)), mal && mal.user ? '@' + mal.user.name : '', (mal && (mal.accessToken || mal.hasList)) ? "App.openTrackerManage('mal')" : 'App.connectMalOneClick()')}
                 ${statCard('Simkl', !!(sk && sk.accessToken), sk && sk.user ? '@' + sk.user.name : '', (sk && sk.accessToken) ? "App.openTrackerManage('simkl')" : 'App.connectSimklOneClick()')}
             </div>
-            <div class="section-label">CONTINUE WATCHING DATA SOURCE</div>
+            <div class="section-label">PREFERRED TRACKER</div><div class="settings-group">${this.sSelect('librarySource','Tracker used by Continue Watching',['Auto','AniList','MyAnimeList','Simkl'])}</div><div class="section-label">CONTINUE WATCHING DATA SOURCE</div>
             <div class="cw-source-row">
                 <button class="cw-source-card ${cw === 'cloud' ? 'active' : ''}" onclick="App.setCwSource('cloud')">
                     <span class="cw-source-name">GAnime Cloud</span>

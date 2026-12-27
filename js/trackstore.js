@@ -126,6 +126,7 @@ const TrackStore = {
             malId: m.malId || null,
             anilistId: m.anilistId || null,
             title: m.title || '',
+            titleRomaji:m.titleRomaji||'',titleNative:m.titleNative||'',scorePct:m.scorePct||0,cover:m.cover||'',
             poster: m.poster || '',
             eps: m.eps || 0,
             nextEp: m.nextEp || null,
@@ -159,11 +160,12 @@ const TrackStore = {
             anilistId: s.anilistId || null,
             malId: s.malId || null,
             title: s.title || '',
+            titleRomaji:s.titleRomaji||'',titleNative:s.titleNative||'',scorePct:s.scorePct||0,cover:s.cover||'',
             poster: s.poster || '',
             eps: s.eps || 0,
             nextEp: s.nextEp || null,
             year: s.year || '',
-            score: '—',
+            score: s.scorePct?String(s.scorePct/10):'—',
             hue: hue
         };
         if (s.needsHydration) media.needsHydration = true;

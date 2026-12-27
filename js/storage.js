@@ -561,6 +561,9 @@ const Storage = {
     setLocalStatus(titleId, status, meta, profileId) {
         const map = this.getLocalLibrary(profileId);
         const entry = map[titleId] || { status: null, savedEps: [], meta: null, updatedAt: 0 };
+        const previousStatus=entry.status;
+        if(status&&!previousStatus)entry.createdAt=Date.now();
+        if(status==='Completed'&&previousStatus!=='Completed')entry.completedAt=Date.now();
         entry.status = status;
         if (meta) entry.meta = { ...(entry.meta || {}), ...meta };
         entry.updatedAt = Date.now();

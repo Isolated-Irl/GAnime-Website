@@ -411,8 +411,9 @@ const GAnimePlus = {
     },
 
     /* ---------- Profile Insights / Taste DNA Modal ---------- */
-    openInsightsModal() {
-        const d = AniListExtra.computeInsights();
+    openInsightsModal(source) {
+        if(source&&source!=='Local'&&!App.trackingCache?.[source]?.lists){App.openModal('<h3 class="modal-title">Taste DNA</h3><p>Load this library before viewing its insights.</p>');return;}
+        const d = AniListExtra.computeInsights(source);
         const maxGenre = Math.max(1, ...d.topGenres.map(g => g[1]));
         const maxScore = Math.max(1, ...Object.values(d.scoreBuckets));
         const { wrap, close } = UI._customModal(`
@@ -780,33 +781,7 @@ const GAnimePlus = {
             }
         };
 
-        // 9) Enhance Library (Search box + status counts + +1 Ep)
-        const origRenderLibrary = App.renderLibrary.bind(App);
-        App.renderLibrary = () => {
-            origRenderLibrary();
-            const controls = document.getElementById('libraryControls');
-            const grid = document.getElementById('libraryGrid');
-            if (!controls || !grid) return;
-            if (!controls.querySelector('.ga-lib-search-row')) {
-                const row = document.createElement('div');
-                row.className = 'ga-lib-search-row';
-                row.innerHTML = `<input type="search" class="app-input" placeholder="Search your library…" value="${UI.esc(this._libQuery)}" aria-label="Search library">
-                    <button type="button" class="ftab" id="gaLibInsights">✦ Taste DNA</button>`;
-                controls.appendChild(row);
-                const applyLibSearch = () => {
-                    const q = this._libQuery.trim().toLowerCase();
-                    grid.querySelectorAll('.poster-card, .lib-card, .cw-card').forEach(el => {
-                        el.style.display = (!q || el.textContent.toLowerCase().includes(q)) ? '' : 'none';
-                    });
-                };
-                row.querySelector('input').addEventListener('input', (e) => {
-                    this._libQuery = e.target.value;
-                    applyLibSearch();
-                });
-                row.querySelector('#gaLibInsights').addEventListener('click', () => this.openInsightsModal());
-                if (this._libQuery) applyLibSearch();
-            }
-        };
+        // Library controls are now native to App.renderLibrary.
 
         // 10) Enhance Calendar (.ics Export + Timezone chip)
         const origRenderCalendar = App.renderCalendar.bind(App);

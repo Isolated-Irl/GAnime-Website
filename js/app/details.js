@@ -471,7 +471,7 @@ Object.assign(App, {
     titleMeta(t) {
         return t ? {
             title: t.title, poster: t.poster || '', posterXL: t.posterXL || '', cover: t.cover || '',
-            total: this.episodeTotal(t), anilistId: t.anilistId || null, malId: t.malId || null,
+            total: this.episodeTotal(t), announcedTotal: t.type==='Movie'?1:(Number(t.eps)||0), titleRomaji:t.titleRomaji||'',titleNative:t.titleNative||'', anilistId: t.anilistId || null, malId: t.malId || null,
             year: t.year || '', hue: t.hue || 210, type: t.type || 'TV',
             nextEp: t.nextEp || null, nextRelease: t.nextRelease || null
         } : null;

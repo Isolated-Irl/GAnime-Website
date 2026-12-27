@@ -203,12 +203,12 @@ const AniListExtra = {
     },
 
     /* ---------- Profile Taste DNA / Insights Calculator ---------- */
-    computeInsights() {
+    computeInsights(source) {
         const watchedMap = (typeof Storage !== 'undefined' && Storage.getWatched) ? Storage.getWatched() : {};
         const localLib = (typeof Storage !== 'undefined' && Storage.getLocalLibrary) ? Storage.getLocalLibrary() : {};
         const titleCache = (typeof App !== 'undefined' && App.titleCache) ? App.titleCache : {};
-        const trackingLists = (typeof App !== 'undefined' && App.trackingLists && App.activeTrackerName() === 'AniList')
-            ? App.trackingLists : null;
+        const chosen=source||(typeof App!=='undefined'?App.activeTrackerName():'Local');
+        const trackingLists=chosen!=='Local'?((typeof App!=='undefined'&&App.trackingCache?.[chosen]?.lists)||{}):null;
 
         let totalAnime = 0;
         let completed = 0;
@@ -279,7 +279,7 @@ const AniListExtra = {
         const completionRate = totalAnime ? Math.round((completed / totalAnime) * 100) : 0;
 
         return {
-            source: trackingLists ? 'AniList' : 'Local Library',
+            source: trackingLists ? chosen : 'Local Library',
             totalAnime,
             completed,
             watching,

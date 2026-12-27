@@ -51,6 +51,7 @@ Object.assign(App, {
 
     updateSetting(key, value) {
         Storage.updateSetting(key, value);
+        if(['libraryDefaultSource','libraryLayout','libraryRemember'].includes(key)){this._libContextKey=null;if(key==='libraryLayout')Storage.updateSetting('libraryViews',{});if(key==='libraryDefaultSource')Storage.updateSetting('libraryLastSource',value);}
         this.applyTheme();
         if (['showContinueWatching','continueWatchingStyle','cwShowTitle','cwShowBadge','homeCwProgress'].includes(key)) this.renderContinueWatching();
         if (key==='homeHeroSource')this.heroIndex=0;

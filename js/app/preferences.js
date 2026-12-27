@@ -24,6 +24,7 @@ Object.assign(App, {
             <div class="settings-group">
                 ${this.sRow('Homescreen','Hero and catalog rows',"App.openSettingsPage('homescreen','layout')")}
                 ${this.sRow('Poster customization','Size, shape and metadata',"App.openSettingsPage('posters','layout')")}
+                ${this.sRow('Library','Layout and display preferences',"App.openSettingsPage('librarylayout','layout')")}
                 ${this.sRow('Continue watching','Cards and progress',"App.openSettingsPage('homecw','layout')")}
                 ${this.sRow('Collections', 'Create custom catalog groupings with folders shown on Home.', "App.collectionPicker()")}
             </div>
@@ -39,6 +40,17 @@ Object.assign(App, {
             </div>`;
     },
 
+    pageLibraryLayout(){
+        return `${this.backHeader('Library')}<div class="settings-group">
+        ${this.sSelect('libraryDefaultSource','Default library',['Local','AniList','MyAnimeList','Simkl'])}
+        ${this.sSelect('libraryLayout','Default view',['grid','list'])}
+        ${this.sToggle('libraryRemember','Remember source, status and view')}
+        ${this.sToggle('libraryProgressBars','Show progress bars')}
+        ${this.sToggle('libraryEpisodeBadge','Show episode badges')}
+        ${this.sToggle('libraryStatusCounts','Show status counts')}
+        ${this.sToggle('librarySavedEpisodes','Show saved episodes')}
+        </div>`;
+    },
     pageHomescreen(){
         const hidden=this.homeHidden(),rows=this.homeOrder();
         return `${this.backHeader('Homescreen')}<div class="section-label">FEATURED HERO</div><div class="settings-group">
