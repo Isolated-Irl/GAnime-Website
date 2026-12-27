@@ -297,7 +297,8 @@ const AniListExtra = {
     },
 
     /* ---------- Calendar .ics Export ---------- */
-    exportCalendarICS(entries) {
+    exportCalendarICS(entries,week) {
+        entries=(entries||[]).filter(e=>Number.isFinite(Number(e.airingAt))&&Number(e.airingAt)>0);
         if (!entries || !entries.length) {
             if (typeof UI !== 'undefined') UI.toast('No airing entries to export.', 'warn');
             return;
@@ -316,15 +317,13 @@ const AniListExtra = {
             'CALSCALE:GREGORIAN',
             'X-WR-CALNAME:GAnime Airing Schedule'
         ];
-        entries.slice(0, 120).forEach((e, i) => {
-            const startMs = e.airingAt ? e.airingAt * 1000 : Date.now();
-            const endMs = startMs + 25 * 60 * 1000;
-            const title = `${(e.media && e.media.title) || e.title || 'Anime'} — Ep ${e.episode || '?'}`;
+        entries.forEach((e, i) => {
+            const startMs=Number(e.airingAt)*1000;
+            const title = `${(e.media && e.media.title) || e.name || e.title || 'Anime'} — Ep ${e.episode || '?'}`;
             lines.push('BEGIN:VEVENT');
             lines.push(`UID:ganime-${e.scheduleId || i}-${startMs}@ganime.app`);
             lines.push(`DTSTAMP:${toICS(Date.now())}`);
             lines.push(`DTSTART:${toICS(startMs)}`);
-            lines.push(`DTEND:${toICS(endMs)}`);
             lines.push(`SUMMARY:${escICS(title)}`);
             lines.push('END:VEVENT');
         });
@@ -333,12 +332,12 @@ const AniListExtra = {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `ganime-airing-${new Date().toISOString().slice(0, 10)}.ics`;
+        a.download = `ganime-airing-${week || new Date().toISOString().slice(0, 10)}.ics`;
         document.body.appendChild(a);
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        if (typeof UI !== 'undefined') UI.toast(`Exported ${Math.min(entries.length, 120)} episodes to .ics`, 'success');
+        if (typeof UI !== 'undefined') UI.toast(`Exported ${entries.length} episodes to .ics`, 'success');
     }
 };
 window.AniListExtra = AniListExtra;

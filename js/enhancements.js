@@ -783,24 +783,7 @@ const GAnimePlus = {
 
         // Library controls are now native to App.renderLibrary.
 
-        // 10) Enhance Calendar (.ics Export + Timezone chip)
-        const origRenderCalendar = App.renderCalendar.bind(App);
-        App.renderCalendar = () => {
-            origRenderCalendar();
-            const root = document.getElementById('calendarRoot');
-            if (!root || root.querySelector('.ga-cal-extras')) return;
-            const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (e) { return 'Local time'; } })();
-            const bar = document.createElement('div');
-            bar.className = 'ga-cal-extras';
-            bar.innerHTML = `<span class="hchip">🌐 ${UI.esc(tz)}</span>
-                <button type="button" class="ftab" id="gaCalExportIcs">📅 Export .ics</button>`;
-            root.prepend(bar);
-            bar.querySelector('#gaCalExportIcs').addEventListener('click', () => {
-                const snap = (App._readCalendarSnapshot && App._readCalendarSnapshot()) || {};
-                const list = snap.schedules || snap.entries || App._calEntries || [];
-                AniListExtra.exportCalendarICS(list);
-            });
-        };
+        // Calendar controls are native to App.renderCalendar.
 
         // 11) Enhance Streams (Smart Sort, Filter Chips, Pinned Sources, Last Used, Play Best, External Picker)
         const origRenderStreams = App.renderStreams.bind(App);

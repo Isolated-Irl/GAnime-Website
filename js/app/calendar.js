@@ -24,6 +24,7 @@ Object.assign(App, {
     /* Local-date key (YYYY-MM-DD) for calendar pools. Local,
        not UTC: an episode airing Monday night IST must not
        land on Sunday via toISOString. */
+    _calTimezone(){try{return Intl.DateTimeFormat().resolvedOptions().timeZone||'Local time';}catch(e){return 'Local time';}},
     _calDateKey(date) {
         return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
     },
@@ -63,11 +64,13 @@ Object.assign(App, {
                 : 'In ' + Math.floor(mins / 1440) + 'd' + (Math.floor((mins % 1440) / 60) ? ' ' + Math.floor((mins % 1440) / 60) + 'h' : '');
             return { kind: 'upcoming', label };
         }
-        if (diff >= -30 * 60 * 1000) return { kind: 'airing', label: 'Airing now' };
+        if (diff >= -30 * 60 * 1000) return { kind: 'airing', label: 'Just aired' };
         return { kind: 'aired', label: 'Aired' };
     },
     _calFilterValue() {
-        if (this._calFilter) return this._calFilter;
+        const profile=Storage.getActiveProfileId();
+        if(this._calFilter&&this._calFilterProfile===profile)return this._calFilter;
+        this._calFilterProfile=profile;
         try {
             const pid = (typeof Storage !== 'undefined' && Storage.getActiveProfileId) ? Storage.getActiveProfileId() : 'guest';
             const v = localStorage.getItem('ganime_cal_filter_' + pid);
@@ -76,6 +79,7 @@ Object.assign(App, {
         return this._calFilter;
     },
     calSetFilter(v) {
+        this._calFilterProfile=Storage.getActiveProfileId();
         this._calFilter = ['all', 'upcoming', 'aired'].includes(v) ? v : 'all';
         try {
             const pid = (typeof Storage !== 'undefined' && Storage.getActiveProfileId) ? Storage.getActiveProfileId() : 'guest';
@@ -102,9 +106,10 @@ Object.assign(App, {
         /* v3 pools carry airingAt epochs. Older baked-string
            pools still render (sub fallback) but are forced stale
            so they rebuild with epochs behind the UI. */
-        const baked = data.v !== 3;
+        if(data.v!==4||data.tz!==this._calTimezone())return null;
+        const baked = false;
         return { fetchedAt: baked ? 0 : (env.fetchedAt || 0), ttl: baked ? 0 : (env.ttl || this._calendarTtlMs()),
-            data: { week, pool: data.pool, partial: !!data.partial }, legacy: !!env.legacy || baked };
+            data: { week, pool: data.pool, v:4,tz:data.tz,partial: !!data.partial }, legacy: !!env.legacy || baked };
     },
 
     _readCalendarSnapshot(week) {
@@ -126,7 +131,7 @@ Object.assign(App, {
     },
 
     _persistCalendarSnapshot(week, pool, fetchedAt, ttl, partial) {
-        const envelope = this._cacheEnvelope({ week, pool, v: 3, partial: !!partial }, ttl || this._calendarTtlMs(), fetchedAt);
+        const envelope = this._cacheEnvelope({ week, pool, v: 4,tz:this._calTimezone(),partial: !!partial }, ttl || this._calendarTtlMs(), fetchedAt);
         this._calWeekCache[week] = envelope;
         let weeks = {};
         try {
@@ -136,7 +141,7 @@ Object.assign(App, {
         weeks[week] = envelope;
         const entries = Object.entries(weeks).map(([key, value]) => {
             const snap = this._normalizeCalendarSnapshot(value, key);
-            return snap ? [key, this._cacheEnvelope(Object.assign({ v: 3 }, snap.data), snap.ttl, snap.fetchedAt)] : null;
+            return snap ? [key, this._cacheEnvelope(snap.data, snap.ttl, snap.fetchedAt)] : null;
         }).filter(Boolean).sort((a, b) => (b[1].fetchedAt || 0) - (a[1].fetchedAt || 0));
         let kept = entries.slice(0, 5);
         const encode = list => JSON.stringify(Object.fromEntries(list));
@@ -149,10 +154,37 @@ Object.assign(App, {
         Object.keys(this._calWeekCache).forEach(key => { if (!keepKeys.has(key) && key !== week) delete this._calWeekCache[key]; });
     },
 
+    _calGroupTimes(entries){
+        const groups=new Map();
+        for(const e of entries){
+            const at=Number(e.airingAt);
+            if(!Number.isFinite(at)||at<=0)continue;
+            const key=Math.floor(at/60);
+            if(!groups.has(key))groups.set(key,[]);
+            groups.get(key).push(e);
+        }
+        return [...groups.entries()].sort((a,b)=>a[0]-b[0]);
+    },
+    calJumpDate(value){
+        const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
+        if(!m)return;
+        const date=new Date(+m[1],+m[2]-1,+m[3],12);
+        if(this._calDateKey(date)!==value)return;
+        const now=new Date(),mon=new Date(now.getFullYear(),now.getMonth(),now.getDate()-((now.getDay()+6)%7),12);
+        const idx=(date.getDay()+6)%7;
+        const target=new Date(date.getFullYear(),date.getMonth(),date.getDate()-idx,12);
+        const utc=d=>Date.UTC(d.getFullYear(),d.getMonth(),d.getDate());
+        const offset=Math.round((utc(target)-utc(mon))/604800000);
+        if(!Number.isFinite(offset))return;
+        if(offset!==this.calWeekOffset){this._calSeq++;this.calLoading=false;}
+        this.calWeekOffset=offset;this.calSelectedIdx=idx;this._calManualDay=true;this.renderCalendar();
+    },
     renderCalendar() {
         const root = document.getElementById('calendarRoot');
         if (!root) return;
-        const now = new Date();
+        const now = new Date(),zone=this._calTimezone();
+        if(this._calZone&&this._calZone!==zone){this._calSeq++;this.calLoading=false;this._calPoolWeek='';this._calWeekCache={};}
+        this._calZone=zone;
         /* Midnight rollover: tab left open overnight re-selects
            today unless the user manually picked a day today. */
         const todayKey = this._calDateKey(now);
@@ -174,7 +206,7 @@ Object.assign(App, {
            strip counts never changed across weeks. An old
            weekday-keyed pool is discarded, not rendered. */
         const week = this._calDateKey(monday);
-        if (this._calPoolWeek !== week) this.calPool = null;
+        if(this._calPoolWeek!==week){this.calPool=null;this._calPoolWeek=week;this._calPoolAt=0;this._calPartial=false;this._calStale=false;this.calFailed=false;}
         if (!this.calPool) {
             const saved = this._readCalendarSnapshot(week);
             if (saved) {
@@ -203,10 +235,10 @@ Object.assign(App, {
             const count = (pool[this._calDateKey(date)] || []).length;
             const isToday = date.toDateString() === now.toDateString();
             return `
-                <button class="cal2-day ${i === this.calSelectedIdx ? 'selected' : ''} ${isToday ? 'is-today' : ''}" onclick="App.calSelect(${i})">
+                <button class="cal2-day ${i === this.calSelectedIdx ? 'selected' : ''} ${isToday ? 'is-today' : ''}" aria-pressed="${i===this.calSelectedIdx}" onclick="App.calSelect(${i})">
                     <span class="cal2-day-name">${name}</span>
                     <span class="cal2-day-date">${date.getDate()}</span>
-                    <span class="cal2-day-count">${!this.calPool ? '-' : (count ? count + (count === 1 ? ' show' : ' shows') : '—')}</span>
+                    <span class="cal2-day-count">${!this.calPool ? '-' : (count ? String(count) : '—')}</span>
                 </button>`;
         }).join('');
 
@@ -219,7 +251,7 @@ Object.assign(App, {
             .filter(e => {
                 if (calFilter === 'all') return true;
                 const kind = this._calEntryStatus(e, nowMs).kind;
-                return calFilter === 'upcoming' ? (kind === 'upcoming' || kind === 'airing') : kind === 'aired';
+                return calFilter === 'upcoming' ? kind === 'upcoming' : (kind === 'aired'||kind==='airing');
             });
         /* Layout Phase 3: no fake titles, ever. No pool + no
            failure = still loading -> skeletons. No pool +
@@ -228,13 +260,13 @@ Object.assign(App, {
            "No releases" line. */
         const skelRow = `<div class="cal2-row cal2-skel"><div class="cal2-thumb"></div><div class="cal2-info"><div class="skl-line w70"></div><div class="skl-line w40"></div></div></div>`;
         let rows;
-        if (!this.calPool && !this.calFailed) {
+        if (!this.calPool && !this.calFailed && !this._calCooldownActive()) {
             rows = skelRow + skelRow + skelRow + skelRow;
         } else if (entries.length) {
-            rows = entries.map(e => { const st = this._calEntryStatus(e, nowMs);
-                const sub = e.airingAt ? ((e.episode ? 'EP ' + e.episode + ' · ' : 'Next EP · ') + new Date(e.airingAt * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })) : (e.sub || '');
+            const card=e=>{ const st = this._calEntryStatus(e, nowMs);
+                const sub = e.episode ? 'Episode '+e.episode : 'Episode not specified';
                 return `
-            <div class="cal2-row ${st.kind === 'aired' ? 'cal2-aired' : ''}" ${e.id ? `onclick="App.openDetails('${this._sid(e.id)}')"` : ''}>
+            <div class="cal2-row ${st.kind === 'aired' ? 'cal2-aired' : ''}" ${e.id ? `role="button" tabindex="0" onclick="App.openDetails('${this._sid(e.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();App.openDetails('${this._sid(e.id)}')}"` : ''}>
                 <div class="cal2-thumb" ${e.id ? `onmouseenter="App.hoverIn(this,'${this._sid(e.id)}')" onmouseleave="App.hoverOut()"` : ''}
                     style="background:linear-gradient(150deg, hsl(${e.hue} 65% 42%), hsl(${e.hue + 40} 70% 26%))">${this._safeImgUrl(e.poster) ? `<img class="cal-poster-img" src="${this._safeImgUrl(e.poster)}" alt="" loading="lazy">` : `<span>${this.esc(String(e.name||'?').charAt(0))}</span>`}</div>
                 <div class="cal2-info">
@@ -243,38 +275,35 @@ Object.assign(App, {
                 </div>
                 ${st.label ? `<span class="cal2-pill cal2-pill-${st.kind}">${this.esc(st.label)}</span>` : ''}
                 <span class="cal2-chevron">›</span>
-            </div>`; }).join('');
+            </div>`; };
+            rows=this._calGroupTimes(entries).map(([minute,items])=>{const time=new Date(minute*60000);const parts=new Intl.DateTimeFormat('en-US',{hour:'numeric',minute:'2-digit',hour12:true}).formatToParts(time);const period=parts.find(p=>p.type==='dayPeriod')?.value||'';const clock=parts.filter(p=>p.type!=='dayPeriod').map(p=>p.value).join('').trim();return `<section class="mh-cal-time-group"><div class="mh-cal-time"><strong>${this.esc(clock)}</strong><small>${this.esc(period)}</small></div><div class="mh-cal-time-cards">${items.map(card).join('')}</div></section>`;}).join('');
         } else if (!this.calPool) {
             rows = '';
         } else {
-            rows = '<div class="cal-none">' + (calFilter === 'all' ? 'No releases this day in the current data.' : 'No ' + calFilter + ' releases this day.') + '</div>';
+            rows = '<div class="mh-cal-empty"><strong>'+ (this._calPartial?'No matching releases in partial data':calFilter==='all'?'No scheduled releases':'No '+calFilter+' releases')+'</strong><p>Try another day. AniList schedules may change.</p></div>';
         }
 
+        const weekCount=Object.values(pool).reduce((n,d)=>n+d.length,0);
+        const busy=this.calLoading||this._calCooldownActive();
+        const notice=this.calFailed?'Refresh failed · '+(this.calPool?'Showing saved schedule':'Schedule unavailable'):this.calLoading?'Refreshing…':this._calPartial?'Partial schedule':this._calStale?'Saved schedule':this.calPool?'AniList schedule':'Loading schedule';
         root.innerHTML = `
-            <div class="panel-title">Anime Release Calendar</div>
-            <div class="cal2-nav">
-                <button class="cal2-arrow" onclick="App.calNav(-1)">‹</button>
-                <div class="cal2-range">${rangeLabel}${this.calWeekOffset === 0 ? ' · This week' : ''}</div>
-                <button class="cal2-arrow" onclick="App.calNav(1)">›</button>
-                ${selectedDate.toDateString() !== now.toDateString() ? '<button class="btn-mini" onclick="App.calToday()">Today</button>' : ''}
-                <button class="btn-mini cal2-refresh" onclick="App.refreshCalendar()" title="Refresh schedule">↻</button>
-            </div>
-            <div class="cal2-strip">${strip}</div>
-            <div class="cal2-filters">${['all', 'upcoming', 'aired'].map(f => `<button class="cal2-filter ${calFilter === f ? 'active' : ''}" onclick="App.calSetFilter('${f}')">${f === 'all' ? 'All' : f === 'upcoming' ? 'Upcoming' : 'Aired'}</button>`).join('')}</div>
-            <div class="section-label" style="margin-top:18px">${selectedDate.toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).toUpperCase()}${this.calPool ? ' · ANILIST' + (this._calPartial ? ' (PARTIAL)' : '') + (this._calPoolAt ? ' · UPDATED ' + (Math.max(0, Math.round((Date.now() - this._calPoolAt) / 60000)) < 1 ? 'JUST NOW' : Math.round((Date.now() - this._calPoolAt) / 60000) + 'M AGO') : ' · SAVED SCHEDULE') : ''}</div>
-            <div class="cal2-rows">${rows}</div>
-            ${this.calPool
-                ? ''
-                : (this.calFailed
-                    ? `<p class="text-secondary" style="margin-top:14px">Couldn't load the live schedule - AniList may be rate-limiting.</p>
-                       <button class="btn-primary" style="max-width:220px; margin-top:6px" onclick="App.retryCalendar()">↻ Retry Live Calendar</button>`
-                    : '')}`;
-        if ((!this.calPool || this._calStale) && !this.calLoading && !this._calCooldownActive()) {
+        <div class="mh-cal-heading"><h1>Calendar</h1><button class="mh-cal-action" aria-label="Export week" title="Export week as .ics" ${weekCount?'':'disabled'} onclick="App.calExportWeek()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg></button><button class="mh-cal-action" aria-label="Refresh schedule" ${busy?'disabled':''} onclick="App.refreshCalendar()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 7v5h-5M20 12a8 8 0 1 0-2 5"/></svg></button></div>
+        <div class="mh-cal-layout"><aside class="mh-cal-sidebar"><div class="mh-cal-nav"><button class="mh-cal-action" aria-label="Previous week" onclick="App.calNav(-1)">‹</button><div class="mh-cal-range"><strong>${rangeLabel}</strong><small>${this.calWeekOffset===0?'This week':this.calWeekOffset===-1?'Last week':this.calWeekOffset===1?'Next week':'Weekly schedule'}</small></div><button class="mh-cal-action" aria-label="Next week" onclick="App.calNav(1)">›</button><button class="mh-cal-today" onclick="App.calToday()">Today</button></div>
+        <div class="cal2-strip">${strip}</div><div class="mh-cal-date-tools"><label class="mh-cal-date-label">Jump to date<input type="date" aria-label="Jump to date" value="${this._calDateKey(selectedDate)}" onchange="App.calJumpDate(this.value)"></label></div>
+        <div class="mh-cal-tools"><div class="cal2-filters">${['all','upcoming','aired'].map(f=>`<button aria-pressed="${calFilter===f}" class="cal2-filter ${calFilter===f?'active':''}" onclick="App.calSetFilter('${f}')">${f==='all'?'All':f==='upcoming'?'Upcoming':'Aired'}</button>`).join('')}</div><span class="mh-cal-zone">${this.esc(zone.replaceAll('_',' '))}</span></div></aside><main class="mh-cal-agenda">
+        <div class="mh-cal-day-heading"><h2>${this._calDateKey(selectedDate)===todayKey?'Today · ':''}${selectedDate.toLocaleString('en-US',{weekday:'long',month:'short',day:'numeric'})}</h2><span>${this.calPool?entries.length+' releases':''}</span></div>
+        <div class="mh-cal-notice" role="status">${this.esc(notice)}${this._calPartial&&notice!=='Partial schedule'?' · Partial schedule':''}${this._calCooldownActive()?' · Retry shortly':''}</div>
+        <div class="cal2-rows">${rows}</div>
+        ${!this.calPool&&(this.calFailed||this._calCooldownActive())?'<div class="mh-cal-empty"><strong>Schedule unavailable</strong><p>Unable to load AniList schedule.</p><button class="mh-cal-today" '+(busy?'disabled':'')+' onclick="App.retryCalendar()">Retry</button></div>':''}</main></div>`;
+
+        if (this.currentScreen==='screen-calendar'&&(!this.calPool || this._calStale) && !this.calLoading && !this._calCooldownActive()) {
             this.loadLiveCalendar();
         }
     },
 
+    calExportWeek(){if(this.calPool&&this._calPoolWeek===this._calDateKey(this._calWeekMonday()))AniListExtra.exportCalendarICS(Object.values(this.calPool).flat(),this._calPoolWeek);},
     calNav(dir) {
+        if(dir!==1&&dir!==-1)return;
         this.calWeekOffset += dir;
         this._calSeq++;
         this.calLoading = false;
@@ -284,12 +313,14 @@ Object.assign(App, {
     },
 
     calSelect(idx) {
+        if(!Number.isInteger(idx)||idx<0||idx>6)return;
         this.calSelectedIdx = idx;
         this._calManualDay = true;
         this.renderCalendar();
     },
 
     calToday() {
+        if(this.calWeekOffset===0){this.calSelectedIdx=(new Date().getDay()+6)%7;this._calManualDay=false;this.renderCalendar();return;}
         this.calWeekOffset = 0;
         this.calSelectedIdx = (new Date().getDay() + 6) % 7;
         this._calManualDay = false;
@@ -299,8 +330,8 @@ Object.assign(App, {
     },
 
     retryCalendar() {
+        if(this.calLoading||this._calCooldownActive())return;
         this.calFailed = false;
-        this._calCooldownUntil = 0;
         this._calSeq++;
         this.calLoading = false;
         this._calStale = true;
@@ -309,13 +340,13 @@ Object.assign(App, {
     },
 
     refreshCalendar() {
-        this._calCooldownUntil = 0;
+        if(this.calLoading||this._calCooldownActive())return;
         this._calStale = true;
         this.loadLiveCalendar(true);
     },
 
     async loadLiveCalendar(force) {
-        if (!force && this._calCooldownActive()) return;
+        if(this._calCooldownActive())return;
         const monday = this._calWeekMonday();
         const week = this._calDateKey(monday);
         if (this.calLoading && this._calLoadingWeek === week) return;
@@ -323,6 +354,7 @@ Object.assign(App, {
         this._calLoadingSeq = seq;
         this._calLoadingWeek = week;
         this.calLoading = true;
+        if(this.currentScreen==='screen-calendar')this.renderCalendar();
         try {
             /* Rebuild (2026-10-28): fetch the SHOWN week's actual
                schedule (every episode airing that week), not the
@@ -334,16 +366,18 @@ Object.assign(App, {
             followingMonday.setDate(monday.getDate() + 7);
             const endSec = followingMonday.getTime() / 1000;
             const result = await AniList.weekSchedules(startSec, endSec);
-            const rows = (result && result.rows) || [];
+            if(!result||!Array.isArray(result.rows))throw Error('Invalid schedule response');
+            const rows=result.rows;
             if (seq !== this._calSeq || week !== this._calDateKey(this._calWeekMonday())) return;
             /* Thin calendar seeds: fetchedAt 0 = stale, so Details
                enriches via ensureTitle; never downgrade a fresh
                rich title already cached. */
-            this.cacheTitles(rows.map(r => r.media).filter(t => t && (!this.titleCache[t.id] || this._titleIsStale(this.titleCache[t.id]))), { fetchedAt: 0 });
-            const grouped = {};
+            this.cacheTitles(rows.map(r => r.media).filter(t => t&&!t.isAdult&&!(t.genres||[]).some(g=>/^(hentai|ecchi)$/i.test(g)) && (!this.titleCache[t.id] || this._titleIsStale(this.titleCache[t.id]))), { fetchedAt: 0 });
+            const grouped = {},seen=new Set();
             rows.forEach(r => {
                 const t = r.media;
-                if (!t) return;
+                if(!t||t.isAdult||(t.genres||[]).some(g=>/^(hentai|ecchi)$/i.test(g))||!Number.isFinite(Number(r.airingAt))||r.airingAt<startSec||r.airingAt>=endSec)return;
+                const id=r.scheduleId??(t.id+'|'+r.episode+'|'+r.airingAt);if(seen.has(id))return;seen.add(id);
                 const d = new Date(r.airingAt * 1000);
                 const key = this._calDateKey(d);
                 if (!grouped[key]) grouped[key] = [];
@@ -373,7 +407,8 @@ Object.assign(App, {
             this._calStale = false;
             this._calPoolWeek = week;
             if (Object.keys(grouped).length) this._persistCalendarSnapshot(week, grouped, this._calPoolAt, this._calendarTtlMs(monday), this._calPartial);
-            else this._calWeekCache[week] = this._cacheEnvelope({ week, pool: grouped, v: 3, partial: this._calPartial }, this._calendarTtlMs(monday), this._calPoolAt);
+            else this._calWeekCache[week] = this._cacheEnvelope({ week, pool: grouped, v: 4,tz:this._calTimezone(),partial: this._calPartial }, this._calendarTtlMs(monday), this._calPoolAt);
+            this.calLoading=false;
             this.renderCalendar();
         } catch (e) {
             if (seq !== this._calSeq || week !== this._calDateKey(this._calWeekMonday())) return;
@@ -387,6 +422,7 @@ Object.assign(App, {
             /* Cooldown: 60s minimum, honour AniList 429 reset. */
             const gwBlock = (typeof AniList !== 'undefined' && AniList._gw && AniList._gw.blockedUntil) || 0;
             this._calCooldownUntil = Math.max(Date.now() + 60000, gwBlock, (e && e.blockedUntil) || 0);
+            this.calLoading=false;
             this.renderCalendar();
         } finally {
             if (this._calLoadingSeq === seq) {

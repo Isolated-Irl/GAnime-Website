@@ -297,18 +297,19 @@ const AniList = {
         let partial = false;
         for (let page = 1; page <= 20; page++) {
             const data = await this._post(query, { page, perPage: 50, greater: startSec - 1, lesser: endSec });
-            const pageObj = (data && data.Page) || {};
-            const rows = pageObj.airingSchedules || [];
+            const pageObj=data&&data.Page;
+            if(!pageObj||!Array.isArray(pageObj.airingSchedules)||!pageObj.pageInfo)throw Error('Incomplete airing schedule');
+            const rows=pageObj.airingSchedules;
             const hasNext = !!(pageObj.pageInfo && pageObj.pageInfo.hasNextPage);
             rows.forEach(s => {
                 if (!s || !s.media || s.media.isAdult) return;
-                if ((s.media.genres || []).some(g => String(g).toLowerCase() === 'hentai')) return;
+                if ((s.media.genres || []).some(g => /^(hentai|ecchi)$/i.test(String(g)))) return;
                 const key = s.id != null ? 's' + s.id : (s.media.id + '|' + s.airingAt + '|' + s.episode);
                 if (seen.has(key)) return;
                 seen.add(key);
                 out.push({ scheduleId: s.id != null ? s.id : null, airingAt: s.airingAt, episode: s.episode, media: this.mapMedia(s.media) });
             });
-            if (!hasNext || rows.length < 50) break;
+            if (!hasNext) break;
             if (page === 20) partial = true;
         }
         return { rows: out, partial };

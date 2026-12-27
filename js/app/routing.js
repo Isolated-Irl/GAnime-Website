@@ -24,6 +24,8 @@ Object.assign(App, {
         this.tbClose();
         if(typeof GAnimePlus!=='undefined')GAnimePlus.closeRandomPicker(false);
         const prev = this.currentScreen;
+        if(prev==='screen-calendar'&&screenId!==prev)this._calScroll=window.scrollY||0;
+        const calReturn=screenId==='screen-calendar'&&prev==='screen-details'?this._calScroll||0:0;
         if(prev==='screen-library'&&screenId!==prev){this._libState().scroll=window.scrollY||0;this._libMenu=null;}
         const libReturn=screenId==='screen-library'?this._libState().scroll:0;
         if(prev==='screen-search'&&screenId!==prev)this.closeSearchSort?.();
@@ -56,7 +58,7 @@ Object.assign(App, {
             tab.classList.toggle('active', tab.dataset.screen === (screenId==='screen-seeall'?'screen-home':screenId));
         });
         if(screenId==='screen-seeall'&&this._seeAllEntry)this._observeSeeAllSentinel(this._seeAllKey,this._seeAllEntry._seeAllToken);
-        window.scrollTo(0,homeReturn?.y||(catalogReturn?this._seeAllScroll:0)||(searchReturn?this._searchScroll:0)||libReturn||0);
+        window.scrollTo(0,homeReturn?.y||(catalogReturn?this._seeAllScroll:0)||(searchReturn?this._searchScroll:0)||libReturn||calReturn||0);
         if(homeReturn){document.querySelectorAll('#screen-home .rail-row').forEach((el,i)=>{el.scrollLeft=homeReturn.rails[i]||0;});this._seeAllHomeScroll=null;this._returnScreen='screen-home';}
         this.persistRoute();
         this.syncHash();
