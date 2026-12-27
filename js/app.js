@@ -65,14 +65,13 @@ const App = {
         } catch (e) {}
         this.applyTheme();
         this.renderProfiles();
-        /* Splash (2026-10-24, reversed same day at his order):
-           first open of a tab plays it; refreshes in the same tab
-           skip it via sessionStorage. Logo click still replays
-           it (replaySplash clears the skip class). */
-        const splash = document.getElementById('splashScreen');
+        // Preserve fresh-tab versus refresh routing independently of animation.
+        let seen = false;
+        try {
+            seen = !!(sessionStorage.getItem('ganime_boot_seen') || sessionStorage.getItem('ganime_splash_played'));
+            sessionStorage.setItem('ganime_boot_seen', '1');
+        } catch (e) {}
         const proceed = async () => {
-            splash.classList.add('hidden');
-            splash.classList.remove('splash-fading');
             /* Wait for the boot sync (max 5s) so a pulled cloud
                profile list is in localStorage before we decide
                between picker and shell. Then re-render profiles. */
@@ -98,8 +97,7 @@ const App = {
                        stale route hide them behind create-first */
                 }
                 /* Landing rule (2026-10-26, refined same day):
-                   a FRESH tab landing (splash not yet played this
-                   tab) always goes to the profile picker page for
+                   a FRESH tab landing (first boot in this tab) always goes to the profile picker page for
                    a session (account or guest), never straight
                    into Home, no matter how many profiles there
                    are — and to the gate when there is no session.
@@ -107,8 +105,7 @@ const App = {
                    resumes where you were (Home stays Home, picker
                    stays picker), which is the 2026-10-24 resume
                    behaviour he saw yesterday inside a profile.
-                   `seen` is the sessionStorage splash flag, set
-                   below before proceed() ever runs. */
+                   `seen` records whether this tab has previously booted. */
                 if (!seen) { this.showProfilePicker(); return; }
                 if (savedScreen === 'profile-picker') { this.showProfilePicker(); return; }
                 const active = Storage.getActiveProfile();
@@ -122,23 +119,7 @@ const App = {
                 this.showGate();
             }
         };
-        let seen = false;
-        try { seen = !!sessionStorage.getItem('ganime_splash_played'); } catch (e) {}
-        /* P2: no forced 2.5s splash. Repeat visit in tab skips
-           (existing), reduced-motion skips, first visit gets a
-           ~600ms brand beat max then proceeds regardless of
-           boot-sync (proceed itself caps that wait). */
-        let reducedMotion = false;
-        try { reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
-        if (seen || reducedMotion) {
-            proceed();
-        } else {
-            try { sessionStorage.setItem('ganime_splash_played', '1'); } catch (e) {}
-            setTimeout(() => {
-                splash.classList.add('splash-fading');
-                setTimeout(proceed, 150);
-            }, 450);
-        }
+        proceed();
     },
 
     /* Multi-tab invalidation (Phase 5 item 14): another tab

@@ -83,36 +83,13 @@ Object.assign(App, {
         if (box) box.classList.remove('open');
     },
 
-    /* Top-bar logo click (his spec, 2026-10-24): play the FULL
-       splash animation, refresh Home, and stay there. (The logo
-       no longer opens the Profile page — that's the nav's
-       Profile tab.) */
+    /* Top-bar logo returns to Home and refreshes it. */
     logoHome() {
         this.tbClose();
         this.navigate('screen-home');
         window.scrollTo(0, 0);
         this.lastHomeFetch = 0;
         if (this.shellLaunched) this.loadLiveHome();
-        this.replaySplash();
-    },
-
-    replaySplash() {
-        const splash = document.getElementById('splashScreen');
-        if (!splash) return;
-        /* Restart the CSS animations by replacing the SVG node —
-           a fresh node replays every keyframe from zero. */
-        const svg = splash.querySelector('svg');
-        if (svg) { const clone = svg.cloneNode(true); svg.replaceWith(clone); }
-        document.documentElement.classList.remove('splash-skip');
-        splash.classList.remove('hidden', 'splash-fading');
-        clearTimeout(this._splashReplayTimer);
-        this._splashReplayTimer = setTimeout(() => {
-            splash.classList.add('splash-fading');
-            setTimeout(() => {
-                splash.classList.add('hidden');
-                splash.classList.remove('splash-fading');
-            }, 520);
-        }, 1950);
     },
 
     quickSwapProfile(id) {

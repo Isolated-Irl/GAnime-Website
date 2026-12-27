@@ -171,7 +171,7 @@ body.hero-card-mode .hero, body.hero-card-mode .details-hero { margin: 16px 16px
     -webkit-background-clip: text; background-clip: text; color: transparent;
 }
 /* Theme-synced logo gradient (2026-10-24): every logo surface
-   (splash, top bar, gates) shares these stop classes, so the
+   (top bar, gates) shares these stop classes, so the
    mark recolours the moment the accent preset changes. The
    stop-color attributes in the markup stay as the green
    fallback for anything that can't read CSS variables. */
@@ -216,47 +216,6 @@ body.hero-card-mode .hero, body.hero-card-mode .details-hero { margin: 16px 16px
 .tb-swap.open .tb-caret { transform: rotate(180deg); }
 .app-viewport { padding-top: 54px; }
 .settings-sidebar { top: 70px; }
-
-/* --- Splash logo ---
-   Blending fix (2026-10-24, approach checked against the
-   reference build's BootSplash): the logo file carries NO
-   background of its own — the splash paints the black-green
-   gradient full-screen and a soft emerald glow sits behind
-   the mark, so there are no rectangle edges to see. */
-.splash-screen {
-    background:
-        radial-gradient(ellipse 65% 48% at 50% 46%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%),
-        linear-gradient(160deg, color-mix(in srgb, var(--accent) 7%, #04070a), color-mix(in srgb, var(--accent) 18%, #04070a));
-    overflow: hidden;
-}
-.splash-screen::before {
-    content: ''; position: absolute; left: 50%; top: 46%;
-    width: 340px; height: 340px; transform: translate(-50%, -50%);
-    background: radial-gradient(circle, color-mix(in srgb, var(--accent) 28%, transparent), transparent 65%);
-    filter: blur(28px); border-radius: 50%;
-    animation: splashGlow 2.4s ease-in-out infinite;
-}
-@keyframes splashGlow { 0%, 100% { opacity: 0.65; } 50% { opacity: 1; } }
-.splash-logo { width: min(320px, 72vw); height: auto; display: block; position: relative; z-index: 1; }
-.splash-screen { transition: opacity 0.5s ease; }
-.splash-screen.splash-fading { opacity: 0; pointer-events: none; }
-/* Splash motion (2026-10-24): the mark DRAWS itself while it
-   folds G→A (one smooth cubic-bezier, no step jumps), slides
-   left, and the letters rise in staggered. ~1.75s total. */
-.splash-path {
-    stroke-dasharray: 959; stroke-dashoffset: 959;
-    animation: splashDraw 1s cubic-bezier(0.4, 0, 0.2, 1) 0.05s forwards;
-}
-@keyframes splashDraw { to { stroke-dashoffset: 0; } }
-.splash-fold {
-    transform-box: fill-box; transform-origin: center;
-    animation: splashFold 1s cubic-bezier(0.4, 0, 0.2, 1) 0.05s both;
-}
-@keyframes splashFold { from { transform: rotate(-90deg); } to { transform: rotate(0deg); } }
-.splash-slide { animation: splashSlide 0.55s cubic-bezier(0.4, 0, 0.2, 1) 0.85s both; }
-@keyframes splashSlide { from { transform: translateX(0); } to { transform: translateX(-240px); } }
-.splash-letter { opacity: 0; animation: splashLetter 0.35s ease-out forwards; }
-@keyframes splashLetter { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
 
 /* --- Settings SINGLES (Fix 7) + heading alignment (Fix 8c) --- */
 .settings-group { background: transparent; border: none; border-radius: 0; overflow: visible; }
