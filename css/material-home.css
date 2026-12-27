@@ -451,3 +451,45 @@ body.landscape-catalog[data-mh-grid="dense"] #screen-search{--mh-search-cols:3}
  body.landscape-catalog[data-mh-grid="dense"] #screen-search{--mh-search-cols:6}
 }
 @media(min-width:1440px){#screen-search{--mh-search-cols:7}body.landscape-catalog #screen-search{--mh-search-cols:6}}
+
+/* Responsive filter disclosure: insert immediately after the selected row. */
+#screen-search .search-toprow{width:100%;max-width:none}
+#screen-search .search-wrap{isolation:isolate}
+#screen-search .search-input{position:relative;z-index:0}
+#screen-search .mh-search-icon{position:absolute;z-index:2;left:16px;top:50%;transform:translateY(-50%);display:grid;place-items:center;width:22px;height:22px;color:var(--text-secondary);pointer-events:none}
+#screen-search .mh-search-icon svg{display:block;width:22px;height:22px;stroke:currentColor}
+#screen-search .search-clear{z-index:2}
+#screen-search .filter-row{grid-template-columns:repeat(2,minmax(0,1fr));align-items:end;overflow:visible;gap:12px;margin:14px 0;padding:0}
+#screen-search .filter-row .fctrl{min-width:0}
+#screen-search .fctrl-label{font-size:12px;line-height:1.3;font-weight:550;letter-spacing:0;text-transform:none;min-height:16px}
+#screen-search .fctrl .fctrl-btn{min-height:46px;background:var(--bg-elevated);border-color:#ffffff25;font-weight:550}
+#screen-search .mh-filter-summary{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#screen-search .fctrl .fctrl-chev{width:16px;height:16px;flex:none;color:var(--text-secondary)}
+#screen-search .fctrl .fctrl-btn.open{border-color:var(--accent);color:var(--accent-text)}
+#screen-search .fctrl-btn.open .fctrl-chev{transform:rotate(180deg)}
+#screen-search #filterPanels{grid-column:1/-1;order:var(--panel-order-phone);min-width:0;padding:12px;border:1px solid #ffffff25;border-radius:20px;background:var(--bg-elevated)}
+#screen-search .mh-filter-panel-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
+#screen-search .mh-filter-panel-head h2{font-size:13px;font-weight:600;line-height:1.3;color:var(--text-secondary)}
+#screen-search .mh-filter-done{min-height:36px;padding:6px 13px;border:0;border-radius:99px;background:transparent;color:var(--accent-text);font:inherit;font-size:13px;cursor:pointer}
+#screen-search #filterPanels .fpanel{padding:0;margin:0;background:transparent!important;border:0;border-radius:0;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;max-height:min(38dvh,340px);overflow-y:auto;overscroll-behavior:contain}
+#screen-search #filterPanels .fopt-list{display:flex;flex-wrap:wrap;flex-direction:row;max-height:none;overflow:visible;gap:7px}
+#screen-search #filterPanels .fopt,#screen-search #filterPanels .fchip{border:1px solid #ffffff20;border-radius:99px;min-height:38px;padding:8px 14px;background:#ffffff09;color:var(--text-primary);font-size:13px;font-weight:550;cursor:pointer}
+#screen-search #filterPanels .fopt.on,#screen-search #filterPanels .fchip.on{background:var(--accent);color:var(--on-accent);border-color:transparent}
+#screen-search #filterPanels .tag-filter-input{position:sticky;top:0;z-index:2;background:var(--bg-elevated);margin-bottom:12px;border-radius:99px}
+#screen-search:has(#filterPanels) .mh-search-empty{display:none}
+@supports ((backdrop-filter:blur(24px)) or (-webkit-backdrop-filter:blur(24px))){
+ body:not(.glass-off) #screen-search :is(.fctrl .fctrl-btn,#filterPanels){background:rgba(35,31,46,.68);backdrop-filter:blur(24px) saturate(130%);-webkit-backdrop-filter:blur(24px) saturate(130%)}
+ body.glass-dark #screen-search :is(.fctrl .fctrl-btn,#filterPanels){background:rgba(14,14,18,.88)}
+ body.glass-vivid #screen-search :is(.fctrl .fctrl-btn,#filterPanels){background:rgba(35,31,46,.54)}
+}
+@media(min-width:768px){
+ #screen-search .filter-row{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+ #screen-search #filterPanels{order:var(--panel-order-tablet)}
+ #screen-search .fctrl-label{font-size:13px}
+ #screen-search .fctrl .fctrl-btn{min-height:48px}
+ #screen-search #filterPanels{padding:14px}
+}
+@media(min-width:1200px){
+ #screen-search .filter-row{grid-template-columns:repeat(7,minmax(0,1fr))}
+ #screen-search #filterPanels{order:var(--panel-order-desktop)}
+}

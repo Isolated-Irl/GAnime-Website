@@ -71,17 +71,22 @@ Object.assign(App, {
         const sum = (arr, label) => arr.length ? `${label}: ${this.esc(arr[0])}${arr.length > 1 ? ' +' + (arr.length - 1) : ''}` : 'Any';
         const filterCount=s.genres.length+s.tags.length+['year','season','format','status','country'].filter(k=>s[k]).length;
         const pick = (pairs, v) => { const hit = pairs.find(p => p[0] === v); return hit ? hit[1] : 'Any'; };
+        const filterKeys=['genres','tags','year','season','format','status','country'];
+        const filterLabels=['Genres','Tags','Year','Season','Format','Airing status','Country of origin'];
+        const panelIndex=filterKeys.indexOf(s.panel);
+        const orderFor=cols=>(Math.floor(panelIndex/cols)+1)*cols*10-1;
+        const panel=s.filtersOpen&&panelIndex>=0?`<section id="filterPanels" data-filter-panel="${s.panel}" aria-label="Choose ${filterLabels[panelIndex]}" style="--panel-order-phone:${orderFor(2)};--panel-order-tablet:${orderFor(4)};--panel-order-desktop:${orderFor(7)}"><div class="mh-filter-panel-head"><h2>Choose ${filterLabels[panelIndex].toLowerCase()}</h2><button type="button" class="mh-filter-done" onclick="App.togglePanel('${s.panel}')">Done</button></div>${this.filterPanelHTML(s.panel)}</section>`:'';
         const ctrl = (name, label, summary) => `
-            <div class="fctrl">
+            <div class="fctrl" style="order:${filterKeys.indexOf(name)*10}">
                 <div class="fctrl-label">${label}</div>
-                <button class="fctrl-btn ${s.panel === name ? 'open' : ''}" aria-expanded="${s.panel===name}" onclick="App.togglePanel('${name}')">${summary} <span class="fctrl-chev">▾</span></button>
+                <button type="button" class="fctrl-btn ${s.panel === name ? 'open' : ''}" data-filter-key="${name}" aria-expanded="${s.panel===name}" ${s.panel===name?'aria-controls="filterPanels"':''} onclick="App.togglePanel('${name}')"><span class="mh-filter-summary">${summary}</span><svg class="fctrl-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
             </div>`;
         const slidersIcon = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2.2" fill="var(--bg-card)"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2.2" fill="var(--bg-card)"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="11" cy="18" r="2.2" fill="var(--bg-card)"/></svg>`;
         return `
             <h1 class="mh-search-heading">Search</h1>
             <div class="search-toprow">
                 <div class="search-wrap">
-                    <span class="search-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></span>
+                    <span class="mh-search-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></span>
                     <input type="search" id="ganimeSearchInput" class="app-input search-input" placeholder="Search anime…" aria-label="Search anime" enterkeyhint="search" autocomplete="off"
                         value="${this.esc(val ?? s.q)}" oninput="if(!event.isComposing)App.onSearchInput(this.value)" oncompositionend="App.onSearchInput(this.value)" onkeydown="if(event.key==='Enter'&&!event.isComposing){event.preventDefault();App.submitSearch(this.value)}">
                     <button class="search-clear ${s.q ? '' : 'hidden'}" id="searchClearBtn" aria-label="Clear search" onclick="App.clearSearch()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
@@ -95,48 +100,54 @@ Object.assign(App, {
                 ${ctrl('season', 'Season', pick(this.SEASONS, s.season))}
                 ${ctrl('format', 'Format', pick(this.FORMATS, s.format))}
                 ${ctrl('status', 'Airing Status', pick(this.STATUSES, s.status))}
-                ${ctrl('country', 'Country of Origin', pick(this.COUNTRIES, s.country))}
+                ${ctrl('country', 'Country of origin', pick(this.COUNTRIES, s.country))}
+                ${panel}
             </div>` : ''}
-            <div id="filterPanels">${s.panel ? this.filterPanelHTML(s.panel) : ''}</div>
             <div id="activeChips">${this.activeChipsHTML()}</div>`;
     },
 
-    togglePanel(name) {
-        this.searchState.panel = this.searchState.panel === name ? null : name;
-        if (this.searchState.panel === 'tags' && !this.tagList.length) this.loadSearchTags();
-        const bar = document.getElementById('searchBar');
-        if (bar) {
-            const input = document.getElementById('ganimeSearchInput');
-            const val = input ? input.value : this.searchState.q;
-            bar.innerHTML = this.renderSearchBarHTML(val);
-            const ni = document.getElementById('ganimeSearchInput');
-            if (ni && document.activeElement !== ni && this._searchHadFocus) { ni.focus(); ni.setSelectionRange(ni.value.length, ni.value.length); }
+    _replaceSearchBar({focusKey=null,keepPanelScroll=false}={}){
+        const bar=document.getElementById('searchBar');
+        if(!bar)return;
+        const input=document.getElementById('ganimeSearchInput'),active=document.activeElement;
+        const fieldFocused=active===input,tagFocused=active?.classList.contains('tag-filter-input');
+        const start=active?.selectionStart,end=active?.selectionEnd;
+        const scroll=keepPanelScroll?(bar.querySelector('#filterPanels .fpanel')?.scrollTop||0):0;
+        const focusedTag=active?.dataset?.tag;
+        bar.innerHTML=this.renderSearchBarHTML(input?.value??this.searchState.q);
+        const newPanel=bar.querySelector('#filterPanels .fpanel');
+        if(newPanel)newPanel.scrollTop=scroll;
+        let target=null;
+        if(focusKey)target=[...bar.querySelectorAll('[data-filter-key]')].find(el=>el.dataset.filterKey===focusKey);
+        else if(fieldFocused)target=document.getElementById('ganimeSearchInput');
+        else if(tagFocused)target=bar.querySelector('.tag-filter-input');
+        else if(focusedTag)target=[...bar.querySelectorAll('.fchip')].find(el=>el.dataset.tag===focusedTag);
+        if(target){
+            target.focus({preventScroll:true});
+            if((fieldFocused||tagFocused)&&typeof start==='number'&&target.setSelectionRange)try{target.setSelectionRange(start,end);}catch(e){}
         }
     },
-
-    /* Search-bar rebuild: show/hide the whole filter row below the
-       big search bar. Closing the row also closes any open
-       dropdown panel, so no orphan panel renders without its row. */
-    toggleFilters() {
-        const s = this.searchState;
-        s.filtersOpen = !s.filtersOpen;
-        if (!s.filtersOpen) s.panel = null;
-        const bar = document.getElementById('searchBar');
-        if (bar) {
-            const input = document.getElementById('ganimeSearchInput');
-            const val = input ? input.value : s.q;
-            bar.innerHTML = this.renderSearchBarHTML(val);
-            const ni = document.getElementById('ganimeSearchInput');
-            if (ni && document.activeElement !== ni && this._searchHadFocus) { ni.focus(); ni.setSelectionRange(ni.value.length, ni.value.length); }
-        }
+    togglePanel(name){
+        if(!this.searchState.filtersOpen)return;
+        const opening=this.searchState.panel!==name;
+        this.searchState.panel=opening?name:null;
+        this._replaceSearchBar({focusKey:name});
+        if(opening&&name==='tags'&&!this.tagList.length)this.loadSearchTags();
+    },
+    toggleFilters(){
+        const s=this.searchState;
+        s.filtersOpen=!s.filtersOpen;
+        if(!s.filtersOpen)s.panel=null;
+        this._replaceSearchBar();
+        document.querySelector('#searchBar .fctrl-sliders')?.focus({preventScroll:true});
     },
 
     async loadSearchTags() {
         if (this._tagLoadState === 'loading') return;
         this._tagLoadState = 'loading';
-        this.refreshFilterBar(false);
+        this._replaceSearchBar({keepPanelScroll:true});
         try{this.tagList=(await AniList.tags()).filter(t=>typeof t==='string');this._tagLoadState=this.tagList.length?'ready':'error';}catch(e){this.tagList=[];this._tagLoadState='error';}
-        if (this.searchState.panel === 'tags') this.refreshFilterBar(false);
+        if(this.searchState.panel==='tags')this._replaceSearchBar({keepPanelScroll:true});
     },
 
     filterPanelHTML(name) {
@@ -237,21 +248,14 @@ Object.assign(App, {
         const arr = kind === 'genres' ? this.searchState.genres : this.searchState.tags;
         const i = arr.indexOf(value);
         if (i >= 0) arr.splice(i, 1); else arr.push(value);
-        // refresh chip states + bar summaries without losing panel/input
-        const bar = document.getElementById('searchBar');
-        const input = document.getElementById('ganimeSearchInput');
-        const hadFocus = document.activeElement && document.activeElement.id === 'ganimeSearchInput';
-        if (bar) bar.innerHTML = this.renderSearchBarHTML(input ? input.value : this.searchState.q);
-        if (hadFocus) { const ni = document.getElementById('ganimeSearchInput'); if (ni) { ni.focus(); ni.setSelectionRange(ni.value.length, ni.value.length); } }
+        this._replaceSearchBar({keepPanelScroll:true});
         this.applyFilters();
     },
 
     setSingleFilter(key, value) {
         this.searchState[key] = value;
         this.searchState.panel=null;
-        const bar = document.getElementById('searchBar');
-        const input = document.getElementById('ganimeSearchInput');
-        if (bar) bar.innerHTML = this.renderSearchBarHTML(input ? input.value : this.searchState.q);
+        this._replaceSearchBar({focusKey:key});
         this.applyFilters();
     },
 
