@@ -642,6 +642,14 @@ input[type="range"].setting-range { flex: 1; max-width: 300px; accent-color: var
 .cal2-title { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cal2-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
 .cal2-chevron { color: var(--text-muted); font-size: 20px; font-weight: 700; }
+.cal2-aired { opacity: 0.55; }
+.cal2-pill { flex: none; font-size: 11px; font-weight: 800; padding: 4px 9px; border-radius: var(--radius-pill, 999px); background: var(--focus-bg); color: var(--accent); white-space: nowrap; }
+.cal2-pill-aired { background: var(--bg-elevated); color: var(--text-muted); }
+.cal2-pill-airing { background: var(--accent); color: var(--on-accent); }
+.cal2-filters { display: flex; gap: 8px; margin-top: 14px; }
+.cal2-filter { padding: 6px 14px; border-radius: var(--radius-pill, 999px); border: 1px solid var(--border-medium); background: var(--bg-card); color: var(--text-primary); font-size: 12px; font-weight: 700; cursor: pointer; }
+.cal2-filter.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.cal2-refresh { margin-left: auto; }
 @media (max-width: 640px) {
     .cal2-day-count { display: none; }
     .fctrl { min-width: 46%; }

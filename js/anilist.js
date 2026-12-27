@@ -26,10 +26,11 @@ const AniList = {
        per-host circuit breaker, timeouts, and safe retry for
        READS ONLY. Mutations are never auto-retried: a 429/5xx
        may already have applied server-side. */
-    _gw: { chain: Promise.resolve(), lastStart: 0, blockedUntil: 0, inflight: new Map(), failures: 0, breakerUntil: 0, spacingMs: 700, timeoutMs: 12000, maxBlockMs: 30000, breakerThreshold: 3, breakerMs: 30000 },
+    _gw: { chain: Promise.resolve(), lastStart: 0, blockedUntil: 0, inflight: new Map(), failures: 0, breakerUntil: 0, spacingMs: 700, timeoutMs: 12000, maxBlockMs: 300000, breakerThreshold: 3, breakerMs: 30000 },
     _gwSleep(ms) { return new Promise(r => setTimeout(r, ms)); },
     _gwIsMutation(query) { return /^\s*mutation\b/.test(String(query || '')); },
     _gwIsSearch(query) { return /\bsearch\s*:/.test(String(query || '')); },
+    _gwIsCalendar(query) { return /airingSchedules/.test(String(query || '')); },
     async _gwWaitTurn(spaced) {
         const gw = this._gw;
         const turn = gw.chain.then(async () => {
@@ -50,7 +51,7 @@ const AniList = {
     },
     async _gateway(query, variables, accessToken, opts) {
         const mutation = this._gwIsMutation(query);
-        const spaced = mutation || this._gwIsSearch(query);
+        const spaced = mutation || this._gwIsSearch(query) || this._gwIsCalendar(query);
         const sleep = (opts && opts.sleep) || (ms => this._gwSleep(ms));
         const key = mutation ? null : JSON.stringify([query, variables || {}, accessToken || '']);
         if (key && this._gw.inflight.has(key)) return this._gw.inflight.get(key);
@@ -75,7 +76,7 @@ const AniList = {
                     const ra = parseInt(res.headers && res.headers.get ? (res.headers.get('Retry-After') || '') : '', 10);
                     const blockMs = Math.min(Math.max(isNaN(ra) ? 2000 : ra * 1000, 0), this._gw.maxBlockMs);
                     this._gw.blockedUntil = Date.now() + blockMs;
-                    const err = new Error('AniList 429'); err.status = 429; err._retryMs = blockMs; lastErr = err;
+                    const err = new Error('AniList 429'); err.status = 429; err._retryMs = blockMs; err.retryAfterMs = blockMs; err.blockedUntil = this._gw.blockedUntil; lastErr = err;
                     if (attempt + 1 < maxAttempts) continue;
                     throw err;
                 }
@@ -202,7 +203,7 @@ const AniList = {
                every tile was pure bandwidth); the extraLarge
                variant rides as posterXL for the one-at-a-time big
                displays (mobile hero art, Details fallbacks). */
-            poster: (m.coverImage && (m.coverImage.large || m.coverImage.extraLarge)) || '',
+            poster: (m.coverImage && (m.coverImage.large || m.coverImage.extraLarge || m.coverImage.medium)) || '',
             posterXL: (m.coverImage && (m.coverImage.extraLarge || m.coverImage.large)) || '',
             cover: m.bannerImage || (m.coverImage && m.coverImage.extraLarge) || '',
             synopsis: this._cleanDesc(m.description),
@@ -265,33 +266,52 @@ const AniList = {
         return this._page('status: RELEASING, sort: POPULARITY_DESC', null, perPage || 50);
     },
 
-    /* Week-window schedules (calendar rebuild 2026-10-28): every
-       episode airing inside [startSec, endSec), TIME-sorted,
-       paged in 50s until a short page (cap 20 pages = 1000 rows).
-       This is what a calendar needs — the old airing() top-50
-       popular list left most days empty (Nov 4 held zero of the
-       top 50, and days past the next-episode horizon were empty
-       by construction). Media carries isAdult so the caller can
-       drop adult titles (airingSchedules has no isAdult filter). */
+    /* Slim calendar fields: rows need title/poster/format only.
+       Full FIELDS (description/trailer/banner/studios) per row
+       wasted AniList complexity budget. Thin seed still opens
+       Details, which enriches via ensureTitle (stale-thin). */
+    CAL_FIELDS: `
+        id idMal
+        title { english romaji }
+        episodes format status
+        coverImage { medium large }
+        genres isAdult
+        nextAiringEpisode { episode airingAt }
+    `,
+
+    /* Week-window schedules: TIME-sorted, paged 50s, cap 20
+       pages. Deduped by schedule id (fallback anime+time+ep),
+       adult + Hentai-genre dropped, hasNextPage tracked so a
+       truncated week is labelled partial, never silently wrong. */
     async weekSchedules(startSec, endSec) {
         const query = `query ($page: Int, $perPage: Int, $greater: Int, $lesser: Int) {
             Page(page: $page, perPage: $perPage) {
+                pageInfo { hasNextPage }
                 airingSchedules(airingAt_greater: $greater, airingAt_lesser: $lesser, sort: TIME) {
-                    airingAt episode media { ${this.FIELDS} isAdult }
+                    id airingAt episode media { ${this.CAL_FIELDS} }
                 }
             }
         }`;
         const out = [];
+        const seen = new Set();
+        let partial = false;
         for (let page = 1; page <= 20; page++) {
             const data = await this._post(query, { page, perPage: 50, greater: startSec - 1, lesser: endSec });
-            const rows = (data && data.Page && data.Page.airingSchedules) || [];
+            const pageObj = (data && data.Page) || {};
+            const rows = pageObj.airingSchedules || [];
+            const hasNext = !!(pageObj.pageInfo && pageObj.pageInfo.hasNextPage);
             rows.forEach(s => {
                 if (!s || !s.media || s.media.isAdult) return;
-                out.push({ airingAt: s.airingAt, episode: s.episode, media: this.mapMedia(s.media) });
+                if ((s.media.genres || []).some(g => String(g).toLowerCase() === 'hentai')) return;
+                const key = s.id != null ? 's' + s.id : (s.media.id + '|' + s.airingAt + '|' + s.episode);
+                if (seen.has(key)) return;
+                seen.add(key);
+                out.push({ scheduleId: s.id != null ? s.id : null, airingAt: s.airingAt, episode: s.episode, media: this.mapMedia(s.media) });
             });
-            if (rows.length < 50) break;
+            if (!hasNext || rows.length < 50) break;
+            if (page === 20) partial = true;
         }
-        return out;
+        return { rows: out, partial };
     },
 
     /* Current / next season helpers (AniList season rules). */
