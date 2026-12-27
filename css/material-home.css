@@ -742,3 +742,15 @@ body:has(#screen-calendar.active-screen) #topBar{display:none!important}
  #screen-calendar .mh-cal-heading h1{min-width:0}
 }
 @media(max-width:360px){#screen-calendar .mh-cal-mobile-date{max-width:126px}#screen-calendar .mh-cal-mobile-date input{padding-inline:6px;font-size:11px}#screen-calendar .mh-cal-heading{gap:6px}}
+
+/* Tablet: the header and date panel remain outside the agenda scroll area.
+   Leave space for the shared floating dock instead of scrolling cards behind it. */
+@media(min-width:768px) and (min-height:440px){
+ #screen-calendar .screen-pad{box-sizing:border-box;height:calc(100dvh - 110px - env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;padding-bottom:0}
+ #appViewport.nav-top-pad #screen-calendar .screen-pad{height:calc(100dvh - 122px - env(safe-area-inset-top,0px))}
+ #screen-calendar #calendarRoot{display:flex;flex-direction:column;flex:1;min-height:0}
+ #screen-calendar .mh-cal-heading{flex:none}
+ #screen-calendar .mh-cal-layout{flex:1;min-height:0;align-items:stretch;overflow:hidden}
+ #screen-calendar .mh-cal-sidebar,#appViewport.nav-top-pad #screen-calendar .mh-cal-sidebar{position:static;min-height:0;overflow-y:auto;overscroll-behavior-y:contain}
+ #screen-calendar .mh-cal-agenda{min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;scrollbar-width:thin;padding-bottom:12px}
+}
