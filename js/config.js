@@ -74,7 +74,23 @@ const Config = {
         { name: 'Monk',  emoji: '🐵', bg: '#a1887f' },
         { name: 'Uni',   emoji: '🦄', bg: '#f06292' },
         { name: 'Drago', emoji: '🐲', bg: '#7986cb' },
-        { name: 'Alien', emoji: '👽', bg: '#aed581' }
+        { name: 'Alien', emoji: '👽', bg: '#aed581' },
+        {"name":"Koala","emoji":"🐨","bg":"#b7c4d8","category":"Animals"},
+        {"name":"Penguin","emoji":"🐧","bg":"#9ec7e6","category":"Animals"},
+        {"name":"Tiger","emoji":"🐯","bg":"#f6be78","category":"Animals"},
+        {"name":"Otter","emoji":"🦦","bg":"#b6a093","category":"Animals"},
+        {"name":"Wolf","emoji":"🐺","bg":"#a8afc6","category":"Animals"},
+        {"name":"Deer","emoji":"🦌","bg":"#dfb699","category":"Animals"},
+        {"name":"Wizard","emoji":"🧙","bg":"#b5a3eb","category":"Fantasy"},
+        {"name":"Crystal","emoji":"🔮","bg":"#c4a1e6","category":"Fantasy"},
+        {"name":"Star","emoji":"🌟","bg":"#f3d589","category":"Icons"},
+        {"name":"Moon","emoji":"🌙","bg":"#a9b7eb","category":"Icons"},
+        {"name":"Sakura","emoji":"🌸","bg":"#f8b8cb","category":"Icons"},
+        {"name":"Comet","emoji":"☄️","bg":"#94b9df","category":"Icons"},
+        {"name":"Flame","emoji":"🔥","bg":"#ef9b80","category":"Icons"},
+        {"name":"Cloud","emoji":"☁️","bg":"#9dcbd8","category":"Icons"},
+        {"name":"Rocket","emoji":"🚀","bg":"#b3b6e2","category":"Icons"},
+        {"name":"Sparkle","emoji":"✨","bg":"#d5c2a2","category":"Icons"}
     ],
 
     // SAMPLE catalog for Home / Details (Stage 4). Placeholder meta + gradient
