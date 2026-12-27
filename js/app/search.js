@@ -87,7 +87,7 @@ Object.assign(App, {
             <div class="search-toprow">
                 <div class="search-wrap">
                     <span class="mh-search-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></span>
-                    <input type="search" id="ganimeSearchInput" class="app-input search-input" placeholder="Search anime…" aria-label="Search anime" enterkeyhint="search" autocomplete="off"
+                    <input type="text" inputmode="search" id="ganimeSearchInput" class="app-input search-input" placeholder="Search anime…" aria-label="Search anime" enterkeyhint="search" autocomplete="off"
                         value="${this.esc(val ?? s.q)}" oninput="if(!event.isComposing)App.onSearchInput(this.value)" oncompositionend="App.onSearchInput(this.value)" onkeydown="if(event.key==='Enter'&&!event.isComposing){event.preventDefault();App.submitSearch(this.value)}">
                     <button class="search-clear ${s.q ? '' : 'hidden'}" id="searchClearBtn" aria-label="Clear search" onclick="App.clearSearch()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
                 </div>
@@ -218,6 +218,7 @@ Object.assign(App, {
     },
 
     applyFilters(immediate=false) {
+        this.closeSearchSort();
         const wrap = document.getElementById('activeChips');
         if (wrap) wrap.innerHTML = this.activeChipsHTML();
         this._browseReqId = (this._browseReqId || 0) + 1;
@@ -260,6 +261,7 @@ Object.assign(App, {
     },
 
     clearAllFilters() {
+        this._searchOriginalOnly=null;
         const q = '';
         this.searchState = Object.assign(this.defaultSearchState(), { view: this.searchState.view });
         const bar = document.getElementById('searchBar');
@@ -268,6 +270,7 @@ Object.assign(App, {
     },
 
     onSearchInput(value) {
+        if(value!==this.searchState.q)this._searchOriginalOnly=null;
         this.searchState.q = value;
         const clearBtn = document.getElementById('searchClearBtn');
         if (clearBtn) clearBtn.classList.toggle('hidden', !value);
@@ -282,6 +285,7 @@ Object.assign(App, {
     },
 
     clearSearch() {
+        this._searchOriginalOnly=null;
         this.searchState.q = '';
         const input = document.getElementById('ganimeSearchInput');
         if (input) input.value = '';
@@ -299,12 +303,13 @@ Object.assign(App, {
         const results = document.getElementById('searchResults');
         if (!results) return;
         if (this.isFiltering()) return;
-        this.lastResults=[];this.lastFuzzy=[];this._browseFilters=null;this._browseFull=false;this._browseTotal=null;
+        this.lastResults=[];this.lastFuzzy=[];this._browseFilters=null;this._browseFull=false;this._browseTotal=null;this._searchCorrection=null;
         results.innerHTML='<div class="mh-search-empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><h2>Find your next anime</h2><p>Search by title or use filters to explore.</p></div>';
         return true;
     },
 
     setSort(value) {
+        this.closeSearchSort();
         this.searchState.sort = value;
         if(this.isFiltering())this.runBrowse();
     },
@@ -327,37 +332,67 @@ Object.assign(App, {
             </div>`;
     },
 
-    renderResultsOnly() {
-        const results = document.getElementById('searchResults');
-        if (!results) return;
+    renderResultsOnly(){
+        const results=document.getElementById('searchResults');
+        if(!results)return;
+        this.closeSearchSort();
         if(!this.isFiltering()){this.renderSearchSections();return;}
-        const items = this.lastResults || [];
-        if (!items.length && !this.lastFuzzy?.length) {
-            results.innerHTML = this.resultsToolbarHTML(0) + '<p class="text-secondary">No anime found. Try loosening the filters or check the spelling.</p>';
-            return;
-        }
-        const body = this.searchState.view === 'list'
-            ? `<div class="cal2-rows">${items.map(t => this.resultRowHTML(t)).join('')}</div>`
-            : `<div class="search-grid">${items.map(t => this.posterCardHTML(t)).join('')}</div>`;
-        results.innerHTML = this.resultsToolbarHTML(items.length) + body + (this.lastFuzzy && this.lastFuzzy.length ? `
-            <div class="section-label" style="margin-top:20px">Related title matches</div>
-            <div class="search-grid">${this.lastFuzzy.map(t => this.posterCardHTML(t)).join('')}</div>` : '');
+        const items=this.lastResults||[],related=this.lastFuzzy||[];
+        const render=list=>this.searchState.view==='list'
+            ?`<div class="cal2-rows">${list.map(t=>this.resultRowHTML(t)).join('')}</div>`
+            :`<div class="search-grid">${list.map(t=>this.posterCardHTML(t)).join('')}</div>`;
+        const correction=this._searchCorrection;
+        const note=correction?`<div class="mh-search-correction" role="status"><span>Showing results for <strong>${this.esc(correction.corrected)}</strong></span><button type="button" onclick="App.searchOriginalSpelling()">Search instead for ${this.esc(correction.original)}</button></div>`:'';
+        results.innerHTML=note+this.resultsToolbarHTML(items.length)+(items.length?render(items):'')+
+            (related.length?`<h2 class="mh-related-heading">Related title matches</h2>${render(related)}`:'')+
+            (!items.length&&!related.length?'<p class="mh-search-state">No anime found. Try a different spelling or loosen the filters.</p>':'');
         this._appendLoadMore();
     },
 
-    resultsToolbarHTML(count) {
-        const s = this.searchState;
-        return `
-            <div class="results-toolbar">
-                <div class="section-label" style="margin:0">${count} loaded${Number.isFinite(this._browseTotal)?` · ${this._browseTotal.toLocaleString()} total`:''}</div>
-                <div class="results-tools">
-                    <select class="app-input sort-select" aria-label="Sort results" onchange="App.setSort(this.value)">
-                        ${[['AUTO',s.q.trim().length>=2?'Relevance':'Popularity (default)'],...this.SORTS].map(p => `<option value="${p[0]}" ${s.sort === p[0] ? 'selected' : ''}>${p[1]}</option>`).join('')}
-                    </select>
-                    <button class="view-toggle ${s.view === 'grid' ? 'on' : ''}" onclick="App.setView('grid')" title="Grid view" aria-label="Grid view" aria-pressed="${s.view==='grid'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg></button>
-                    <button class="view-toggle ${s.view === 'list' ? 'on' : ''}" onclick="App.setView('list')" title="List view" aria-label="List view" aria-pressed="${s.view==='list'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 6h2m4 0h8M5 12h2m4 0h8M5 18h2m4 0h8"/></svg></button>
+    searchSortOptions(){
+        const q=this.searchState.q.trim().length>=2;
+        return [['AUTO',q?'Relevance':'Popularity'],...this.SORTS.filter(([key])=>q||key!=='POPULARITY_DESC')];
+    },
+    closeSearchSort(restoreFocus=false){
+        const menu=document.getElementById('mhSearchSortMenu'),trigger=document.getElementById('mhSearchSortButton');
+        if(menu)menu.hidden=true;
+        trigger?.setAttribute('aria-expanded','false');
+        if(this._searchSortOutside){document.removeEventListener('click',this._searchSortOutside);this._searchSortOutside=null;}
+        if(this._searchSortKey){document.removeEventListener('keydown',this._searchSortKey,true);this._searchSortKey=null;}
+        if(restoreFocus)trigger?.focus({preventScroll:true});
+    },
+    toggleSearchSort(event){
+        event?.stopPropagation();
+        const menu=document.getElementById('mhSearchSortMenu'),trigger=document.getElementById('mhSearchSortButton');
+        if(!menu||!trigger)return;
+        if(!menu.hidden){this.closeSearchSort(true);return;}
+        menu.hidden=false;trigger.setAttribute('aria-expanded','true');
+        this._searchSortOutside=e=>{if(!menu.parentElement.contains(e.target))this.closeSearchSort();};
+        this._searchSortKey=e=>{
+            if(e.key==='Escape'){e.preventDefault();e.stopPropagation();this.closeSearchSort(true);return;}
+            const options=[...menu.querySelectorAll('button')],i=options.indexOf(document.activeElement);
+            if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();options[(i+(e.key==='ArrowDown'?1:options.length-1)+options.length)%options.length]?.focus();}
+        };
+        document.addEventListener('click',this._searchSortOutside);
+        document.addEventListener('keydown',this._searchSortKey,true);
+        menu.querySelector('[aria-checked="true"]')?.focus({preventScroll:true});
+    },
+
+    resultsToolbarHTML(count){
+        const s=this.searchState,options=this.searchSortOptions();
+        const selected=(!s.q.trim()&&s.sort==='POPULARITY_DESC')?'AUTO':s.sort||'AUTO';
+        const label=options.find(p=>p[0]===selected)?.[1]||options[0][1];
+        const countText=count===0?'No exact matches':count+' loaded'+(Number.isFinite(this._browseTotal)?' · '+this._browseTotal.toLocaleString()+' total':'');
+        return `<div class="results-toolbar">
+            <div class="section-label" style="margin:0">${countText}</div>
+            <div class="results-tools">
+                <div class="mh-search-sort">
+                    <button type="button" id="mhSearchSortButton" class="mh-sort-trigger" aria-expanded="false" aria-controls="mhSearchSortMenu" onclick="App.toggleSearchSort(event)"><span>${this.esc(label)}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+                    <div id="mhSearchSortMenu" role="group" aria-label="Sort results" hidden>${options.map(([key,name])=>`<button type="button" role="radio" aria-checked="${key===selected}" onclick="App.setSort('${key}')"><span>${this.esc(name)}</span>${key===selected?'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"/></svg>':''}</button>`).join('')}</div>
                 </div>
-            </div>`;
+                <button class="view-toggle ${s.view==='grid'?'on':''}" onclick="App.setView('grid')" aria-label="Grid view" aria-pressed="${s.view==='grid'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg></button>
+                <button class="view-toggle ${s.view==='list'?'on':''}" onclick="App.setView('list')" aria-label="List view" aria-pressed="${s.view==='list'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 6h2m4 0h8M5 12h2m4 0h8M5 18h2m4 0h8"/></svg></button>
+            </div></div>`;
     },
 
     /* Fuzzy helpers — misspelled queries still find their anime. */
@@ -425,39 +460,85 @@ Object.assign(App, {
         return value;
     },
 
+    _suggestSearchCorrection(query){
+        const n=this._searchNorm(query);
+        if(n.length<4||n.length>80)return null;
+        const words=n.split(' '),scores=new Map();
+        for(const t of Object.values(this.titleCache||{})){
+            if(!t||t.isAdult||(t.genres||[]).some(g=>/^(hentai|ecchi)$/i.test(g)))continue;
+            for(const title of [t.title,t.titleRomaji]){
+                const tokens=this._searchNorm(title).split(' ');
+                for(let i=0;i<=tokens.length-words.length;i++){
+                    const candidate=tokens.slice(i,i+words.length).join(' ');
+                    if(!candidate||candidate===n||Math.abs(candidate.length-n.length)>2)continue;
+                    if(words.some((w,j)=>/\d/.test(w)&&w!==tokens[i+j]))continue;
+                    let distance=this._lev(n,candidate);
+                    if(distance===2)for(let k=0;k<n.length-1;k++){
+                        if(n.slice(0,k)+n[k+1]+n[k]+n.slice(k+2)===candidate){distance=1;break;}
+                    }
+                    if(distance<1||distance>(n.length>=9?2:1)||distance/n.length>.25)continue;
+                    const score=1-distance/Math.max(n.length,candidate.length);
+                    if(score>(scores.get(candidate)||0))scores.set(candidate,score);
+                }
+            }
+        }
+        const ranked=[...scores.entries()].sort((a,b)=>b[1]-a[1]);
+        if(!ranked.length||ranked[0][1]<.75||(ranked[1]&&ranked[0][1]-ranked[1][1]<.045))return null;
+        return ranked[0][0];
+    },
+
+    searchOriginalSpelling(){
+        this._searchOriginalOnly=this._searchNorm(this.searchState.q);
+        this.runBrowse();
+    },
+
     async runBrowse(){
         const results=document.getElementById('searchResults');
         if(!results||!this.searchState)return;
+        this.closeSearchSort();
         if(!this.isFiltering()){this.renderSearchSections();return;}
         const reqId=(this._browseReqId=(this._browseReqId||0)+1);
         clearTimeout(this.searchTimer);
-        this._browseFull=false;this._browseTotal=null;this._browseFilters=null;this.lastFuzzy=[];this.lastResults=[];
+        this._browseFull=false;this._browseTotal=null;this._browseFilters=null;this.lastFuzzy=[];this.lastResults=[];this._searchCorrection=null;
         results.innerHTML='<div class="mh-search-state" role="status">Searching AniList…</div>';
         const filters=this._searchFilters();
         try{
-            const page=await this._cachedBrowse(filters);
+            let page=await this._cachedBrowse(filters),effective=filters;
             if(reqId!==this._browseReqId)return;
-            const found=page.items;
-            this.cacheTitles(found);
+            this.cacheTitles(page.items);
             let related=[];
+            const originalOnly=this._searchOriginalOnly===this._searchNorm(filters.q);
             const metadata=filters.genres.length||filters.tags.length||filters.year||filters.season||filters.format||filters.status||filters.country;
-            if(filters.q&&!metadata&&found.length<5){
-                related=this.fuzzyLocal(filters.q,found.map(t=>t.id),8);
-                // At most one fallback request, only for zero hits and a different term.
-                const longest=filters.q.split(/\s+/).sort((a,b)=>b.length-a.length)[0];
-                if(!found.length&&longest?.length>=4&&longest.toLowerCase()!==filters.q.toLowerCase()){
+            if(filters.q&&!originalOnly&&!page.items.length){
+                const corrected=this._suggestSearchCorrection(filters.q);
+                if(corrected){
+                    const correctedFilters={...filters,q:corrected};
                     try{
-                        const retry=await this._cachedBrowse({...filters,q:longest,sort:'SEARCH_MATCH'},12);
+                        const retry=await this._cachedBrowse(correctedFilters);
                         if(reqId!==this._browseReqId)return;
-                        this.cacheTitles(retry.items);
-                        const ids=new Set(related.map(t=>String(t.id)));
-                        retry.items.forEach(t=>{if(!ids.has(String(t.id))){related.push(t);ids.add(String(t.id));}});
-                    }catch(e){/* Related matches are optional. */}
+                        if(retry.items.length){
+                            this.cacheTitles(retry.items);page=retry;effective=correctedFilters;
+                            this._searchCorrection={original:filters.q,corrected:corrected.charAt(0).toUpperCase()+corrected.slice(1)};
+                        }
+                    }catch(e){/* Keep original results if the optional retry fails. */}
+                }else if(!metadata){
+                    const longest=filters.q.split(/\s+/).sort((a,b)=>b.length-a.length)[0];
+                    if(longest?.length>=4&&longest.toLowerCase()!==filters.q.toLowerCase()){
+                        try{
+                            const retry=await this._cachedBrowse({...filters,q:longest,sort:'SEARCH_MATCH'},12);
+                            if(reqId!==this._browseReqId)return;
+                            this.cacheTitles(retry.items);related=retry.items;
+                        }catch(e){/* Optional related results. */}
+                    }
                 }
             }
             if(reqId!==this._browseReqId)return;
-            this.lastResults=found;this.lastFuzzy=related.slice(0,12);
-            this._browseFilters=filters;this._browsePage=1;this._browseFull=page.hasNextPage;this._browseTotal=page.total;
+            if(filters.q&&!metadata&&!originalOnly&&!this._searchCorrection&&page.items.length<5){
+                const exclude=page.items.concat(related).map(t=>t.id);
+                related=related.concat(this.fuzzyLocal(filters.q,exclude,8));
+            }
+            this.lastResults=page.items;this.lastFuzzy=related.slice(0,12);
+            this._browseFilters=effective;this._browsePage=1;this._browseFull=page.hasNextPage;this._browseTotal=page.total;
             this.renderResultsOnly();
         }catch(e){
             if(reqId!==this._browseReqId)return;

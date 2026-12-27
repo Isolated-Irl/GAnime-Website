@@ -493,3 +493,38 @@ body.landscape-catalog[data-mh-grid="dense"] #screen-search{--mh-search-cols:3}
  #screen-search .filter-row{grid-template-columns:repeat(7,minmax(0,1fr))}
  #screen-search #filterPanels{order:var(--panel-order-desktop)}
 }
+
+/* Search correction, anchored sorting and final touch polish. */
+#screen-search .fctrl-sliders{overflow:visible!important;isolation:isolate}
+#screen-search .mh-filter-count{z-index:3;right:-3px;top:-3px;min-width:20px;height:20px;overflow:visible}
+#screen-search .search-input{-webkit-appearance:none;appearance:none}
+#screen-search .search-input::-ms-clear{display:none}
+#screen-search:has(.filter-row) .mh-search-empty{display:none}
+#screen-search .mh-search-correction{display:flex;flex-direction:column;align-items:flex-start;gap:7px;padding:12px 0 0;color:var(--text-secondary);font-size:13px;line-height:1.5}
+#screen-search .mh-search-correction strong{color:var(--text-primary)}
+#screen-search .mh-search-correction button{padding:5px 0;border:0;background:none;color:var(--accent-text);font:inherit;cursor:pointer;text-align:left;min-height:36px}
+#screen-search .mh-related-heading{margin:20px 0 14px;color:var(--text-secondary);font-size:14px;font-weight:600}
+#screen-search .results-tools{position:relative;overflow:visible}
+#screen-search .mh-search-sort{position:relative;min-width:0;flex:0 1 auto;z-index:8}
+#screen-search .mh-sort-trigger{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:42px;max-width:185px;min-width:128px;border-radius:99px;padding:8px 14px;border:1px solid var(--border-subtle);background:var(--bg-elevated);color:var(--text-primary);font:inherit;font-size:13px;cursor:pointer}
+#screen-search .mh-sort-trigger span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#screen-search .mh-sort-trigger svg{width:16px;height:16px;flex:none}
+#screen-search .mh-sort-trigger[aria-expanded="true"]{border-color:var(--accent)}
+#screen-search .mh-sort-trigger[aria-expanded="true"] svg{transform:rotate(180deg)}
+#screen-search #mhSearchSortMenu[hidden]{display:none!important}
+#screen-search #mhSearchSortMenu{position:absolute;top:calc(100% + 8px);left:0;min-width:190px;width:max-content;max-width:calc(100vw - 36px);max-height:50dvh;overflow:auto;overscroll-behavior:contain;padding:7px;border-radius:18px;border:1px solid #ffffff30;background:#292633;color:#f3edf7;z-index:10}
+#screen-search #mhSearchSortMenu button{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;padding:10px 12px;min-height:43px;border:0;border-radius:12px;background:transparent;color:inherit;font:inherit;font-size:13px;cursor:pointer}
+#screen-search #mhSearchSortMenu button[aria-checked="true"]{color:var(--accent-text);background:#ffffff12}
+#screen-search #mhSearchSortMenu button svg{width:18px;height:18px;flex:none}
+#screen-search .cal2-rows{gap:10px}
+#screen-search .result-row{border:1px solid #ffffff18;background:#ffffff07;border-radius:16px;padding:10px;gap:12px;align-items:center}
+#screen-search .result-thumb{width:54px;height:78px;min-width:54px;flex:none;border-radius:9px;overflow:hidden}
+#screen-search .cal2-title{font-weight:600;font-size:14px;line-height:1.35;white-space:normal;overflow-wrap:anywhere}
+#screen-search .cal2-sub{font-size:12px;color:var(--text-secondary);line-height:1.5;margin-top:5px}
+@supports ((backdrop-filter:blur(24px)) or (-webkit-backdrop-filter:blur(24px))){
+ body:not(.glass-off) #screen-search :is(.mh-sort-trigger,#mhSearchSortMenu){background:rgba(35,31,46,.78);backdrop-filter:blur(24px) saturate(130%);-webkit-backdrop-filter:blur(24px) saturate(130%)}
+ body.glass-dark #screen-search :is(.mh-sort-trigger,#mhSearchSortMenu){background:rgba(14,14,18,.91)}
+ body.glass-vivid #screen-search :is(.mh-sort-trigger,#mhSearchSortMenu){background:rgba(35,31,46,.64)}
+}
+@media(hover:hover){#screen-search #mhSearchSortMenu button:hover{background:#ffffff14}}
+@media(max-width:767px){#screen-search .results-tools{flex-wrap:nowrap}#screen-search #mhSearchSortMenu{left:0;right:auto}}

@@ -25,6 +25,7 @@ Object.assign(App, {
         this.tbClose();
         if(typeof GAnimePlus!=='undefined')GAnimePlus.closeRandomPicker(false);
         const prev = this.currentScreen;
+        if(prev==='screen-search'&&screenId!==prev)this.closeSearchSort?.();
         if(prev==='screen-search'&&screenId!==prev)this._searchScroll=window.scrollY||0;
         const searchReturn=screenId==='screen-search'&&prev==='screen-details';
         if(prev==='screen-seeall'&&screenId!==prev){this._seeAllScroll=window.scrollY||0;this._seeAllObserver?.disconnect();this._seeAllObserver=null;}
