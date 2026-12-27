@@ -131,3 +131,36 @@ body.glass-off #authGateScreen .auth-card { background:var(--auth-surface); -web
 body.glass-off #authGateScreen .auth-card {
     background:var(--auth-surface);backdrop-filter:none;-webkit-backdrop-filter:none;
 }
+
+/* Phone-specific proportions; tablet and desktop geometry are unchanged. */
+@media (max-width:599px) {
+    #authGateScreen {
+        padding-inline:max(22px,env(safe-area-inset-left)) max(22px,env(safe-area-inset-right));
+        background:radial-gradient(ellipse at 12% 26%,#4a3267 0,transparent 60%),radial-gradient(ellipse at 82% 77%,#1e4358 0,transparent 61%),#15131c;
+    }
+    #authGateScreen .auth-card {max-width:380px;padding:22px 20px;gap:12px;border-radius:28px}
+    #authGateScreen .brand-mark {width:32px;height:32px}
+    #authGateScreen .brand-nime {font-size:23px}
+    #authGateScreen .auth-heading {gap:5px}
+    #authGateScreen .auth-eyebrow {font-size:10px;line-height:14px}
+    #authGateScreen h1 {font-size:28px;line-height:1.16;font-weight:600}
+    #authGateScreen .auth-heading>p:last-child {font-size:13px;line-height:19px}
+    #authGateScreen .auth-form {gap:10px}
+    #authGateScreen .auth-field {gap:5px;font-size:12px;line-height:17px}
+    #authGateScreen input {min-height:48px;padding-block:11px;font-size:16px;border-radius:13px}
+    #authGateScreen .auth-password-input input {padding-inline-end:70px}
+    #authGateScreen .auth-reveal {top:2px;bottom:2px;min-width:58px}
+    #authGateScreen .auth-forgot {margin-top:-8px;margin-bottom:-8px}
+    #authGateScreen .auth-primary,#authGateScreen .auth-guest {min-height:48px;font-size:14px;padding:10px 16px}
+    #authGateScreen .auth-switch {margin-top:-5px;font-size:12px}
+    #authGateScreen .auth-text {font-size:13px}
+    #authGateScreen .auth-divider {margin-bottom:9px}
+    #authGateScreen .auth-guest-note {font-size:11.5px;line-height:17px;margin-top:8px}
+}
+@media (max-width:340px) {
+    #authGateScreen {padding-inline:14px}
+    #authGateScreen .auth-card {padding:18px 15px}
+}
+/* Do not cover entry forms with the automatic install banner. It returns
+   when the main app is visible, without changing its dismissal preference. */
+body:has(:is(#authGateScreen,#profilePickerScreen,#addProfileScreen):not(.hidden)) #gaInstallTip {display:none!important}

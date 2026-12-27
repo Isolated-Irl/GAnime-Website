@@ -5,7 +5,7 @@
    so deploys land immediately, cache as offline fallback.
    Cross-origin requests (AniList, Firebase, addons, images,
    video) pass through untouched. */
-const CACHE = 'ganime-shell-v9';
+const CACHE = 'ganime-shell-v10';
 const SHELL = [
     './', './index.html', './manifest.webmanifest',
     './css/style.css', './css/auth.css', './css/profile-editor.css',

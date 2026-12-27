@@ -70,9 +70,22 @@ Object.assign(App, {
     const profiles=Storage.getProfiles(),limit=Config.PROFILE_LIMIT||3;
     grid.innerHTML=profiles.map(p=>`<button type="button" class="np-profile-choice" data-profile="${this.npEscape(p.id)}" onclick="App.selectProfile(this.dataset.profile)">${this.npFace(p)}<span class="np-profile-name">${this.npEscape(p.name)}</span><span class="np-profile-role">${p.isPrimary?'Primary':''}</span></button>`).join('')+(profiles.length<limit?`<button type="button" class="np-profile-choice np-add-choice" onclick="App.openAddProfile()"><span class="np-face">${this.npIcon('plus')}</span><span class="np-profile-name">Add profile</span><span class="np-profile-role"></span></button>`:'');
     const manager=this.npEl('npManageRows');
-    if(manager)manager.innerHTML=profiles.map(p=>`<div class="np-manage-row">${this.npFace(p,'np-small')}<div class="np-manage-name"><strong>${this.npEscape(p.name)}</strong><small>${p.isPrimary?'Primary profile':p.usePrimaryAddons?'Shares primary addons':'Independent addons'}</small></div><button type="button" class="np-icon-btn" aria-label="Edit ${this.npEscape(p.name)}" data-profile="${this.npEscape(p.id)}" onclick="App.editProfile(this.dataset.profile)">${this.npIcon('edit')}</button>${profiles.length>1?`<button type="button" class="np-icon-btn np-danger" aria-label="Delete ${this.npEscape(p.name)}" data-profile="${this.npEscape(p.id)}" onclick="App.deleteProfile(this.dataset.profile)">${this.npIcon('trash')}</button>`:''}</div>`).join('');
+    if(manager)manager.innerHTML=profiles.map(p=>{
+        const id=this.npEscape(p.id),name=this.npEscape(p.name);
+        const edit=`data-profile="${id}" onclick="App.npCloseRowMenus();App.editProfile(this.dataset.profile)"`;
+        const del=`data-profile="${id}" onclick="App.npCloseRowMenus();App.deleteProfile(this.dataset.profile)"`;
+        return `<div class="np-manage-row">${this.npFace(p,'np-small')}<div class="np-manage-name"><strong>${name}</strong><small>${p.isPrimary?'Primary profile':p.usePrimaryAddons?'Shares primary addons':'Independent addons'}</small></div><button type="button" class="np-icon-btn np-wide-action" aria-label="Edit ${name}" ${edit}>${this.npIcon('edit')}</button>${profiles.length>1?`<button type="button" class="np-icon-btn np-wide-action np-danger" aria-label="Delete ${name}" ${del}>${this.npIcon('trash')}</button>`:''}<details class="np-row-menu" ontoggle="if(this.open)App.npCloseRowMenus(this)" onkeydown="if(event.key==='Escape'){this.open=false;this.querySelector('summary').focus();event.stopPropagation()}"><summary aria-label="Actions for ${name}"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg></summary><div class="np-row-actions"><button type="button" ${edit}>${this.npIcon('edit')} Edit profile</button>${profiles.length>1?`<button type="button" class="np-danger" ${del}>${this.npIcon('trash')} Delete profile</button>`:''}</div></details></div>`;
+    }).join('');
+    if(!this._npMenuListener&&typeof document.addEventListener==='function'){
+        document.addEventListener('click',e=>{if(!e.target.closest?.('.np-row-menu'))this.npCloseRowMenus();});
+        this._npMenuListener=true;
+    }
     const add=this.npEl('npManageAdd'),count=this.npEl('npManageCount');if(add)add.hidden=profiles.length>=limit;if(count)count.textContent=`${profiles.length} of ${limit} profiles`;
   },
+
+    npCloseRowMenus(except=null){
+        this.npEl('npManageRows')?.querySelectorAll('.np-row-menu[open]').forEach(menu=>{if(menu!==except)menu.open=false;});
+    },
 
     npManageMode(manage){
     this._npManaging=!!manage;

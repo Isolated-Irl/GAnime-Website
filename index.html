@@ -122,7 +122,7 @@
             <button type="button" class="np-manage-btn" onclick="App.openManageProfilesModal()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l4-1 12-12-4-4L4 15z"/></svg>Manage profiles</button>
         </div>
         <div id="npManageContent" class="np-manage-shell" hidden>
-            <header class="np-header"><button type="button" class="np-icon-btn" aria-label="Back" onclick="App.npCloseManage()">&#8592;</button><h1 id="npManageHeading" tabindex="-1">Manage profiles</h1><button type="button" class="np-text" onclick="App.npCloseManage()">Done</button></header>
+            <header class="np-header"><button type="button" class="np-icon-btn np-manage-back" aria-label="Back" onclick="App.npCloseManage()">&#8592;</button><h1 id="npManageHeading" tabindex="-1">Manage profiles</h1><button type="button" class="np-text" onclick="App.npCloseManage()">Done</button></header>
             <p id="npManageCount" class="np-muted"></p>
             <div id="npManageRows" class="np-manage-list"></div>
             <button type="button" id="npManageAdd" class="np-manage-btn" onclick="App.openAddProfile()">+ Add profile</button>

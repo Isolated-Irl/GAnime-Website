@@ -202,3 +202,67 @@
     #modalRoot .np-delete-card {animation:npGlassDialogIn .18s cubic-bezier(.2,.8,.2,1)}
     @keyframes npGlassDialogIn {from{opacity:0;transform:translateY(8px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}
 }
+
+/* Management actions are compact on phones; wide screens keep direct buttons. */
+#profilePickerScreen .np-row-menu {display:none}
+@media(max-width:599px) {
+    #profilePickerScreen,#addProfileScreen {
+        padding-inline:max(20px,env(safe-area-inset-left)) max(20px,env(safe-area-inset-right));
+        background:radial-gradient(ellipse at 12% 24%,#3e2d56 0,transparent 60%),radial-gradient(ellipse at 84% 79%,#1d4054 0,transparent 60%),var(--np-bg);
+    }
+    #profilePickerScreen .np-picker-shell {max-width:420px;gap:7px}
+    #profilePickerScreen .brand-logo {margin-bottom:14px}
+    #profilePickerScreen #npPickerHeading {font-size:29px}
+    #profilePickerScreen .np-picker-grid {margin:22px 0 10px;gap:12px}
+    #profilePickerScreen .np-profile-choice {width:clamp(64px,27%,112px)}
+    #profilePickerScreen .np-picker-shell>.np-manage-btn {background:transparent}
+    #profilePickerScreen .np-manage-shell {max-width:420px;gap:14px;padding-top:4px}
+    #profilePickerScreen .np-manage-shell .np-header {gap:5px}
+    #profilePickerScreen .np-manage-shell .np-header h1 {font-size:23px}
+    #profilePickerScreen .np-manage-shell .np-manage-back {display:none}
+    #profilePickerScreen .np-manage-shell .np-header .np-text {padding-inline:8px}
+    #profilePickerScreen .np-manage-list {padding:0 12px;border-radius:22px;overflow:visible}
+    #profilePickerScreen .np-manage-row {gap:11px;padding:12px 0}
+    #profilePickerScreen .np-manage-row .np-face.np-small {width:46px;min-width:46px;height:46px}
+    #profilePickerScreen .np-manage-name strong {font-size:14px}
+    #profilePickerScreen .np-manage-name small {font-size:12px}
+    #profilePickerScreen .np-manage-row .np-wide-action {display:none}
+    #profilePickerScreen .np-row-menu {display:block;position:relative;flex:none}
+    #profilePickerScreen .np-row-menu[open] {z-index:5}
+    #profilePickerScreen .np-row-menu summary {display:grid;place-items:center;list-style:none;width:44px;height:44px;cursor:pointer;border-radius:50%;color:var(--np-primary)}
+    #profilePickerScreen .np-row-menu summary::-webkit-details-marker {display:none}
+    #profilePickerScreen .np-row-menu summary:focus-visible {outline:2px solid var(--np-primary);outline-offset:2px}
+    #profilePickerScreen .np-row-menu[open] summary {background:#d0bcff18}
+    #profilePickerScreen .np-row-actions {position:absolute;right:0;top:46px;z-index:6;width:176px;padding:5px;border-radius:16px;background:#302c3a;border:1px solid #ffffff30;box-shadow:0 10px 30px #0006}
+    #profilePickerScreen .np-row-actions button {display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:9px 12px;text-align:left;font-size:13px;border:0;border-radius:10px;background:none;color:var(--np-text)}
+    #profilePickerScreen .np-row-actions button.np-danger {color:#ffb4ab}
+    #profilePickerScreen .np-row-actions svg {width:19px;height:19px}
+    #profilePickerScreen #npManageAdd {justify-self:start;padding:8px 15px;min-height:44px;border-color:transparent;background:#d0bcff14;font-size:13px}
+    #addProfileScreen .add-profile-root[data-view="editor"],#addProfileScreen .add-profile-root[data-view="theme"] {padding-top:4px;max-width:420px}
+    #addProfileScreen .np-editor {gap:18px}
+    #addProfileScreen .np-header {margin-bottom:12px}
+    #addProfileScreen .np-identity {padding:8px 0 2px;gap:3px}
+    #addProfileScreen .np-change-face {width:96px;height:96px}
+    #addProfileScreen .np-fields {padding:16px;gap:12px}
+    #addProfileScreen .np-setting {min-height:64px}
+    #addProfileScreen .np-input {min-height:48px}
+    #addProfileScreen .np-save {min-height:48px;font-size:14px}
+    #modalRoot .np-delete-card {width:min(100%,320px);max-width:calc(100vw - 44px);box-sizing:border-box;padding:21px;border-radius:26px}
+    #modalRoot .np-delete-dialog {gap:11px}
+    #modalRoot .np-delete-icon {width:44px;height:44px;border-radius:16px}
+    #modalRoot .np-delete-dialog h3 {font-size:21px}
+    #modalRoot .np-delete-dialog p {font-size:13px;line-height:1.5}
+    #modalRoot .np-dialog-actions {gap:8px}
+    #modalRoot .np-dialog-actions button {min-height:44px;font-size:13px;padding:8px 10px}
+}
+@supports ((backdrop-filter:blur(20px)) or (-webkit-backdrop-filter:blur(20px))) {
+    @media(max-width:599px) {
+        body:not(.glass-off) #modalRoot .np-delete-card {background:linear-gradient(145deg,#73598a24,#23233218),rgba(43,36,54,.68);backdrop-filter:blur(22px) saturate(135%);-webkit-backdrop-filter:blur(22px) saturate(135%)}
+    }
+}
+@media(max-width:340px) {
+    #profilePickerScreen,#addProfileScreen {padding-inline:14px}
+    #profilePickerScreen .np-manage-list {padding-inline:9px}
+    #addProfileScreen .np-fields {padding:13px}
+    #modalRoot .np-delete-card {max-width:calc(100vw - 32px);padding:18px}
+}
