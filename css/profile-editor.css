@@ -237,7 +237,7 @@
     #profilePickerScreen .np-row-actions button {display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:9px 12px;text-align:left;font-size:13px;border:0;border-radius:10px;background:none;color:var(--np-text)}
     #profilePickerScreen .np-row-actions button.np-danger {color:#ffb4ab}
     #profilePickerScreen .np-row-actions svg {width:19px;height:19px}
-    #profilePickerScreen #npManageAdd {justify-self:start;padding:8px 15px;min-height:44px;border-color:transparent;background:#d0bcff14;font-size:13px}
+    #profilePickerScreen #npManageAdd {justify-self:stretch;width:100%;padding:10px 18px;min-height:48px;border-color:#d0bcff65;background:#d0bcff14;font-size:14px}
     #addProfileScreen .add-profile-root[data-view="editor"],#addProfileScreen .add-profile-root[data-view="theme"] {padding-top:4px;max-width:420px}
     #addProfileScreen .np-editor {gap:18px}
     #addProfileScreen .np-header {margin-bottom:12px}
