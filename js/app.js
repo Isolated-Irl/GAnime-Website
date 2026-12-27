@@ -290,6 +290,7 @@ const App = {
     },
 
     showProfilePicker() {
+        if(typeof GAnimePlus!=='undefined')GAnimePlus.closeRandomPicker(false);
         try { if (typeof Tracker !== 'undefined' && Tracker._scopeClosed) Tracker._scopeClosed(); } catch (e) {}
         /* No profiles yet = create-first (2026-10-23 ruling):
            there is no default profile to fall back to, so the

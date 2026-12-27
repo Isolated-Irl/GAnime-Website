@@ -22,6 +22,7 @@ Object.assign(App, {
     },
 
     navigate(screenId) {
+        if(typeof GAnimePlus!=='undefined')GAnimePlus.closeRandomPicker(false);
         const prev = this.currentScreen;
         if (prev && prev !== 'screen-details' && prev !== 'screen-streams' && prev !== screenId) this._returnScreen = prev;
         this.currentScreen = screenId;

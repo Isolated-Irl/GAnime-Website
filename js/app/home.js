@@ -50,7 +50,7 @@ Object.assign(App, {
     posterCardHTML(t, badgeHTML) {
         const s=Storage.getSettings(),landscape=s.globalCatalogOrientation==='landscape';
         const art=landscape&&t.cover?{...t,poster:t.cover}:t;
-        const meta=[t.score?'★ '+t.score:'',t.year||''].filter(Boolean).join(' · ');
+        const meta=[Number(t.score)>0?'★ '+t.score:'',t.year&&t.year!=='—'?t.year:''].filter(Boolean).join(' · ');
         const entry=s.homeLibraryBadge!==false&&Storage.getLocalEntry(t.id);
         const badge=badgeHTML|| (entry&&entry.status?'<span class="mh-library-badge" aria-label="In library">'+this.npIcon('check')+'</span>':'');
         return `
@@ -619,7 +619,7 @@ Object.assign(App, {
         const status=t.status?String(t.status).replace(/_/g,' '):'';
         const unreleased=['NOT_YET_RELEASED','CANCELLED'].includes(String(t.status||'').toUpperCase().replace(/ /g,'_'));
         const dots=heroes.map((h,i)=>`<button class="hero-dot ${i===this.heroIndex?'active':''}" aria-label="Featured anime ${i+1}" onclick="App.heroGo(${i})"></button>`).join('');
-        const meta=[t.score?'★ '+t.score:'',t.year,t.type,status].filter(Boolean);
+        const meta=[Number(t.score)>0?'★ '+t.score:'',t.year&&t.year!=='—'?t.year:'',t.type,status].filter(Boolean);
         box.innerHTML=`<div class="hero mh-hero" data-artwork="${mode}" onmouseenter="App._heroPaused=true" onmouseleave="App._heroPaused=false" onfocusin="App._heroPaused=true" onfocusout="if(!this.contains(event.relatedTarget)) App._heroPaused=false">
             <picture class="mh-hero-media"><source media="(min-width:768px)" srcset="${desktop}"><img src="${mobile}" alt="" fetchpriority="high" onerror="this.onerror=null;this.closest('picture').hidden=true"></picture>
             <div class="hero-shade"></div><div class="hero-content">
@@ -635,7 +635,7 @@ Object.assign(App, {
                 </div><div class="hero-dots">${dots}</div>
             </div></div>`;
         if(s.homeHeroAutoRotate!==false&&heroes.length>1&&!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches){
-            this.heroTimer=setInterval(()=>{if(this.currentScreen!=='screen-home'||document.hidden||this._heroPaused||document.getElementById('appViewport')?.classList.contains('hidden'))return;this.heroGo((this.heroIndex+1)%this.heroList.length);},Math.max(4,Math.min(15,Number(s.homeHeroInterval)||8))*1000);
+            this.heroTimer=setInterval(()=>{if(this.currentScreen!=='screen-home'||document.hidden||this._heroPaused||document.getElementById('mhRandomPopover')||document.getElementById('appViewport')?.classList.contains('hidden'))return;this.heroGo((this.heroIndex+1)%this.heroList.length);},Math.max(4,Math.min(15,Number(s.homeHeroInterval)||8))*1000);
         }
     },
 

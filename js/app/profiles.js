@@ -7,8 +7,8 @@ Object.assign(App, {
 
     profileAvatarHTML(profile,cls){
     cls=cls||'';const a=this.avatarOf(profile),u=this.npUrl(profile&&profile.avatarUrl);
-    if(u)return `<span class="profile-avatar ${cls}" style="background:${a.bg}"><img src="${this.npEscape(u)}" alt="" referrerpolicy="no-referrer" onerror="this.nextElementSibling.hidden=false;this.remove()"><span class="np-avatar-fallback" hidden>${a.emoji}</span></span>`;
-    return `<span class="profile-avatar ${cls}" style="background:${a.bg}">${a.emoji}</span>`;
+    if(u)return `<span class="profile-avatar ${cls}" style="background:${a.bg}"><img src="${this.npEscape(u)}" alt="" referrerpolicy="no-referrer" onerror="this.nextElementSibling.hidden=false;this.remove()"><span class="np-avatar-fallback" hidden>${this.npAvatarArt(a.name)}</span></span>`;
+    return `<span class="profile-avatar ${cls}" style="background:${a.bg}">${this.npAvatarArt(a.name)}</span>`;
   },
 
     /* ---------- Profiles ---------- */

@@ -160,7 +160,7 @@ const GAnimePlus = {
             <button type="button" class="ga-icon-btn" id="gaBtnQuickSearch" title="Quick Search (/ or Ctrl+K)" aria-label="Quick search">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
             </button>
-            <button type="button" class="ga-icon-btn" id="gaBtnRandom" title="Random Anime Picker" aria-label="Pick a random anime">
+            <button type="button" class="ga-icon-btn" id="gaBtnRandom" title="Random Anime Picker" aria-label="Pick a random anime" aria-haspopup="dialog" aria-expanded="false" aria-controls="mhRandomPopover">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
             </button>
             <button type="button" class="ga-icon-btn" id="gaBtnNotif" title="Airing Notifications" aria-label="Airing notifications">
@@ -280,54 +280,89 @@ const GAnimePlus = {
     },
 
     /* ---------- Random Anime Picker ---------- */
-    openRandomPicker() {
-        const pool = [];
-        // Prefer Planning list if user has one
-        if (App.trackingLists && App.trackingLists.PLANNING && App.trackingLists.PLANNING.entries) {
-            App.trackingLists.PLANNING.entries.forEach(e => { if (e.media) pool.push(e.media); });
-        }
-        if (!pool.length) {
-            const localLib = Storage.getLocalLibrary ? Storage.getLocalLibrary() : {};
-            Object.entries(localLib).forEach(([id, entry]) => {
-                if (entry && entry.status === 'Plan to Watch' && App.titleCache[id]) pool.push(App.titleCache[id]);
-            });
-        }
-        const sourceLabel = pool.length ? 'From your Plan to Watch list' : 'From Trending & Popular';
-        const finalPool = pool.length ? pool : Object.values(App.titleCache || {}).filter(t => t && t.title && t.poster);
-        if (!finalPool.length) {
-            UI.toast('Still loading anime catalog — try again in a moment!', 'info');
-            return;
-        }
-        let picked = finalPool[Math.floor(Math.random() * finalPool.length)];
-        const { wrap, close } = UI._customModal('');
-        const draw = (item) => {
-            wrap.querySelector('.ga-dialog-card').innerHTML = `
-                <h3 class="modal-title">What should I watch?</h3>
-                <p class="text-secondary ga-dialog-msg">${UI.esc(sourceLabel)} (${finalPool.length} titles)</p>
-                <div class="ga-rand-card">
-                    ${item.poster ? `<img src="${UI.esc(item.poster)}" alt="${UI.esc(item.title)}" class="ga-rand-img">` : ''}
-                    <div class="ga-rand-body">
-                        <div class="ga-rand-title">${UI.esc(item.title)}</div>
-                        <div class="ga-rand-meta">★ ${UI.esc(item.score || '—')} · ${UI.esc(item.type || 'TV')} · ${UI.esc(item.year || '')}</div>
-                        <p class="ga-rand-syn">${UI.esc((item.synopsis || '').slice(0, 180))}${(item.synopsis || '').length > 180 ? '…' : ''}</p>
-                    </div>
-                </div>
-                <div class="ga-dialog-actions">
-                    <button type="button" class="btn-secondary ga-dlg-close">Close</button>
-                    <button type="button" class="btn-secondary" id="gaRandSpin">🎲 Spin Again</button>
-                    <button type="button" class="btn-primary" id="gaRandOpen">Open Details</button>
-                </div>`;
-            wrap.querySelector('.ga-dlg-close').addEventListener('click', () => close());
-            wrap.querySelector('#gaRandSpin').addEventListener('click', () => {
-                picked = finalPool[Math.floor(Math.random() * finalPool.length)];
-                draw(picked);
-            });
-            wrap.querySelector('#gaRandOpen').addEventListener('click', () => {
-                close();
-                App.openDetails(picked.id);
-            });
+    randomAnimePool(){
+        const eligible=t=>t&&typeof t.title==='string'&&t.id!=null&&t.poster&&!t.isAdult&&!(t.genres||[]).some(g=>/^(hentai|ecchi)$/i.test(String(g)))&&!['NOT_YET_RELEASED','CANCELLED','HIATUS'].includes(String(t.status||'').toUpperCase().replace(/ /g,'_'))&&!(Number(t.year)>new Date().getFullYear());
+        const unique=list=>[...new Map(list.filter(eligible).map(t=>[String(t.id),t])).values()];
+        const tracked=(App.trackingLists?.PLANNING?.entries||[]).map(e=>e.media).filter(Boolean).map(t=>typeof t.title==='string'?t:App.titleCache?.[t.id]).filter(Boolean);
+        const local=Object.entries(Storage.getLocalLibrary?.()||{}).filter(([id,e])=>e?.status==='Plan to Watch').map(([id])=>App.titleCache?.[id]);
+        const planned=unique([...tracked,...local]);
+        if(planned.length)return {items:planned,label:'From your Plan to Watch list'};
+        const rails=(App.liveRails||[]).filter(r=>['Trending Now','Popular This Season','All Time Popular'].includes(r.title)).flatMap(r=>r.items||[]);
+        const items=unique(rails.length?rails:Object.values(App.titleCache||{}));
+        return {items,label:rails.length?'From Trending & Popular':'From your loaded anime catalog'};
+    },
+
+    closeRandomPicker(restoreFocus=true){
+        const state=this._randomPopover;
+        if(!state)return;
+        this._randomPopover=null;
+        state.wrap.remove();
+        document.removeEventListener('keydown',state.keys,true);
+        window.removeEventListener('resize',state.position);
+        window.removeEventListener('scroll',state.position,true);
+        window.visualViewport?.removeEventListener('resize',state.position);
+        window.visualViewport?.removeEventListener('scroll',state.position);
+        state.anchor?.setAttribute('aria-expanded','false');
+        if(restoreFocus&&state.anchor?.isConnected)state.anchor.focus({preventScroll:true});
+    },
+
+    openRandomPicker(){
+        if(this._randomPopover){this.closeRandomPicker();return;}
+        const {items,label}=this.randomAnimePool();
+        if(!items.length){UI.toast('No released anime available yet. Try again after the catalog loads.','info');return;}
+        App.tbClose?.();
+        const anchor=document.getElementById('gaBtnRandom');
+        const wrap=document.createElement('div');
+        wrap.id='mhRandomPopover';wrap.className='mh-random-overlay';
+        wrap.innerHTML='<section class="mh-random-panel" role="dialog" aria-modal="true" aria-labelledby="mhRandomTitle" tabindex="-1"></section>';
+        document.body.appendChild(wrap);
+        const panel=wrap.firstElementChild;
+        let picked=null;
+        const choose=()=>{const others=items.filter(t=>String(t.id)!==String(picked?.id));const pool=others.length?others:items;return pool[Math.floor(Math.random()*pool.length)];};
+        const position=()=>{
+            if(!wrap.isConnected)return;
+            const vw=window.visualViewport?.width||window.innerWidth,vh=window.visualViewport?.height||window.innerHeight;
+            const rect=anchor?.getBoundingClientRect();
+            const top=Math.max(12,Math.min(rect&&rect.bottom>0?rect.bottom+12:16,Math.max(12,vh-200)));
+            const width=Math.min(420,vw-24);
+            const right=rect?Math.max(12,Math.min(vw-rect.right,vw-width-12)):12;
+            panel.style.width=width+'px';panel.style.top=top+'px';panel.style.right=right+'px';panel.style.maxHeight=Math.max(120,vh-top-12)+'px';
         };
-        draw(picked);
+        const keys=e=>{
+            if(e.key==='Escape'){e.preventDefault();e.stopPropagation();this.closeRandomPicker();return;}
+            if(e.key!=='Tab')return;
+            const buttons=[...panel.querySelectorAll('button:not([disabled])')],first=buttons[0],last=buttons[buttons.length-1];
+            if(e.shiftKey&&(document.activeElement===first||!panel.contains(document.activeElement))){e.preventDefault();last?.focus();}
+            else if(!e.shiftKey&&(document.activeElement===last||!panel.contains(document.activeElement))){e.preventDefault();first?.focus();}
+        };
+        this._randomPopover={wrap,anchor,position,keys};
+        const draw=(item,focusSpin=false)=>{
+            picked=item;
+            const image=App._safeImgUrl(item.cover||item.posterXL||item.poster);
+            const meta=[Number(item.score)>0?'★ '+item.score:'',item.type,item.year&&item.year!=='—'?item.year:''].filter(Boolean);
+            const syn=String(item.synopsis||'').trim();
+            panel.innerHTML=`
+                <header class="mh-random-header"><div><h3 id="mhRandomTitle">Random anime</h3><p>${UI.esc(label)} · ${items.length} titles</p></div><button type="button" class="mh-random-close" aria-label="Close random anime"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
+                <div class="mh-random-art" aria-live="polite">
+                    ${image?`<img src="${UI.esc(image)}" alt="" onerror="this.remove()">`:''}
+                    <div class="mh-random-shade"></div><div class="mh-random-caption"><h4>${UI.esc(item.title)}</h4>${meta.length?`<p>${meta.map(x=>UI.esc(String(x))).join(' · ')}</p>`:''}</div>
+                </div>
+                ${syn?`<p class="mh-random-syn">${UI.esc(syn)}</p>`:''}
+                <div class="mh-random-actions"><button type="button" class="mh-random-spin" ${items.length<2?'disabled':''}>${App.npIcon('shuffle')}<span>Shuffle again</span></button><button type="button" class="mh-random-details">View details</button></div>`;
+            panel.querySelector('.mh-random-close').onclick=()=>this.closeRandomPicker();
+            panel.querySelector('.mh-random-spin').onclick=()=>draw(choose(),true);
+            panel.querySelector('.mh-random-details').onclick=()=>{const id=picked.id;this.closeRandomPicker(false);App.openDetails(id);};
+            position();
+            (focusSpin?panel.querySelector('.mh-random-spin'):panel.querySelector('.mh-random-close'))?.focus({preventScroll:true});
+        };
+        wrap.addEventListener('click',e=>{if(e.target===wrap)this.closeRandomPicker();});
+        document.addEventListener('keydown',keys,true);
+        window.addEventListener('resize',position);
+        window.addEventListener('scroll',position,true);
+        window.visualViewport?.addEventListener('resize',position);
+        window.visualViewport?.addEventListener('scroll',position);
+        anchor?.setAttribute('aria-expanded','true');
+        draw(choose());
     },
 
     /* ---------- AniList Airing Notifications ---------- */
@@ -581,7 +616,7 @@ const GAnimePlus = {
             }
             // Touch swipe left/right
             hero.addEventListener('touchstart', (e) => {
-                this._heroTouchX = e.touches && e.touches[0] ? e.touches[0].clientX : null;this._heroTouchY=e.touches?.[0]?.clientY??null;
+                this._heroTouchX = e.target.closest?.('.hero-genres,.hero-actions,.hero-dots')?null:(e.touches?.[0]?.clientX??null);this._heroTouchY=e.touches?.[0]?.clientY??null;
             }, { passive: true });
             hero.addEventListener('touchend', (e) => {
                 if (this._heroTouchX == null) return;

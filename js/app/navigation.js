@@ -42,6 +42,7 @@ Object.assign(App, {
        inline — no dropdown panel. With only ONE profile, tapping
        does nothing (the chip renders static, no caret). */
     renderTopBar() {
+        if(typeof GAnimePlus!=='undefined')GAnimePlus.closeRandomPicker(false);
         const box = document.getElementById('tbSwap');
         if (!box) return;
         const profiles = Storage.getProfiles();
@@ -57,7 +58,7 @@ Object.assign(App, {
         }
         const others = profiles.filter(p => p.id !== profile.id);
         box.innerHTML = `
-            <button class="tb-chip" onclick="App.tbToggle(event)">${this.profileAvatarHTML(profile, 'tb-avatar')}<span class="tb-chip-name">${this.esc(profile.name)}</span><span class="tb-caret">▾</span></button>
+            <button class="tb-chip" aria-label="Switch profile" onclick="App.tbToggle(event)">${this.profileAvatarHTML(profile, 'tb-avatar')}<span class="tb-chip-name">${this.esc(profile.name)}</span><span class="tb-caret">▾</span></button>
             <span class="tb-alts">${others.map(p => `
                 <button class="tb-alt" title="${this.esc(p.name)}" onclick="App.quickSwapProfile('${this._sid(p.id)}')">${this.profileAvatarHTML(p, 'tb-avatar')}<span class="tb-alt-name">${this.esc(p.name)}</span></button>`).join('')}
                 <button class="tb-alt tb-alt-all" title="All profiles" onclick="App.returnToProfilePicker()">⋯</button>
