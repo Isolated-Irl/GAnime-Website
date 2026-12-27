@@ -7241,7 +7241,7 @@ const App = {
         document.documentElement.style.setProperty('--accent', preset.color);
         document.documentElement.style.setProperty('--accent-secondary', preset.secondary);
         document.documentElement.style.setProperty('--accent-glow', preset.color + '44');
-        document.documentElement.style.setProperty('--on-accent', (preset.surface || preset.id === 'white' || preset.id === 'amber') ? '#101418' : '#ffffff');
+        document.documentElement.style.setProperty('--on-accent', (typeof UI !== 'undefined' && UI.bestOnAccent) ? UI.bestOnAccent(preset.color) : ((preset.surface || preset.id === 'white' || preset.id === 'amber') ? '#101418' : '#ffffff'));
         document.body.classList.toggle('hero-card-mode', settings.heroStyle === 'card');
         document.body.classList.toggle('hide-home-hero', settings.showHero === false);
         document.body.classList.toggle('landscape-catalog', settings.globalCatalogOrientation === 'landscape');

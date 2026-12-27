@@ -15,21 +15,22 @@
     <meta name="apple-mobile-web-app-title" content="GAnime">
     <link rel="apple-touch-icon" href="icons/icon-180.png">
     <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
-    <title>GAnime</title>
+    <title>GAnime — Anime Discovery, AniList Sync & Player</title>
+    <meta name="description" content="A free, anime-first web app powered by AniList. Discover anime, track progress across devices, follow the weekly airing calendar, and watch with user-installed addons on mobile, iPad, and desktop.">
+    <meta name="color-scheme" content="dark">
+    <meta property="og:title" content="GAnime">
+    <meta property="og:description" content="Anime discovery, AniList tracking, airing calendar, Continue Watching, and addon playback everywhere.">
+    <meta property="og:type" content="website">
+    <meta property="og:image" content="icons/icon-512.png">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="GAnime">
+    <meta name="twitter:description" content="Anime discovery, AniList tracking, airing calendar, and addon playback.">
     <link rel="stylesheet" href="css/style.css">
-    <!-- Theme pre-paint (2026-10-24): the splash logo's gradient
-         stops carry green hex fallbacks, and --accent only exists
-         once app.js runs — so the first paint showed a GREEN logo
-         that snapped to the theme colour a moment later. This tiny
-         blocking script sets the same --accent vars from the same
-         saved settings BEFORE first paint, so the splash is born
-         in the theme colour. applyTheme() later sets identical
-         values, so nothing visibly changes when it runs. -->
+    <link rel="stylesheet" href="css/enhanced.css">
+    <!-- Theme pre-paint: sets --accent and WCAG-safe --on-accent before first paint. -->
     <script src="js/config.js"></script>
     <script>
     (function () {
-        /* Splash skip (2026-10-24): if this tab already played it,
-           hide the splash before first paint (init() skips it too). */
         try { if (sessionStorage.getItem('ganime_splash_played')) document.documentElement.classList.add('splash-skip'); } catch (e) {}
         try {
             var activeId = localStorage.getItem('ganime_active_profile_id') || '';
@@ -43,16 +44,28 @@
             var accentId = Config.DEFAULT_SETTINGS.accentId;
             if (raw) { try { accentId = JSON.parse(raw).accentId || accentId; } catch (e) {} }
             var p = Config.ACCENT_PRESETS.find(preset => preset.id === accentId) || Config.ACCENT_PRESETS[0];
+            var h = String(p.color || '#ffffff').replace('#', '');
+            var lum = 0.5;
+            if (/^[0-9a-f]{6}$/i.test(h)) {
+                var c = [0, 2, 4].map(function (i) {
+                    var v = parseInt(h.slice(i, i + 2), 16) / 255;
+                    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+                });
+                lum = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+            }
+            var onAccent = ((lum + 0.05) / 0.055) >= (1.05 / (lum + 0.05)) ? '#101418' : '#ffffff';
             var root = document.documentElement;
             root.style.setProperty('--accent', p.color);
             root.style.setProperty('--accent-secondary', p.secondary);
             root.style.setProperty('--accent-glow', p.color + '44');
-            root.style.setProperty('--on-accent', (p.surface || accentId === 'white' || accentId === 'amber') ? '#101418' : '#ffffff');
+            root.style.setProperty('--on-accent', onAccent);
         } catch (e) { /* fall back to CSS defaults */ }
     })();
     </script>
 </head>
 <body>
+    <a href="#appViewport" class="ga-skip-link">Skip to main content</a>
+    <noscript><div style="padding:24px;text-align:center;color:#fff;background:#111">GAnime needs JavaScript enabled to run.</div></noscript>
 
     <!-- SPLASH: inline animated logo (2026-10-24). Inline SVG so
          CSS drives the motion — a smooth stroke draw + fold,
@@ -252,6 +265,10 @@
     <script src="js/addons.js"></script>
     <script src="js/player.js"></script>
     <script src="js/app.js"></script>
+    <script src="js/ui-core.js"></script>
+    <script src="js/anilist-extra.js"></script>
+    <script src="js/player-plus.js"></script>
+    <script src="js/enhancements.js"></script>
     <script>
     /* P2 PWA service worker: app-shell cache only, network-first.
        Registration failure (file://, old browser) is non-fatal. */

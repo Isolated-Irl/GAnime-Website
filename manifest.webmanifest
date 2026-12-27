@@ -1,1 +1,23 @@
-{"background_color":"#0d0d0d","description":"Your anime library, tracking and Continue Watching.","display":"standalone","icons":[{"purpose":"any","sizes":"192x192","src":"icons/icon-192.png","type":"image/png"},{"purpose":"any","sizes":"512x512","src":"icons/icon-512.png","type":"image/png"},{"purpose":"maskable","sizes":"512x512","src":"icons/icon-512.png","type":"image/png"}],"name":"GAnime","scope":"./","short_name":"GAnime","start_url":"./","theme_color":"#0d0d0d"}
+{
+  "id": "./",
+  "name": "GAnime",
+  "short_name": "GAnime",
+  "description": "Anime discovery, AniList tracking, airing calendar, Continue Watching, and user-installed addon playback across mobile, iPad, and desktop.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0d0d0d",
+  "theme_color": "#0d0d0d",
+  "categories": ["entertainment"],
+  "icons": [
+    { "purpose": "any", "sizes": "192x192", "src": "icons/icon-192.png", "type": "image/png" },
+    { "purpose": "any", "sizes": "512x512", "src": "icons/icon-512.png", "type": "image/png" },
+    { "purpose": "maskable", "sizes": "512x512", "src": "icons/icon-512.png", "type": "image/png" }
+  ],
+  "shortcuts": [
+    { "name": "Search Anime", "short_name": "Search", "url": "./#search" },
+    { "name": "Airing Calendar", "short_name": "Calendar", "url": "./#calendar" },
+    { "name": "My Library", "short_name": "Library", "url": "./#library" }
+  ]
+}

@@ -717,6 +717,10 @@ const Player = {
         if (document.getElementById('gpSeekBack')) document.getElementById('gpSeekBack').addEventListener('click', () => { this.seekBy(-this._seekInterval()); this._wakeTopBar(); });
         if (document.getElementById('gpSeekFwd')) document.getElementById('gpSeekFwd').addEventListener('click', () => { this.seekBy(this._seekInterval()); this._wakeTopBar(); });
         if (document.getElementById('gpSeekPlay')) document.getElementById('gpSeekPlay').addEventListener('click', () => { this.togglePlay(); this._wakeTopBar(); });
+        if (typeof PlayerPlus !== 'undefined') {
+            PlayerPlus.attachOverlayControls();
+            PlayerPlus.updateMediaSession(t, ep);
+        }
 
         if (this._keyHandler) document.removeEventListener('keydown', this._keyHandler);
         this._keyHandler = (ev) => {
@@ -794,7 +798,7 @@ const Player = {
            fullscreen (which keeps the top icons + popups visible)
            is the only fullscreen path. */
         try { mp.setAttribute('nohotkeys', ''); } catch (e) {}
-        try { mp.setAttribute('controlslist', 'nofullscreen nopip nocenterplay'); } catch (e) {}
+        try { mp.setAttribute('controlslist', 'nofullscreen nocenterplay'); } catch (e) {}
         try { mp.setAttribute('fastseek', settings.swipeToSeek === false ? 'none' : 'gestures'); } catch (e) {}
         /* Subtitle look from GAnime settings, mapped to movi's
            own attributes. Size is a multiplier (20px = 1.0).
@@ -1273,9 +1277,10 @@ const Player = {
            duration, so seeking straight to the end marks
            nothing. If credit is short at 85% we keep checking:
            seeking back and actually watching still marks. */
+        const threshPct = Math.max(80, Math.min(99, Number(settings.watchedThreshold) || 85)) / 100;
         const markEp = ep >= 1 ? ep : (t && t.type === 'Movie' ? 1 : 0);
-        const reached = dur > 60 && ((cur / dur) >= 0.85 || (ended && (cur / dur) >= 0.8));
-        const credit = Math.min(this._playedBase || 0, dur * 0.85) + (this._playedSecs || 0);
+        const reached = dur > 60 && ((cur / dur) >= threshPct || (ended && (cur / dur) >= Math.max(0.78, threshPct - 0.05)));
+        const credit = Math.min(this._playedBase || 0, dur * threshPct) + (this._playedSecs || 0);
         if (!this._autoMarked && !settings.privateViewing && t && markEp >= 1 && reached && credit >= dur * 0.5) {
             this._autoMarked = true;
             if (typeof App !== 'undefined' && App.markWatchedEp(t.id, markEp)) {
@@ -1283,6 +1288,9 @@ const Player = {
                     ? 'Marked as watched ✓'
                     : 'Marked Episode ' + markEp + ' as watched ✓', 4000);
             }
+        }
+        if (settings.autoNextEp !== false && typeof PlayerPlus !== 'undefined' && PlayerPlus.maybeShowNextCard) {
+            PlayerPlus.maybeShowNextCard(t, ep, cur, dur);
         }
     },
 
@@ -1630,7 +1638,8 @@ const Player = {
             Send the same link to an external player instead — VLC plays nearly everything:</p>
             <p id="gpProbe" style="margin:6px 0;opacity:.8">Checking the link…</p>
             <div>
-                <button class="btn-primary" onclick="Player.openExternal()">⤢ Open in external player</button>
+                <button class="btn-primary" onclick="if (typeof PlayerPlus !== 'undefined' && !PlayerPlus.tryNextFallbackStream()) Player.openExternal()">↻ Try next stream</button>
+                <button class="btn-secondary" onclick="Player.openExternal()">⤢ External players</button>
                 <button class="btn-secondary" onclick="Player.copyLink()">Copy link</button>
             </div>`);
         /* Probe kick: result lands via textContent (never
@@ -1881,6 +1890,10 @@ const Player = {
     },
 
     openExternal() {
+        if (typeof PlayerPlus !== 'undefined' && PlayerPlus.openExternalPicker) {
+            PlayerPlus.openExternalPicker(this.currentUrl);
+            return;
+        }
         this.openExternalScheme('vlc://');
         this._showMsg('<p>Sent to your external player. If nothing opened, use Copy link and paste it in VLC → Media → Open Network Stream.</p>');
     },
@@ -1960,6 +1973,11 @@ const Player = {
         this.currentUrl = '';
         this._probing = null;
         this._skipIntervals = [];
+        if (typeof PlayerPlus !== 'undefined') {
+            PlayerPlus.clearMediaSession();
+            PlayerPlus.clearNextCard();
+            PlayerPlus.resetAudio();
+        }
         this._restoreLayout();
     },
 

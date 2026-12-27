@@ -192,6 +192,22 @@ const Config = {
         // Notifications
         episodeReleaseAlerts: false,
 
+        // Phases 1–4 Enhancements
+        glassLevel: 'balanced',         // 'off' | 'dark' | 'balanced' | 'vivid'
+        uiFontPreset: 'Default',        // 'Default' | 'System' | 'Rounded' | 'Mono'
+        customBgUrl: '',
+        cwShowTitle: true,
+        cwShowBadge: true,
+        spoilerSafe: false,
+        doubleTapSeek: true,
+        watchedThreshold: 85,           // 80–99%
+        nightMode: 'Off',               // 'Off' | 'Light' | 'Medium' | 'Strong'
+        volumeBoost: 100,               // 100–200%
+        autoNextEp: true,
+        subtitleShadow: false,
+        subtitleOutlineBlur: false,
+        subtitleBgPerLine: true,
+
         // About
         updateChannel: 'Beta'
     }
