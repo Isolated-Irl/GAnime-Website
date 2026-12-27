@@ -82,6 +82,7 @@ const GAnimePlus = {
         if (target && target === this._bgTintUrl) return;
         this._bgTintUrl = target;
         const color = await UI.extractDominantColor(target, hue || 210);
+        if(this._bgTintUrl!==target||!Storage.getSettings().dynamicBackgroundColor)return;
         document.documentElement.style.setProperty('--ga-dyn-color', color);
         document.body.classList.add('has-dynamic-bg');
     },
@@ -107,7 +108,7 @@ const GAnimePlus = {
         document.documentElement.style.setProperty('--on-accent', onAccent);
 
         // Glass UI intensity levels
-        const gl = s.glassLevel || (s.liquidGlassTab === false ? 'off' : 'balanced');
+        const gl = s.liquidGlassTab===false?'off':(s.glassLevel||'balanced');
         document.body.classList.remove('glass-off', 'glass-dark', 'glass-balanced', 'glass-vivid');
         document.body.classList.add(`glass-${gl}`);
 
@@ -544,6 +545,7 @@ const GAnimePlus = {
         // 6) Enhance Hero Carousel (safe escaping, swipe, arrows, aria, smooth fade, trailer preview, dynamic BG)
         const origRenderHero = App.renderHero.bind(App);
         App.renderHero = () => {
+            clearTimeout(this._trailerTimer);
             origRenderHero();
             const box = document.getElementById('homeHero');
             if (!box || !App.heroList || !App.heroList.length) return;
@@ -579,14 +581,14 @@ const GAnimePlus = {
             }
             // Touch swipe left/right
             hero.addEventListener('touchstart', (e) => {
-                this._heroTouchX = e.touches && e.touches[0] ? e.touches[0].clientX : null;
+                this._heroTouchX = e.touches && e.touches[0] ? e.touches[0].clientX : null;this._heroTouchY=e.touches?.[0]?.clientY??null;
             }, { passive: true });
             hero.addEventListener('touchend', (e) => {
                 if (this._heroTouchX == null) return;
                 const endX = e.changedTouches && e.changedTouches[0] ? e.changedTouches[0].clientX : this._heroTouchX;
                 const dx = endX - this._heroTouchX;
                 this._heroTouchX = null;
-                if (Math.abs(dx) > 55 && App.heroList.length > 1) {
+                if (Math.abs(dx) > 55 && Math.abs(dx)>Math.abs((e.changedTouches?.[0]?.clientY??this._heroTouchY)-this._heroTouchY)*1.5 && App.heroList.length > 1) {
                     App.heroGo(dx < 0 ? (App.heroIndex + 1) % App.heroList.length : (App.heroIndex - 1 + App.heroList.length) % App.heroList.length);
                 }
             }, { passive: true });
@@ -601,8 +603,8 @@ const GAnimePlus = {
                 const delayMap = { 'Instant': 400, '2s': 2000, '4s': 4000, '6s': 6000 };
                 const delay = delayMap[settings.heroTrailerDelay] || 2000;
                 this._trailerTimer = setTimeout(() => {
-                    if (App.currentScreen !== 'screen-home') return;
-                    if (!box.querySelector('.hero')) return;
+                    if (App.currentScreen !== 'screen-home'||document.hidden||document.getElementById('appViewport')?.classList.contains('hidden')) return;
+                    if (box.querySelector('.hero')!==hero) return;
                     const mute = settings.heroTrailerSound ? 0 : 1;
                     const iframe = document.createElement('iframe');
                     iframe.className = 'ga-hero-trailer';

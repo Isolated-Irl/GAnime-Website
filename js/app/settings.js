@@ -49,6 +49,9 @@ Object.assign(App, {
             case 'account':       panel = this.pageAccountTab(); break;
             case 'tracking':      panel = this.pageTracking(); break;
             case 'layout':        panel = this.pageLayout(); break;
+            case 'homescreen':    panel = this.pageHomescreen(); break;
+            case 'posters':       panel = this.pagePosters(); break;
+            case 'homecw':        panel = this.pageHomeCW(); break;
             case 'addons':        panel = this.pageAddons(); break;
             case 'playback':      panel = this.pagePlayback(); break;
             case 'aniskip':       panel = this.pageAniskip(); break;

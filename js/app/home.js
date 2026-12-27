@@ -48,13 +48,18 @@ Object.assign(App, {
     },
 
     posterCardHTML(t, badgeHTML) {
+        const s=Storage.getSettings(),landscape=s.globalCatalogOrientation==='landscape';
+        const art=landscape&&t.cover?{...t,poster:t.cover}:t;
+        const meta=[t.score?'★ '+t.score:'',t.year||''].filter(Boolean).join(' · ');
+        const entry=s.homeLibraryBadge!==false&&Storage.getLocalEntry(t.id);
+        const badge=badgeHTML|| (entry&&entry.status?'<span class="mh-library-badge" aria-label="In library">'+this.npIcon('check')+'</span>':'');
         return `
             <div class="poster-card" data-tid="${this._sid(t.id)}" onclick="App.openDetails('${this._sid(t.id)}')"
                 tabindex="0" role="button" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();App.openDetails('${this._sid(t.id)}');}"
                 onmouseenter="App.hoverIn(this,'${this._sid(t.id)}')" onmouseleave="App.hoverOut()">
-                ${this.posterArt(t, '', badgeHTML)}
+                ${this.posterArt(art, '', badge)}
                 <div class="poster-title">${this.esc(t.title)}</div>
-                <div class="poster-meta">★ ${t.score} · ${t.year}</div>
+                ${meta?`<div class="poster-meta">${this.esc(meta)}</div>`:''}
             </div>`;
     },
 
@@ -106,6 +111,53 @@ Object.assign(App, {
         if (panel) panel.classList.add('hidden');
     },
 
+    homeCatalogNames(){
+        return ['Trending Now','Popular This Season','Upcoming Next Season','All Time Popular','Top 100 Anime','Top 100 Movies'];
+    },
+    homeOrder(){
+        const defaults=this.homeCatalogNames(),raw=Storage.getSettings().homeCatalogOrder;
+        return [...new Set([...(Array.isArray(raw)?raw.filter(x=>defaults.includes(x)):[]),...defaults])];
+    },
+    homeHidden(){
+        const h=Storage.getSettings().homeHiddenCatalogs;
+        return Array.isArray(h)?h.filter(x=>this.homeCatalogNames().includes(x)):[];
+    },
+    homeMoveRow(i,delta){
+        const rows=this.homeOrder(),j=i+delta;
+        if(i<0||i>=rows.length||j<0||j>=rows.length)return;
+        [rows[i],rows[j]]=[rows[j],rows[i]];
+        Storage.updateSetting('homeCatalogOrder',rows);this.renderRails();this.renderSettings();
+    },
+    homeToggleRow(i){
+        const name=this.homeOrder()[i];if(!name)return;
+        const h=this.homeHidden();Storage.updateSetting('homeHiddenCatalogs',h.includes(name)?h.filter(x=>x!==name):[...h,name]);this.renderRails();this.renderSettings();
+    },
+    homeResetRows(){
+        Storage.updateSetting('homeCatalogOrder',[]);Storage.updateSetting('homeHiddenCatalogs',[]);this.renderRails();this.renderSettings();
+    },
+    homeVisibleRails(rails){
+        const order=this.homeOrder(),hidden=this.homeHidden();
+        return rails.map((rail,i)=>({rail,i})).filter(x=>!hidden.includes(x.rail.title)).sort((a,b)=>{
+            const rank=t=>order.includes(t)?order.indexOf(t):order.length;
+            return rank(a.rail.title)-rank(b.rail.title)||a.i-b.i;
+        });
+    },
+    homeHeroItems(){
+        const s=Storage.getSettings();
+        if(!this.liveRails?.length)return this.heroList||[];
+        const source=this.liveRails.find(r=>r.title===s.homeHeroSource)||this.liveRails.find(r=>r.title==='Trending Now')||this.liveRails[0];
+        const count=Math.max(3,Math.min(10,Number(s.homeHeroCount)||5));
+        return (source.items||[]).filter(t=>t&&(t.poster||t.cover||t.posterXL)).slice(0,count);
+    },
+    homeScrollRail(btn,direction){
+        const row=btn.closest('.home-section')?.querySelector('.rail-row');if(row)row.scrollBy({left:direction*Math.max(160,row.clientWidth*.8),behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+    },
+    homeStopHero(){
+        clearInterval(this.heroTimer);this.heroTimer=null;
+        this._heroPaused=false;
+        if(typeof GAnimePlus!=='undefined')clearTimeout(GAnimePlus._trailerTimer);
+        document.querySelectorAll('#homeHero .ga-hero-trailer').forEach(el=>el.remove());
+    },
     renderHome() {
         this.renderHero();
         this.renderContinueWatching();
@@ -188,7 +240,7 @@ Object.assign(App, {
         if (!entries.length && !hiddenCount) { cw.innerHTML = ''; return; }
         cw.innerHTML = `
             <div class="home-section">
-                <div class="section-label">CONTINUE WATCHING${hiddenCount ? ` <button class="btn-mini cw-hidden-toggle" onclick="App.toggleCwHidden()">${this._cwShowHidden ? 'Hide hidden' : 'Show hidden (' + hiddenCount + ')'}</button>` : ''}</div>
+                <div class="section-label">Continue watching${hiddenCount ? ` <button class="btn-mini cw-hidden-toggle" onclick="App.toggleCwHidden()">${this._cwShowHidden ? 'Hide hidden' : 'Show hidden (' + hiddenCount + ')'}</button>` : ''}</div>
                 <div class="rail-row">
                     ${entries.map(e => {
                         const cached = this.titleCache[e.id];
@@ -218,8 +270,9 @@ Object.assign(App, {
                             ? (t.type === 'Movie' ? 'Resume' : 'Resume EP ' + next) + ' at ' + resumeTime
                             : 'EP ' + next + (nextEp && nextEp.title ? ' · ' + this._escEp(nextEp.title) : '') + (total ? ' · ' + watchedCount + '/' + total + ' watched' : '');
                         const pct = total ? Math.max(0, Math.min(100, Math.round(watchedCount / total * 100))) : 0;
-                        const art = this._safeImgUrl(meta.cover || t.cover)
-                            ? `background-image:url('${this._safeImgUrl(meta.cover || t.cover)}'); background-size:cover; background-position:center 30%`
+                        const artwork=prefs.continueWatchingStyle==='poster'?(meta.poster||t.poster||meta.cover||t.cover):(meta.cover||t.cover||meta.poster||t.poster);
+                        const art = this._safeImgUrl(artwork)
+                            ? `background-image:url('${this._safeImgUrl(artwork)}'); background-size:cover; background-position:center 30%`
                             : `background:linear-gradient(150deg, hsl(${meta.hue || t.hue || 210} 60% 38%), hsl(${(meta.hue || t.hue || 210) + 45} 65% 20%))`;
                         const hidden = isHidden(e);
                         return `
@@ -306,8 +359,8 @@ Object.assign(App, {
     railHeadHTML(key, title) {
         return `
             <div class="rail-head">
-                <div class="section-label">${title.toUpperCase()}</div>
-                <button class="viewall-link" onclick="App.openSeeAll('${key}')">View All</button>
+                <h2 class="section-label">${this.esc(title)}</h2>
+                <div class="mh-rail-actions"><button class="mh-rail-arrow" aria-label="Scroll left" onclick="App.homeScrollRail(this,-1)">‹</button><button class="mh-rail-arrow" aria-label="Scroll right" onclick="App.homeScrollRail(this,1)">›</button><button class="viewall-link" onclick="App.openSeeAll('${key}')">View all <span aria-hidden="true">›</span></button></div>
             </div>`;
     },
 
@@ -320,7 +373,7 @@ Object.assign(App, {
                letter tiles (his complaint 2026-10-22: fake posters
                "not even same" flashing on every load). Samples are
                only an offline fallback after a failed fetch. */
-            const titles = ['Trending Now', 'Popular This Season', 'Upcoming Next Season', 'All Time Popular', 'Top 100 Anime', 'Top 100 Movies'];
+            const titles = this.homeOrder().filter(t=>!this.homeHidden().includes(t));
             rails.innerHTML = titles.map(title => `
                 <div class="home-section">
                     <div class="rail-head"><div class="section-label">${title.toUpperCase()}</div></div>
@@ -335,7 +388,7 @@ Object.assign(App, {
             const refreshBar = this.homeRefreshFailed
                 ? `<div style="margin:0 0 12px"><span class="text-secondary">Couldn't refresh Home</span> <button class="btn-secondary" onclick="App.homeRefreshFailed=false; App.renderHome()">Retry</button></div>`
                 : '';
-            rails.innerHTML = refreshBar + this.liveRails.map((rail, i) => {
+            rails.innerHTML = refreshBar + this.homeVisibleRails(this.liveRails).map(({rail,i}) => {
                 const key = 'rail' + i;
                 this.railStore[key] = rail;
                 return `
@@ -552,71 +605,43 @@ Object.assign(App, {
 
 
     renderHero() {
-        const box = document.getElementById('homeHero');
-        if (!box) return;
-        if (!this.heroList || !this.heroList.length) {
-            box.innerHTML = this.homeLiveFailed ? '' : '<div class="skl-hero"></div>';
-            return;
+        const box=document.getElementById('homeHero');if(!box)return;
+        clearInterval(this.heroTimer);this.heroTimer=null;
+        const s=Storage.getSettings();this.heroList=this.homeHeroItems();
+        if(s.showHero===false){box.innerHTML='';return;}
+        if(!this.heroList.length){box.innerHTML=this.homeLiveFailed?'':'<div class="skl-hero" role="status" aria-label="Loading featured anime"></div>';return;}
+        const heroes=this.heroList;
+        this.heroIndex=Math.max(0,Number(this.heroIndex)||0)%heroes.length;
+        const t=heroes[this.heroIndex],id=this._sid(t.id),entry=Storage.getLocalEntry(t.id);
+        const poster=this._safeImgUrl(t.posterXL||t.poster||t.cover),banner=this._safeImgUrl(t.cover||t.posterXL||t.poster);
+        const mode=['auto','poster','banner'].includes(s.homeHeroArtwork)?s.homeHeroArtwork:'auto';
+        const mobile=mode==='banner'?banner:poster,desktop=mode==='poster'?poster:banner;
+        const status=t.status?String(t.status).replace(/_/g,' '):'';
+        const unreleased=['NOT_YET_RELEASED','CANCELLED'].includes(String(t.status||'').toUpperCase().replace(/ /g,'_'));
+        const dots=heroes.map((h,i)=>`<button class="hero-dot ${i===this.heroIndex?'active':''}" aria-label="Featured anime ${i+1}" onclick="App.heroGo(${i})"></button>`).join('');
+        const meta=[t.score?'★ '+t.score:'',t.year,t.type,status].filter(Boolean);
+        box.innerHTML=`<div class="hero mh-hero" data-artwork="${mode}" onmouseenter="App._heroPaused=true" onmouseleave="App._heroPaused=false" onfocusin="App._heroPaused=true" onfocusout="if(!this.contains(event.relatedTarget)) App._heroPaused=false">
+            <picture class="mh-hero-media"><source media="(min-width:768px)" srcset="${desktop}"><img src="${mobile}" alt="" fetchpriority="high" onerror="this.onerror=null;this.closest('picture').hidden=true"></picture>
+            <div class="hero-shade"></div><div class="hero-content">
+                <div class="mh-eyebrow">Featured anime</div>
+                <h1 class="hero-title">${this.esc(t.title)}</h1>
+                ${s.homeHeroMetadata!==false?`<div class="hero-meta">${meta.map(x=>this.esc(String(x))).join(' · ')}</div>`:''}
+                ${s.homeHeroGenres!==false&&t.genres?.length?`<div class="hero-genres">${t.genres.map(g=>`<button class="gpill" data-genre="${this.esc(g)}" onclick="App.searchGenre(this.dataset.genre)">${this.esc(g)}</button>`).join('')}</div>`:''}
+                ${s.homeHeroSynopsis!==false&&t.synopsis?`<div class="hero-synopsis">${this.esc(t.synopsis)}</div>`:''}
+                <div class="hero-actions">
+                    ${unreleased?'':`<button class="btn-play" onclick="App.playTitle('${id}')"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg> Watch</button>`}
+                    <button class="btn-ghost btn-mylist" onclick="App.toggleMyList('${id}')">${entry?.status?'✓ '+this.esc(entry.status):'+ My List'}</button>
+                    <button class="btn-ghost btn-details" aria-label="Details" onclick="App.openDetails('${id}')"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v1"/></svg><span>Details</span></button>
+                </div><div class="hero-dots">${dots}</div>
+            </div></div>`;
+        if(s.homeHeroAutoRotate!==false&&heroes.length>1&&!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches){
+            this.heroTimer=setInterval(()=>{if(this.currentScreen!=='screen-home'||document.hidden||this._heroPaused||document.getElementById('appViewport')?.classList.contains('hidden'))return;this.heroGo((this.heroIndex+1)%this.heroList.length);},Math.max(4,Math.min(15,Number(s.homeHeroInterval)||8))*1000);
         }
-        const heroes = this.heroList;
-        if (this.heroIndex >= heroes.length) this.heroIndex = 0;
-        const t = heroes[this.heroIndex];
-        const localEntry = Storage.getLocalEntry(t.id);
-        const inList = !!(localEntry && localEntry.status);
-        const dots = heroes.map((h, i) =>
-            `<button class="hero-dot ${i === this.heroIndex ? 'active' : ''}" onclick="App.heroGo(${i})"></button>`).join('');
-        /* Mobile hero (2026-10-27, v3): the wide banner crops badly
-           in a tall phone frame, so mobile uses the portrait poster
-           instead; desktop keeps the banner. Falls back to the
-           banner when a title has no poster. */
-        const isMobileHero = typeof window !== 'undefined' && !!window.matchMedia &&
-            window.matchMedia('(max-width: 640px)').matches;
-        /* Phase 4: the mobile hero is a one-at-a-time big display
-           like Details, so it takes the extraLarge variant when
-           present and falls back to the grid poster otherwise —
-           grid cards alone moved to large, hero quality unchanged. */
-        const mobileArt = t.posterXL || t.poster;
-        const heroBg = (isMobileHero && mobileArt) ? mobileArt : t.cover;
-        const coverStyle = heroBg
-            ? `background-image:url('${this._safeImgUrl(heroBg)}'); background-size:cover; background-position:center 22%`
-            : `background:linear-gradient(160deg, hsl(${t.hue} 62% 36%), hsl(${t.hue + 50} 70% 14%) 70%)`;
-        /* Hero per Fix 3 ("our new design"): chips row (score ·
-           format · status · year), big title, second-language
-           title line, CLICKABLE genre pills (→ Search with that
-           genre selected), justified synopsis. */
-        const statusLabel = t.status ? String(t.status).replace(/_/g, ' ') : '';
-        box.innerHTML = `
-            <div class="hero" style="${coverStyle}" onmouseenter="App._heroPaused=true" onmouseleave="App._heroPaused=false">
-                <div class="hero-shade"></div>
-                <div class="hero-content">
-                    <div class="hero-chips">
-                        <span class="hchip">★ ${t.score}</span>
-                        <span class="hchip">${t.type}</span>
-                        ${statusLabel ? `<span class="hchip">${statusLabel}</span>` : ''}
-                        <span class="hchip">${t.year}</span>
-                    </div>
-                    <div class="hero-title">${this.esc(t.title)}</div>
-                    ${(t.titleRomaji && t.titleRomaji !== t.title) ? `<div class="hero-title-sub">${this._escEp(t.titleRomaji)}</div>` : ''}
-                    ${(t.genres && t.genres.length) ? `<div class="hero-genres">${t.genres.map(g => `<button class="gpill" data-genre="${this.esc(g)}" onclick="App.searchGenre(this.dataset.genre)">${this.esc(g)}</button>`).join('')}</div>` : ''}
-                    <div class="hero-synopsis justified">${this.esc(t.synopsis)}</div>
-                    <div class="hero-actions">
-                        <button class="btn-play" onclick="App.playTitle('${this._sid(t.id)}')">▶ Play</button>
-                        <button class="btn-ghost btn-mylist" onclick="App.toggleMyList('${this._sid(t.id)}')">${inList ? '✓ ' + localEntry.status : '+ My List'}</button>
-                        <button class="btn-ghost btn-details" onclick="App.openDetails('${this._sid(t.id)}')">Details</button>
-                    </div>
-                    <div class="hero-dots">${dots}</div>
-                </div>
-            </div>`;
-        if (this.heroTimer) clearInterval(this.heroTimer);
-        this.heroTimer = setInterval(() => {
-            if (this.currentScreen !== 'screen-home') return;
-            if (this._heroPaused) return;
-            this.heroGo((this.heroIndex + 1) % this.heroList.length);
-        }, 6000);
     },
 
     heroGo(i) {
         this.heroIndex = i;
+        this._heroPaused=false;
         this.renderHero();
     },
 

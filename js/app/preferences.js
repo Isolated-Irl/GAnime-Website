@@ -22,12 +22,10 @@ Object.assign(App, {
             </div>
             <div class="section-label">HOME & DETAILS</div>
             <div class="settings-group">
-                ${this.sSelect('heroStyle', 'Hero Style', ['full_bleed', 'card'])}
-                ${this.sToggle('showHero', 'Show featured anime on Home')}
+                ${this.sRow('Homescreen','Hero and catalog rows',"App.openSettingsPage('homescreen','layout')")}
+                ${this.sRow('Poster customization','Size, shape and metadata',"App.openSettingsPage('posters','layout')")}
+                ${this.sRow('Continue watching','Cards and progress',"App.openSettingsPage('homecw','layout')")}
                 ${this.sRow('Collections', 'Create custom catalog groupings with folders shown on Home.', "App.collectionPicker()")}
-                ${this.sToggle('showContinueWatching', 'Show Continue Watching')}
-                ${this.sSelect('continueWatchingStyle', 'Continue Watching cards', ['cinema', 'wide', 'poster'])}
-                ${this.sSelect('globalCatalogOrientation', 'Catalogue artwork', ['portrait', 'landscape'])}
             </div>
             <div class="section-label">STREAMS</div>
             <div class="settings-group">
@@ -39,6 +37,47 @@ Object.assign(App, {
                     ${['minimal', 'details'].map(mode => `<option ${Storage.getEpDesign() === mode ? 'selected' : ''}>${mode}</option>`).join('')}
                 </select></label>
             </div>`;
+    },
+
+    pageHomescreen(){
+        const hidden=this.homeHidden(),rows=this.homeOrder();
+        return `${this.backHeader('Homescreen')}<div class="section-label">FEATURED HERO</div><div class="settings-group">
+        ${this.sToggle('showHero','Show featured anime')}
+        ${this.sSelect('heroStyle','Hero style',['full_bleed','card'])}
+        ${this.sSelect('homeHeroArtwork','Artwork',['auto','poster','banner'])}
+        ${this.sSelect('homeHeroHeight','Hero height',['compact','standard','expanded'])}
+        ${this.sSelect('homeHeroSource','Hero source',this.homeCatalogNames())}
+        ${this.sSelect('homeHeroCount','Featured titles',[3,4,5,6,7,8,9,10])}
+        ${this.sToggle('homeHeroAutoRotate','Auto rotate')}
+        ${this.sSlider('homeHeroInterval','Rotation interval',4,15,'s')}
+        ${this.sToggle('homeHeroSynopsis','Show synopsis')}
+        ${this.sToggle('homeHeroGenres','Show genres')}
+        ${this.sToggle('homeHeroMetadata','Show metadata')}
+        </div><div class="section-label">CATALOG ORDER</div><div class="settings-group mh-row-settings">
+        ${rows.map((name,i)=>`<div class="setting-row"><label><input type="checkbox" ${hidden.includes(name)?'':'checked'} onchange="App.homeToggleRow(${i})"> ${this.esc(name)}</label><div><button class="btn-mini" aria-label="Move up" ${i===0?'disabled':''} onclick="App.homeMoveRow(${i},-1)">↑</button><button class="btn-mini" aria-label="Move down" ${i===rows.length-1?'disabled':''} onclick="App.homeMoveRow(${i},1)">↓</button></div></div>`).join('')}
+        <button class="btn-text-link" onclick="App.homeResetRows()">Reset catalog order and visibility</button></div>`;
+    },
+    pagePosters(){
+        const s=Storage.getSettings(),width=Number(s.homePosterWidth)||126,portrait=s.globalCatalogOrientation!=='landscape';
+        return `${this.backHeader('Poster customization')}<div class="settings-group mh-poster-preview"><div class="poster-card"><div class="poster-art" style="width:${portrait?width:Math.round(width*180/110)}px;background:var(--bg-elevated);border:1px solid var(--border-subtle)">Preview</div><div class="poster-title">Title</div><div class="poster-meta">${portrait?'2:3':'16:9'}</div></div></div><div class="settings-group">
+        ${this.sSelect('homePosterWidth','Poster width (px)',[104,112,120,126,134,140])}
+        ${this.sSelect('homePosterRadius','Corner radius (px)',[0,4,8,12,16])}
+        ${this.sSelect('homePosterGap','Poster spacing (px)',[8,10,12,16,20])}
+        ${this.sSelect('globalCatalogOrientation','Artwork orientation',['portrait','landscape'])}
+        ${this.sSelect('homeGridDensity','View All grid density',['adaptive','large','dense'])}
+        ${this.sToggle('homePosterLabels','Show title')}
+        ${this.sToggle('homePosterMetadata','Show score and year')}
+        ${this.sToggle('homeLibraryBadge','Show library badge')}
+        </div>`;
+    },
+    pageHomeCW(){
+        return `${this.backHeader('Continue watching')}<div class="settings-group">
+        ${this.sToggle('showContinueWatching','Show Continue Watching')}
+        ${this.sSelect('continueWatchingStyle','Card style',['cinema','wide','poster'])}
+        ${this.sToggle('cwShowTitle','Show title')}
+        ${this.sToggle('cwShowBadge','Show episode / status text')}
+        ${this.sToggle('homeCwProgress','Show progress bar')}
+        </div>`;
     },
 
     pagePlayback() {

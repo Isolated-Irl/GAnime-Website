@@ -25,13 +25,14 @@ Object.assign(App, {
         const prev = this.currentScreen;
         if (prev && prev !== 'screen-details' && prev !== 'screen-streams' && prev !== screenId) this._returnScreen = prev;
         this.currentScreen = screenId;
+        if(prev==='screen-home'&&screenId!=='screen-home')this.homeStopHero();
         if (screenId !== 'screen-calendar') this._calStopTick();
         this.hoverOut();
         if (screenId === 'screen-search' && !this.searchReady) this.renderSearch();
         // Continue Watching reflects the watched store EVERY time
         // Home is entered — it used to render only once at launch,
         // so episodes marked in Details never showed up here.
-        if (screenId === 'screen-home') this.renderContinueWatching();
+        if (screenId === 'screen-home') {this.renderHero();this.renderContinueWatching();this.renderCollections();this.renderRails();}
         if (screenId === 'screen-library') this.renderLibrary();
         if (screenId === 'screen-calendar') this.renderCalendar();
         // Home re-fetches live AniList data when revisited (45s throttle).

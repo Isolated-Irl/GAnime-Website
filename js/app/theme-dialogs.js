@@ -22,6 +22,17 @@ Object.assign(App, {
         document.body.classList.toggle('amoled-black', !!settings.amoledBlack);
         document.body.classList.toggle('accent-gradient', !!settings.accentGradient);
 
+        const num=(v,d,min,max)=>Number.isFinite(Number(v))?Math.max(min,Math.min(max,Number(v))):d;
+        const width=num(settings.homePosterWidth,126,104,140);
+        rootStyle.setProperty('--mh-poster-width',width+'px');
+        rootStyle.setProperty('--mh-landscape-width',(width*180/110)+'px');
+        rootStyle.setProperty('--mh-poster-radius',num(settings.homePosterRadius,12,0,16)+'px');
+        rootStyle.setProperty('--mh-poster-gap',num(settings.homePosterGap,12,8,20)+'px');
+        document.body.dataset.mhHeroHeight=['compact','standard','expanded'].includes(settings.homeHeroHeight)?settings.homeHeroHeight:'standard';
+        document.body.dataset.mhGrid=['adaptive','large','dense'].includes(settings.homeGridDensity)?settings.homeGridDensity:'adaptive';
+        document.body.classList.toggle('mh-hide-poster-labels',settings.homePosterLabels===false);
+        document.body.classList.toggle('mh-hide-poster-meta',settings.homePosterMetadata===false);
+        document.body.classList.toggle('mh-hide-cw-progress',settings.homeCwProgress===false);
         const nav = document.getElementById('floatingNav');
         const viewport = document.getElementById('appViewport');
         if (nav && viewport) {
@@ -41,7 +52,13 @@ Object.assign(App, {
     updateSetting(key, value) {
         Storage.updateSetting(key, value);
         this.applyTheme();
-        if (['showContinueWatching', 'continueWatchingStyle'].includes(key)) this.renderContinueWatching();
+        if (['showContinueWatching','continueWatchingStyle','cwShowTitle','cwShowBadge','homeCwProgress'].includes(key)) this.renderContinueWatching();
+        if (key==='homeHeroSource')this.heroIndex=0;
+        if (key.startsWith('homeHero')||['showHero','heroStyle','heroTrailerAutoplay','heroTrailerSound','heroTrailerDelay','dynamicBackgroundColor'].includes(key)){
+            if(this.currentScreen==='screen-home')this.renderHero();else this.homeStopHero();
+        }
+        if(['globalCatalogOrientation','homeLibraryBadge'].includes(key)){this.renderCollections();this.renderRails();}
+        if(key==='homeLibraryBadge'||key==='globalCatalogOrientation')this.searchReady=false;
     },
 
     setAccent(accentId) {
