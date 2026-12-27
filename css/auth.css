@@ -68,3 +68,39 @@ body.glass-off #authGateScreen .auth-card { background:var(--auth-surface); -web
 @media (min-width:800px) and (pointer:coarse) { #authGateScreen .auth-card { max-width:620px; } }
 @media (max-width:360px) { #authGateScreen { padding-inline:12px; } #authGateScreen .auth-card { padding:20px 16px; gap:16px; border-radius:24px; } }
 @media (max-height:570px) { #authGateScreen .auth-layout { margin-block:0; } }
+
+/* Refined entry typography: quiet labels, expressive titles, compact rhythm.
+   Use installed Inter or the platform UI font; no external font requests. */
+#authGateScreen {
+    font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    padding-block: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-bottom));
+}
+#authGateScreen .auth-card { gap:16px; padding:clamp(20px,5vw,34px); }
+#authGateScreen .brand-mark { width:38px; height:38px; }
+#authGateScreen .brand-nime { font-size:25px; font-weight:650; letter-spacing:-.035em; }
+#authGateScreen .auth-heading { gap:6px; }
+#authGateScreen .auth-eyebrow { font-size:11px; line-height:16px; font-weight:600; letter-spacing:.11em; }
+#authGateScreen h1 { font-size:clamp(29px,5vw,38px); font-weight:600; line-height:1.14; letter-spacing:-.04em; }
+#authGateScreen .auth-heading > p:last-child { font-size:14px; line-height:21px; font-weight:400; letter-spacing:0; }
+#authGateScreen .auth-form { gap:12px; }
+#authGateScreen .auth-field { font-size:13px; line-height:18px; font-weight:500; gap:6px; }
+#authGateScreen input { min-height:52px; padding-block:12px; border-radius:14px; font-weight:400; letter-spacing:0; }
+#authGateScreen .auth-reveal { font-size:13px; font-weight:500; }
+#authGateScreen .auth-text { font-size:14px; font-weight:550; letter-spacing:0; }
+#authGateScreen .auth-forgot { margin-top:-9px; margin-bottom:-7px; }
+#authGateScreen .auth-primary, #authGateScreen .auth-guest { min-height:50px; font-size:15px; font-weight:600; letter-spacing:.005em; }
+#authGateScreen .auth-switch { font-size:13px; gap:4px; margin-top:-6px; }
+#authGateScreen .auth-divider { margin-bottom:12px; }
+#authGateScreen .auth-guest-note { margin-top:9px; font-size:12px; line-height:18px; }
+#authGateScreen .auth-intro h2 { font-weight:600; letter-spacing:-.045em; line-height:1.07; }
+#authGateScreen .auth-intro-copy > p:last-child { font-size:15px; line-height:1.6; }
+@media (max-width:360px) {
+    #authGateScreen .auth-card { padding:18px 16px; gap:14px; }
+    #authGateScreen h1 { font-size:28px; }
+}
+@media (min-width:900px) and (pointer:fine) {
+    #authGateScreen .auth-card { gap:20px; }
+    #authGateScreen .auth-form { gap:15px; }
+}
