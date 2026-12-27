@@ -43,45 +43,46 @@ Object.assign(App, {
        does nothing (the chip renders static, no caret). */
     renderTopBar() {
         if(typeof GAnimePlus!=='undefined')GAnimePlus.closeRandomPicker(false);
-        const box = document.getElementById('tbSwap');
-        if (!box) return;
-        const profiles = Storage.getProfiles();
-        const profile = Storage.getActiveProfile();
-        if (!profile) { box.innerHTML = ''; return; }
-        if (profiles.length <= 1) {
-            /* Home avatar rule (2026-10-26): with a single profile
-               there is no switcher to open, so the chip is a plain
-               button straight to the picker page — no dropdown. */
-            box.classList.remove('open');
-            box.innerHTML = `<button class="tb-chip" title="Profiles" onclick="App.returnToProfilePicker()">${this.profileAvatarHTML(profile, 'tb-avatar')}<span class="tb-chip-name">${this.esc(profile.name)}</span></button>`;
+        this.tbClose();
+        const box=document.getElementById('tbSwap');
+        if(!box)return;
+        const profiles=Storage.getProfiles(),profile=Storage.getActiveProfile();
+        if(!profile){box.innerHTML='';return;}
+        if(profiles.length<=1){
+            box.innerHTML=`<button class="tb-chip" title="Profiles" aria-label="Profiles" onclick="App.returnToProfilePicker()">${this.profileAvatarHTML(profile,'tb-avatar')}<span class="tb-chip-name">${this.esc(profile.name)}</span></button>`;
             return;
         }
-        const others = profiles.filter(p => p.id !== profile.id);
-        box.innerHTML = `
-            <button class="tb-chip" aria-label="Switch profile" onclick="App.tbToggle(event)">${this.profileAvatarHTML(profile, 'tb-avatar')}<span class="tb-chip-name">${this.esc(profile.name)}</span><span class="tb-caret">▾</span></button>
-            <span class="tb-alts">${others.map(p => `
-                <button class="tb-alt" title="${this.esc(p.name)}" onclick="App.quickSwapProfile('${this._sid(p.id)}')">${this.profileAvatarHTML(p, 'tb-avatar')}<span class="tb-alt-name">${this.esc(p.name)}</span></button>`).join('')}
-                <button class="tb-alt tb-alt-all" title="All profiles" onclick="App.returnToProfilePicker()">⋯</button>
-            </span>`;
+        const others=profiles.filter(p=>p.id!==profile.id);
+        box.innerHTML=`<button type="button" class="tb-chip" aria-label="Switch profile" aria-expanded="false" aria-controls="mhProfileMenu" onclick="App.tbToggle(event)">${this.profileAvatarHTML(profile,'tb-avatar')}<span class="tb-chip-name">${this.esc(profile.name)}</span><span class="tb-caret">▾</span></button>
+        <section id="mhProfileMenu" aria-label="Profiles" hidden>
+            <div class="mh-profile-current">${this.profileAvatarHTML(profile,'mh-menu-avatar')}<div class="mh-profile-text"><strong>${this.esc(profile.name)}</strong><small>Current profile</small></div><span class="mh-profile-check" aria-label="Active profile">${this.npIcon('check')}</span></div>
+            <div class="mh-profile-divider"></div>
+            ${others.map(p=>`<button type="button" class="mh-profile-row" data-profile="${this.esc(p.id)}" onclick="App.quickSwapProfile(this.dataset.profile)">${this.profileAvatarHTML(p,'mh-menu-avatar')}<span class="mh-profile-text">${this.esc(p.name)}</span></button>`).join('')}
+            <div class="mh-profile-divider"></div>
+            <button type="button" class="mh-profile-manage" onclick="App.tbClose();App.openManageProfilesModal()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M19 10v6m-3-3h6"/></svg><span>Manage profiles</span>${this.npIcon('chevron')}</button>
+        </section>`;
     },
-
     tbToggle(ev) {
-        if (ev) ev.stopPropagation();
-        const box = document.getElementById('tbSwap');
-        if (!box) return;
-        const opening = !box.classList.contains('open');
-        box.classList.toggle('open', opening);
-        if (opening) {
-            const off = e => {
-                if (!box.contains(e.target)) { this.tbClose(); document.removeEventListener('click', off); }
-            };
-            setTimeout(() => document.addEventListener('click', off), 0);
-        }
+        ev?.stopPropagation();
+        const box=document.getElementById('tbSwap'),menu=box?.querySelector('#mhProfileMenu');
+        if(!menu)return;
+        if(!menu.hidden){this.tbClose();return;}
+        if(typeof GAnimePlus!=='undefined')GAnimePlus.closeRandomPicker(false);
+        box.classList.add('open');menu.hidden=false;
+        box.querySelector('.tb-chip')?.setAttribute('aria-expanded','true');
+        this._tbOutside=e=>{if(!box.contains(e.target))this.tbClose();};
+        this._tbKey=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();this.tbClose(true);}};
+        document.addEventListener('click',this._tbOutside);
+        document.addEventListener('keydown',this._tbKey,true);
     },
-
-    tbClose() {
-        const box = document.getElementById('tbSwap');
-        if (box) box.classList.remove('open');
+    tbClose(restoreFocus=false) {
+        const box=document.getElementById('tbSwap'),menu=box?.querySelector('#mhProfileMenu'),chip=box?.querySelector('.tb-chip');
+        if(menu)menu.hidden=true;
+        box?.classList.remove('open');
+        chip?.setAttribute('aria-expanded','false');
+        if(this._tbOutside){document.removeEventListener('click',this._tbOutside);this._tbOutside=null;}
+        if(this._tbKey){document.removeEventListener('keydown',this._tbKey,true);this._tbKey=null;}
+        if(restoreFocus)chip?.focus({preventScroll:true});
     },
 
     /* Top-bar logo returns to Home and refreshes it. */
