@@ -12,28 +12,79 @@ Object.assign(App, {
   },
 
     /* ---------- Profiles ---------- */
-    renderProfiles() {
-        const grid = document.getElementById('profilesGridContainer');
-        if (!grid) return;
-        const profiles = Storage.getProfiles();
-        const limit = Config.PROFILE_LIMIT || 3;
-        const atLimit = profiles.length >= limit;
-        grid.innerHTML = profiles.map(p => `
-            <button class="profile-card" onclick="App.selectProfile('${this._sid(p.id)}')">
-                ${this.profileAvatarHTML(p)}
-                <span class="profile-name">${this.esc(p.name)}</span>
-                ${p.isPrimary ? '<span class="primary-badge">PRIMARY</span>' : ''}
-            </button>
-        `).join('') + (atLimit ? `
-            <div class="profile-card add-card is-disabled" aria-disabled="true">
-                <span class="profile-avatar add-avatar">✓</span>
-                <span class="profile-name">Profile limit reached (${profiles.length}/${limit})</span>
-            </div>` : `
-            <button class="profile-card add-card" onclick="App.openAddProfile()">
-                <span class="profile-avatar add-avatar">+</span>
-                <span class="profile-name">Add Profile</span>
-            </button>`);
-    },
+    npIcon(name){
+    const paths={
+      back:'<path d="m12 19-7-7 7-7M5 12h14"/>',edit:'<path d="m15 5 4 4M4 20l4-1 12-12-4-4L4 15z"/>',trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6"/>',plus:'<path d="M12 5v14M5 12h14"/>',chevron:'<path d="m9 6 6 6-6 6"/>',palette:'<path d="M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1-4 1.5 1.5 0 0 1 1-2h2a4 4 0 0 0 4-4c0-4-4-8-9-8Z"/><circle cx="7" cy="11" r=".7"/><circle cx="10" cy="7" r=".7"/><circle cx="15" cy="7" r=".7"/>',check:'<path d="m5 12 4 4L19 6"/>',shuffle:'<path d="M4 6h3c4 0 6 12 10 12h3m-4-4 4 4-4 4M4 18h3c4 0 6-12 10-12h3m-4-4 4 4-4 4"/>'
+    };
+    return `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]||paths.plus}</svg>`;
+  },
+
+    npAvatarArt(name){
+    const animal={
+      Bram:'<circle cx="11" cy="12" r="5"/><circle cx="29" cy="12" r="5"/>',
+      Moo:'<path d="m12 12-7-6 1 10m22-4 7-6-1 10"/><path d="M10 24h5m10 0h5"/>',
+      Pig:'<path d="m10 13-3-7 10 5m13 2 3-7-10 5"/><ellipse cx="20" cy="25" rx="7" ry="4"/><path d="M18 25h.1m4 0h.1"/>',
+      Owl:'<path d="m8 14 1-7 8 5m15 2-1-7-8 5"/><circle cx="14" cy="20" r="5"/><circle cx="26" cy="20" r="5"/><path d="m18 26 2 3 2-3"/>',
+      Leo:'<path d="m20 4 5 3 6-1 2 6 5 4-2 6 1 6-6 3-4 5-7-2-7 2-4-5-6-3 1-6-2-6 5-4 2-6 6 1Z"/>',
+      Cat:'<path d="M8 18 7 6l10 7m15 5L33 6l-10 7M5 23l7 1m-6 5 7-2m22-4-7 1m6 5-7-2"/>',
+      Fox:'<path d="m8 18-2-13 13 9m13 4 2-13-13 9M9 23l11 9 11-9"/>',
+      Bunny:'<path d="M13 14C6 0 16-1 19 13m8 1C34 0 24-1 21 13"/>',
+      Panda:'<circle cx="10" cy="12" r="5" fill="currentColor"/><circle cx="30" cy="12" r="5" fill="currentColor"/><ellipse cx="14" cy="21" rx="4" ry="5"/><ellipse cx="26" cy="21" rx="4" ry="5"/>',
+      Frog:'<circle cx="11" cy="13" r="6"/><circle cx="29" cy="13" r="6"/><path d="M11 26q9 7 18 0"/>',
+      Monk:'<circle cx="7" cy="21" r="5"/><circle cx="33" cy="21" r="5"/><path d="M13 28q7 4 14 0"/>',
+      Koala:'<circle cx="8" cy="14" r="6"/><circle cx="32" cy="14" r="6"/><ellipse cx="20" cy="24" rx="3" ry="5" fill="currentColor"/>',
+      Penguin:'<path d="M9 19q0-10 11-10t11 10M10 26l-5 7m25-7 5 7"/><path d="m17 25 3 3 3-3Z"/>',
+      Tiger:'<path d="M10 13 7 7l10 5m13 1 3-6-10 5M20 12v5M11 18l3 2m15-2-3 2"/>',
+      Otter:'<circle cx="10" cy="13" r="4"/><circle cx="30" cy="13" r="4"/><path d="M13 25q7 8 14 0M7 24h5m16 0h5"/>',
+      Wolf:'<path d="m8 18-1-13 11 8m14 5 1-13-11 8M10 27l10 6 10-6"/>',
+      Deer:'<path d="M13 13 9 6 6 4m4 4 4-5m13 10 4-7 3-2m-4 4-4-5M9 16 5 11m26 5 4-5"/>'
+    };
+    const symbols={
+      Ghost:'<path d="M8 31V18a12 12 0 0 1 24 0v13l-6-4-6 4-6-4z"/><circle cx="15" cy="19" r="1.7" fill="currentColor"/><circle cx="25" cy="19" r="1.7" fill="currentColor"/>',
+      Bot:'<rect x="8" y="11" width="24" height="21" rx="6"/><path d="M20 11V6M5 18v7m30-7v7M15 26h10"/><circle cx="14" cy="19" r="2" fill="currentColor"/><circle cx="26" cy="19" r="2" fill="currentColor"/>',
+      Uni:'<path d="m23 13 3-10 4 12M9 30l3-15 7-5 9 5 4 10-7 7H9Z"/><path d="m14 20 3-1m8 1h.1"/>',
+      Drago:'<path d="m7 28 8-12-4-8 10 5 6-7 1 9 7 6-6 9-8 4-12-1z"/><path d="M23 20h.1m-8 9 6-4"/>',
+      Alien:'<path d="M20 5C3 5 4 22 20 35 36 22 37 5 20 5Z"/><path d="m11 17 6 4m12-4-6 4M18 27h4"/>',
+      Wizard:'<path d="m5 28 10-3 5-19 10 20 5 2-15 6z"/><path d="m16 21 4-2 6 3"/>',
+      Crystal:'<circle cx="20" cy="17" r="12"/><path d="m11 31 3-4m15 4-3-4M8 34h24m-17-19 2 3 4 1-4 2-2 3"/>',
+      Star:'<path d="m20 4 5 10 11 2-8 8 2 11-10-5-10 5 2-11-8-8 11-2z"/>',
+      Moon:'<path d="M30 30A15 15 0 1 1 15 5a13 13 0 0 0 15 25Z"/><path d="M29 7v8m-4-4h8"/>',
+      Sakura:'<path d="M20 19C8 2 3 14 13 21 0 29 12 38 20 26c8 12 20 3 7-5C37 14 32 2 20 19Z"/><circle cx="20" cy="22" r="2"/>',
+      Comet:'<circle cx="27" cy="13" r="7"/><path d="M22 18 7 33m11-18L5 27m20-3-8 12"/>',
+      Flame:'<path d="M20 4c3 8 12 11 12 20a12 12 0 0 1-24 0c0-5 4-10 7-12-1 6 2 8 3 8 5-5 3-11 2-16Z"/>',
+      Cloud:'<path d="M11 30a8 8 0 0 1-1-16 11 11 0 0 1 21 4 6 6 0 0 1-1 12Z"/>',
+      Rocket:'<path d="M14 26 9 21l5-8c7-8 17-8 20-7 1 3 1 13-7 20l-8 5zM12 26 5 34l9-3m5 2-3 5 11-9"/><circle cx="24" cy="16" r="4"/>',
+      Sparkle:'<path d="m20 4 4 11 12 5-12 5-4 11-5-11-11-5 11-5zM32 4v8m-4-4h8"/>'
+    };
+    const common='<path d="M8 21c0-7 5-10 12-10s12 3 12 10c0 8-5 13-12 13S8 29 8 21Z"/><circle cx="15" cy="21" r="1.5" fill="currentColor"/><circle cx="25" cy="21" r="1.5" fill="currentColor"/><path d="m18 27 2 1 2-1"/>';
+    return `<svg class="np-avatar-art" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${symbols[name]||(animal[name]||'')+common}</svg>`;
+  },
+
+    npFace(profile,cls=''){
+    const a=this.avatarOf(profile),url=this.npUrl(profile&&profile.avatarUrl);
+    return `<span class="np-face ${cls}" style="--avatar-color:${a.bg}"><span class="np-face-art"${url?' hidden':''}>${this.npAvatarArt(a.name)}</span>${url?`<img src="${this.npEscape(url)}" alt="" referrerpolicy="no-referrer" onerror="this.previousElementSibling.hidden=false;this.remove()">`:''}</span>`;
+  },
+
+    renderProfiles(){
+    const grid=this.npEl('profilesGridContainer');if(!grid)return;
+    const profiles=Storage.getProfiles(),limit=Config.PROFILE_LIMIT||3;
+    grid.innerHTML=profiles.map(p=>`<button type="button" class="np-profile-choice" data-profile="${this.npEscape(p.id)}" onclick="App.selectProfile(this.dataset.profile)">${this.npFace(p)}<span class="np-profile-name">${this.npEscape(p.name)}</span><span class="np-profile-role">${p.isPrimary?'Primary':''}</span></button>`).join('')+(profiles.length<limit?`<button type="button" class="np-profile-choice np-add-choice" onclick="App.openAddProfile()"><span class="np-face">${this.npIcon('plus')}</span><span class="np-profile-name">Add profile</span><span class="np-profile-role"></span></button>`:'');
+    const manager=this.npEl('npManageRows');
+    if(manager)manager.innerHTML=profiles.map(p=>`<div class="np-manage-row">${this.npFace(p,'np-small')}<div class="np-manage-name"><strong>${this.npEscape(p.name)}</strong><small>${p.isPrimary?'Primary profile':p.usePrimaryAddons?'Shares primary addons':'Independent addons'}</small></div><button type="button" class="np-icon-btn" aria-label="Edit ${this.npEscape(p.name)}" data-profile="${this.npEscape(p.id)}" onclick="App.editProfile(this.dataset.profile)">${this.npIcon('edit')}</button>${profiles.length>1?`<button type="button" class="np-icon-btn np-danger" aria-label="Delete ${this.npEscape(p.name)}" data-profile="${this.npEscape(p.id)}" onclick="App.deleteProfile(this.dataset.profile)">${this.npIcon('trash')}</button>`:''}</div>`).join('');
+    const add=this.npEl('npManageAdd'),count=this.npEl('npManageCount');if(add)add.hidden=profiles.length>=limit;if(count)count.textContent=`${profiles.length} of ${limit} profiles`;
+  },
+
+    npManageMode(manage){
+    this._npManaging=!!manage;
+    const picker=this.npEl('npPickerContent'),panel=this.npEl('npManageContent'),screen=this.npEl('profilePickerScreen');
+    if(picker)picker.hidden=manage;if(panel)panel.hidden=!manage;if(screen)screen.setAttribute('aria-labelledby',manage?'npManageHeading':'npPickerHeading');
+    this.renderProfiles();
+  },
+
+    npCloseManage(){
+    this.npManageMode(false);
+    this.npEl('npPickerHeading')?.focus();
+  },
 
     selectProfile(id) {
         this.trackingLists = null;
@@ -69,6 +120,9 @@ Object.assign(App, {
             return;
         }
         try { localStorage.setItem('ganime_last_route', JSON.stringify({ screen: 'add-profile', at: Date.now() })); } catch (e) {}
+        this._npReturnManage = !!this._npManaging;
+        this._npView = 'editor';
+        this._npSubviewSnapshot = null;
         this._editId = null;
         this._np = { name: this.nextProfileName(), avatarName: 'Bram', avatarUrl: '', usePrimaryAddons: false, accentId: Config.DEFAULT_SETTINGS.accentId };
         document.getElementById('profilePickerScreen').classList.add('hidden');
@@ -78,8 +132,12 @@ Object.assign(App, {
     },
 
     closeAddProfile() {
+        const manage = this._npReturnManage;
+        this._npReturnManage = false;
+        this._npView = 'editor';
         document.getElementById('addProfileScreen').classList.add('hidden');
-        this.showProfilePicker();
+        if (manage && Storage.getProfiles().length) this.openManageProfilesModal();
+        else this.showProfilePicker();
     },
 
     npEscape(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));},
@@ -90,50 +148,56 @@ Object.assign(App, {
 
     npCategory(a){return a.category||(['Ghost','Uni','Drago','Alien'].includes(a.name)?'Fantasy':a.name==='Bot'?'Icons':'Animals');},
 
-    npOptions(){const n=this._np;return Config.AVATAR_CATALOG.filter(a=>n.category==='All'||this.npCategory(a)===n.category).map(a=>`<button type="button" class="np-avatar-choice" data-avatar="${this.npEscape(a.name)}" aria-label="${this.npEscape(a.name)}" aria-pressed="${a.name===n.avatarName&&!n.avatarUrl}" style="--avatar-color:${a.bg}" onclick="App.npSetAvatar(this.dataset.avatar)"><span aria-hidden="true">${a.emoji}</span><span class="np-check" aria-hidden="true">✓</span></button>`).join('');},
+    npOptions(){
+    const n=this._np;
+    return Config.AVATAR_CATALOG.filter(a=>n.category==='All'||this.npCategory(a)===n.category).map(a=>`<button type="button" class="np-avatar-choice" data-avatar="${this.npEscape(a.name)}" aria-label="${this.npEscape(a.name)}" aria-pressed="${a.name===n.avatarName&&!n.avatarUrl}" onclick="App.npSetAvatar(this.dataset.avatar)"><span class="np-face" style="--avatar-color:${a.bg}">${this.npAvatarArt(a.name)}<span class="np-check">${this.npIcon('check')}</span></span><span class="np-avatar-name">${this.npEscape(a.name)}</span></button>`).join('');
+  },
+
+    npEditorBack(){
+    if(this._npView==='avatars'||this._npView==='theme'){this.npCloseSubview(false);return;}
+    if(this._editId)this.closeEditProfilePage();else this.closeAddProfile();
+  },
+
+    npOpenSubview(view){
+    if(!this._np||!['avatars','theme'].includes(view))return;
+    this._npSubviewSnapshot={avatarName:this._np.avatarName,avatarUrl:this._np.avatarUrl,accentId:this._np.accentId};
+    this._npView=view;this.renderAddProfile();this.npEl('npHeading')?.focus();
+  },
+
+    npCloseSubview(apply){
+    if(!this._np)return;
+    if(apply&&this._npView==='avatars'&&!this.npPreviewUrl()){this.npEl('npUrlInput')?.focus();return;}
+    if(!apply&&this._npSubviewSnapshot)Object.assign(this._np,this._npSubviewSnapshot);
+    this._npSubviewSnapshot=null;this._npView='editor';this.renderAddProfile();this.npEl('npHeading')?.focus();
+  },
 
     renderAddProfile(){
     const root=this.npEl('addProfileRoot'),n=this._np;if(!root||!n)return;
-    const profiles=Storage.getProfiles(),editing=this._editId?Storage.getProfile(this._editId):null,primary=editing?!!editing.isPrimary:profiles.length===0,limit=Config.PROFILE_LIMIT||3;
-    const slot=editing?Math.max(1,profiles.findIndex(p=>p.id===editing.id)+1):n.savedId&&profiles.some(p=>p.id===n.savedId)?profiles.findIndex(p=>p.id===n.savedId)+1:Math.min(profiles.length+1,limit);
-    const av=Config.AVATAR_CATALOG.find(a=>a.name===n.avatarName)||Config.AVATAR_CATALOG[0];
-    n.category=n.category||this.npCategory(av);n.accentId=n.accentId||Config.DEFAULT_SETTINGS.accentId;
-    const themes=Config.ACCENT_PRESETS.map(p=>`<option value="${this.npEscape(p.id)}"${p.id===n.accentId?' selected':''}>${this.npEscape(p.name)}</option>`).join('');
-    const back=profiles.length?`<button type="button" class="np-back" aria-label="Back" onclick="App.${editing?'closeEditProfilePage':'closeAddProfile'}()">&#8592;</button>`:'';
-    root.innerHTML=`
-      <header class="np-head"><div class="np-top">${back}<span class="np-kicker">YOUR ANIME SPACE</span><span class="np-count">Profile ${slot} of ${limit}</span></div>
-      <h1 id="npHeading">${editing?'Edit your profile':primary?'Make it yours.':'Create a profile'}</h1>
-      <p>${editing?'Update your identity and preferences.':primary?'Create your first profile and make GAnime your own.':'A personal space for your anime, library and watch progress.'}</p>
-      <div class="np-slots" aria-hidden="true">${Array.from({length:limit},(_,i)=>`<span class="${i===slot-1?'current':i<profiles.length?'used':''}"></span>`).join('')}</div></header>
-      <div class="np-layout">
-        <aside class="np-preview" aria-label="Live profile preview"><span class="np-kicker">LIVE PREVIEW</span>
-          <div class="np-art" id="npArt"><div class="np-orbit" aria-hidden="true"></div><div id="npAvatar" class="np-avatar"><span id="npEmoji" aria-hidden="true">${av.emoji}</span><img id="npImage" alt="" hidden referrerpolicy="no-referrer" onload="App.npImageState(this,true)" onerror="App.npImageState(this,false)"></div></div>
-          <div class="np-preview-title" id="npPreviewName">${this.npEscape(n.name.trim()||'New profile')}</div><span class="np-role">${primary?'Primary profile':'Secondary profile'}</span><p id="npMeta" class="np-muted"></p>
-          <p class="np-muted">${primary?'Your main profile and shared addon setup.':'Your own watch history, library and preferences.'}</p>
-        </aside>
-        <form class="np-editor" id="npForm" novalidate onsubmit="event.preventDefault();App.${editing?'saveProfilePage':'createProfile'}()">
-          <section class="np-section"><label class="np-label" for="npName">Profile name</label><input id="npName" class="np-input" name="profileName" required maxlength="40" autocomplete="off" placeholder="Enter a name" value="${this.npEscape(n.name)}" oninput="App.npSetName(this.value)"><div class="np-helper"><span>What should we call you?</span><span id="npChars">${n.name.length}/40</span></div></section>
-          <section class="np-section"><div class="np-section-head"><div><h2>Choose an avatar</h2><p id="npAvatarLabel" class="np-muted"></p></div><button type="button" class="np-text" onclick="App.npRandom()">&#8635; Random</button></div>
-          <div class="np-chips" aria-label="Avatar categories">${['All','Animals','Fantasy','Icons'].map(c=>`<button type="button" class="np-chip" data-category="${c}" aria-pressed="${n.category===c}" onclick="App.npSetCategory(this.dataset.category)">${c}</button>`).join('')}</div>
-          <div id="npGrid" class="np-grid">${this.npOptions()}</div>
-          <details id="npCustom" class="np-custom"${n.avatarUrl?' open':''}><summary>Use a custom image <span aria-hidden="true">+</span></summary><label for="npUrlInput" class="np-label">Image URL</label><div class="np-url"><input type="url" inputmode="url" id="npUrlInput" class="np-input" maxlength="2048" autocomplete="off" placeholder="https://example.com/avatar.png" value="${this.npEscape(n.avatarUrl)}" oninput="App.npSetUrl(this.value)" onchange="App.npPreviewUrl()"><button type="button" class="np-text" onclick="App.npPreviewUrl()">Preview</button></div><p id="npUrlMessage" class="np-muted" role="status">Use an HTTPS image link.</p><button type="button" class="np-text np-clear" onclick="App.npSetAvatar(App._np.avatarName)">Remove custom image</button></details></section>
-          <section class="np-section"><h2>Profile theme</h2><p class="np-muted">Pick an accent color. You can change it later in Settings.</p><div class="np-theme"><span id="npSwatch" aria-hidden="true"></span><select id="npTheme" class="np-input" aria-label="Profile accent theme" onchange="App.npSetTheme(this.value)">${themes}</select></div></section>
-          ${!primary?`<section class="np-section"><h2>Addon preferences</h2><label class="np-sharing"><span><strong>Use primary addons</strong><small>Share the main profile's addon setup instead of managing a separate list.</small></span><span class="np-switch"><input type="checkbox" ${n.usePrimaryAddons?'checked':''} onchange="App.npSetPrimaryAddons(this.checked)"><span aria-hidden="true"></span></span></label></section>`:''}
-          <p id="npError" class="np-error" role="alert" hidden></p><button id="npSave" type="submit" class="np-save">${editing?'Save changes':'Create profile'} <span aria-hidden="true">&#8594;</span></button><p class="np-footer">Your preferences can be changed later.</p>
-        </form></div>`;
+    const profiles=Storage.getProfiles(),editing=this._editId?Storage.getProfile(this._editId):null,primary=editing?!!editing.isPrimary:profiles.length===0;
+    const view=this._npView||'editor',a=Config.AVATAR_CATALOG.find(a=>a.name===n.avatarName)||Config.AVATAR_CATALOG[0],theme=Config.ACCENT_PRESETS.find(p=>p.id===n.accentId)||Config.ACCENT_PRESETS[0];
+    n.category=n.category||'All';n.accentId=theme.id;
+    const back=(profiles.length||view!=='editor')?`<button type="button" class="np-icon-btn" aria-label="Back" onclick="App.npEditorBack()">${this.npIcon('back')}</button>`:'';
+    const heading=view==='avatars'?'Choose avatar':view==='theme'?'Appearance':editing?'Edit profile':'Create profile';
+    const header=`<header class="np-header">${back}<h1 id="npHeading" tabindex="-1">${heading}</h1></header>`;
+    if(view==='avatars'){
+      root.innerHTML=header+`<div class="np-subview"><div class="np-subhead"><span id="npAvatarLabel">${this.npEscape(a.name)}</span><button type="button" class="np-text" onclick="App.npRandom()">${this.npIcon('shuffle')} Random</button></div><div class="np-chips" aria-label="Avatar categories">${['All','Animals','Fantasy','Icons'].map(c=>`<button type="button" class="np-chip" data-category="${c}" aria-pressed="${n.category===c}" onclick="App.npSetCategory(this.dataset.category)">${c}</button>`).join('')}</div><div id="npGrid" class="np-grid">${this.npOptions()}</div><section class="np-custom" id="npCustom"><label for="npUrlInput" class="np-label">Custom avatar</label><div class="np-url"><input type="url" id="npUrlInput" class="np-input" inputmode="url" maxlength="2048" autocomplete="off" placeholder="https://example.com/avatar.png" value="${this.npEscape(n.avatarUrl)}" oninput="App.npSetUrl(this.value)" onchange="App.npPreviewUrl()"><button type="button" class="np-text" onclick="App.npPreviewUrl()">Preview</button></div><div class="np-custom-preview"><span id="npAvatar" class="np-face np-small" style="--avatar-color:${a.bg}"><span id="npEmoji">${this.npAvatarArt(a.name)}</span><img id="npImage" hidden alt="" referrerpolicy="no-referrer" onload="App.npImageState(this,true)" onerror="App.npImageState(this,false)"></span><p id="npUrlMessage" class="np-muted" role="status">Optional HTTPS image link.</p></div><button type="button" class="np-text" onclick="App.npSetAvatar(App._np.avatarName)">Remove custom image</button></section><button type="button" class="np-save" onclick="App.npCloseSubview(true)">Use avatar</button></div>`;
+    }else if(view==='theme'){
+      root.innerHTML=header+`<div class="np-subview"><div class="np-theme-preview" id="npArt" style="--preview-accent:${theme.color}"><span id="npSwatch" style="background:${theme.color}"></span><strong id="npThemeName">${this.npEscape(theme.name)}</strong><small>Profile accent</small></div><div class="np-theme-grid">${Config.ACCENT_PRESETS.map(t=>`<button type="button" class="np-theme-choice" data-theme="${this.npEscape(t.id)}" aria-pressed="${t.id===theme.id}" onclick="App.npSetTheme(this.dataset.theme)"><span class="np-color" style="--theme-color:${t.color}">${this.npIcon('check')}</span><span>${this.npEscape(t.name)}</span></button>`).join('')}</div><button type="button" class="np-save" onclick="App.npCloseSubview(true)">Apply theme</button></div>`;
+    }else{
+      root.innerHTML=header+`<form class="np-editor" id="npForm" novalidate onsubmit="event.preventDefault();App.${editing?'saveProfilePage':'createProfile'}()"><div class="np-identity"><button type="button" class="np-change-face" aria-label="Change avatar" onclick="App.npOpenSubview('avatars')">${this.npFace(n,'np-large')}<span class="np-edit-bubble">${this.npIcon('edit')}</span></button><button type="button" class="np-text" onclick="App.npOpenSubview('avatars')">Change avatar</button><span class="np-muted">${primary?'Primary profile':'Secondary profile'}</span></div><div class="np-fields"><label class="np-label" for="npName">Profile name</label><input id="npName" class="np-input" name="profileName" required maxlength="40" autocomplete="off" placeholder="Enter a name" value="${this.npEscape(n.name)}" oninput="App.npSetName(this.value)"><div class="np-personal"><h2>Personalization</h2><button type="button" class="np-setting" onclick="App.npOpenSubview('theme')">${this.npIcon('palette')}<span><strong>Appearance</strong><small>${this.npEscape(theme.name)}</small></span><i class="np-swatch" style="background:${theme.color}"></i>${this.npIcon('chevron')}</button>${!primary?`<label class="np-setting np-sharing"><span><strong>Use primary addons</strong><small>Share the main profile's addon setup.</small></span><span class="np-switch"><input type="checkbox" ${n.usePrimaryAddons?'checked':''} onchange="App.npSetPrimaryAddons(this.checked)"><span aria-hidden="true"></span></span></label>`:''}</div><p id="npError" class="np-error" role="alert" hidden></p><button id="npSave" type="submit" class="np-save">${editing?'Save changes':'Create profile'}</button></div></form>`;
+    }
     this.npRefresh();
+    this.npEl('addProfileScreen').scrollTop=0;
   },
 
     npMessage(message=''){const e=this.npEl('npError');if(e){e.textContent=message;e.hidden=!message;}},
 
     npRefresh(){
-    const n=this._np;if(!n)return;
-    const a=Config.AVATAR_CATALOG.find(a=>a.name===n.avatarName)||Config.AVATAR_CATALOG[0],t=Config.ACCENT_PRESETS.find(p=>p.id===n.accentId)||Config.ACCENT_PRESETS[0],url=this.npUrl(n.avatarUrl);
-    const set=(id,v)=>{const e=this.npEl(id);if(e)e.textContent=v;};set('npPreviewName',n.name.trim()||'New profile');set('npEmoji',a.emoji);set('npMeta',(url?'Custom image':a.name)+' · '+t.name);set('npAvatarLabel',url?'Custom image selected':a.name);
-    const av=this.npEl('npAvatar'),art=this.npEl('npArt'),sw=this.npEl('npSwatch'),im=this.npEl('npImage'),em=this.npEl('npEmoji');
-    if(av)av.style.setProperty('--avatar-color',a.bg);if(art)art.style.setProperty('--preview-accent',t.color);if(sw)sw.style.backgroundColor=t.color;
+    const n=this._np;if(!n)return;const a=Config.AVATAR_CATALOG.find(a=>a.name===n.avatarName)||Config.AVATAR_CATALOG[0],t=Config.ACCENT_PRESETS.find(p=>p.id===n.accentId)||Config.ACCENT_PRESETS[0],url=this.npUrl(n.avatarUrl);
+    const av=this.npEl('npAvatar'),art=this.npEl('npArt'),sw=this.npEl('npSwatch'),im=this.npEl('npImage'),em=this.npEl('npEmoji'),label=this.npEl('npAvatarLabel'),tn=this.npEl('npThemeName');
+    if(em)em.innerHTML=this.npAvatarArt(a.name);if(av)av.style.setProperty('--avatar-color',a.bg);if(art)art.style.setProperty('--preview-accent',t.color);if(sw)sw.style.backgroundColor=t.color;if(tn)tn.textContent=t.name;if(label)label.textContent=url?'Custom image':a.name;
     if(im&&em){if(!url){im.hidden=true;em.hidden=false;im.removeAttribute('src');}else if(im.getAttribute('src')!==url){im.hidden=true;em.hidden=false;im.setAttribute('src',url);}}
-    const grid=this.npEl('npGrid');if(grid)grid.querySelectorAll('[data-avatar]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.avatar===n.avatarName&&!n.avatarUrl)));
+    const root=this.npEl('addProfileRoot');if(root){root.querySelectorAll('[data-avatar]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.avatar===n.avatarName&&!n.avatarUrl)));root.querySelectorAll('[data-theme]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.theme===t.id)));}
   },
 
     npSetName(v){if(!this._np)return;this._np.name=v;const a=this.npEl('npPreviewName'),b=this.npEl('npChars');if(a)a.textContent=v.trim()||'New profile';if(b)b.textContent=v.length+'/40';this.npMessage();},
@@ -157,7 +221,7 @@ Object.assign(App, {
     npDraft(){
     const n=this._np;if(!n)return null;const name=String(n.name||'').trim(),avatarUrl=this.npUrl(n.avatarUrl);
     if(!name||name.length>40){this.npMessage('Enter a profile name between 1 and 40 characters.');this.npEl('npName')?.focus();return null;}
-    if(n.avatarUrl&&!avatarUrl){this.npMessage('Enter a valid HTTPS image URL or select a built-in avatar.');const d=this.npEl('npCustom');if(d)d.open=true;this.npEl('npUrlInput')?.focus();return null;}
+    if(n.avatarUrl&&!avatarUrl){this.npOpenSubview('avatars');this.npPreviewUrl();this.npEl('npUrlInput')?.focus();return null;}
     return {name,avatarName:Config.AVATAR_CATALOG.some(a=>a.name===n.avatarName)?n.avatarName:Config.AVATAR_CATALOG[0].name,avatarUrl,accentId:Config.ACCENT_PRESETS.some(t=>t.id===n.accentId)?n.accentId:Config.DEFAULT_SETTINGS.accentId,usePrimaryAddons:!!n.usePrimaryAddons};
   },
 
@@ -181,22 +245,13 @@ Object.assign(App, {
     }catch(e){this.npMessage('Could not finish saving. Please try again.');}finally{this._npSaving=false;if(btn)btn.disabled=false;}
   },
 
-    openManageProfilesModal() {
-        const profiles = Storage.getProfiles();
-        const rows = profiles.map(p => `
-            <div class="manage-row">
-                ${this.profileAvatarHTML(p, 'small')}
-                <span class="manage-name">${this.esc(p.name)}${p.isPrimary ? ' · PRIMARY' : ''}</span>
-                <button class="btn-mini" onclick="App.editProfile('${this._sid(p.id)}')">Edit</button>
-                ${profiles.length > 1 ? `<button class="btn-mini danger" onclick="App.deleteProfile('${this._sid(p.id)}')">Delete</button>` : ''}
-            </div>
-        `).join('');
-        this.openModal(`
-            <h3 class="modal-title">Manage Profiles</h3>
-            <div class="manage-list">${rows}</div>
-            <button class="btn-secondary" onclick="App.closeModal()">Done</button>
-        `);
-    },
+    openManageProfilesModal(){
+    if(this.npEl('modalRoot')?.querySelector('.modal-card'))this.closeModal();
+    this.showProfilePicker();
+    if(!Storage.getProfiles().length)return;
+    this.npManageMode(true);
+    this.npEl('npManageHeading')?.focus();
+  },
 
     /* Full-page Edit (2026-10-26): Edit no longer opens a small
        name+avatar popup — it opens the SAME full form as Add
@@ -212,6 +267,8 @@ Object.assign(App, {
         const profile = Storage.getProfile(id);
         if (!profile) return;
         this.closeModal();
+        this._npView = 'editor';
+        this._npSubviewSnapshot = null;
         this._editId = id;
         this._np = {
             name: profile.name || '',
@@ -262,35 +319,23 @@ Object.assign(App, {
          primary deleted. A sharing profile's own stored key is
          stale by definition (its writes went to the primary),
          so it is never unioned back in. */
-    deleteProfile(id) {
-        const profiles = Storage.getProfiles();
-        if (profiles.length <= 1) return;
-        const target = profiles.find(p => p.id === id);
-        if (!target) return;
-        const remaining = profiles.filter(p => p.id !== id);
-        if (target.isPrimary && remaining.some(p => p.usePrimaryAddons)) {
-            const sharers = remaining.filter(p => p.usePrimaryAddons).map(p => p.name).join(', ');
-            const next = remaining[0];
-            this.openModal(`
-                <h3 class="modal-title">Delete the primary profile?</h3>
-                <p class="text-secondary">${this.esc(sharers)} use${remaining.filter(p => p.usePrimaryAddons).length > 1 ? '' : 's'} the primary profile's addons. Deleting it will copy that addon list to ${this.esc(next.name)}, which will become the new primary — nothing will be lost.</p>
-                <div style="display:flex;gap:10px">
-                    <button class="btn-secondary" style="color:#f87171; border-color:rgba(248,113,113,0.3)" onclick="App.deleteProfileConfirmed('${this._sid(id)}')">Delete anyway</button>
-                    <button class="btn-secondary" onclick="App.openManageProfilesModal()">Cancel</button>
-                </div>
-            `);
-            return;
-        }
-        if (!confirm('Delete this profile? Its settings will be removed.')) return;
-        this._doDeleteProfile(id);
-    },
+    deleteProfile(id){
+    const profiles=Storage.getProfiles(),target=profiles.find(p=>p.id===id);if(profiles.length<=1||!target)return;
+    const next=profiles.filter(p=>p.id!==id)[0];
+    this._npDeleteId=id;
+    this.openModal(`<div class="np-delete-dialog"><span class="np-delete-icon">${this.npIcon('trash')}</span><h3 class="modal-title">Delete ${this.npEscape(target.name)}?</h3><p>This profile’s local watch history, library and preferences will be removed. This cannot be undone.</p>${target.isPrimary?`<p class="np-delete-warning">${this.npEscape(next.name)} will become primary. The current primary’s addon list will be transferred to that profile.</p>`:''}<div class="np-dialog-actions"><button type="button" class="np-text" onclick="App.npCancelDelete()">Cancel</button><button type="button" class="np-delete-btn" onclick="App.deleteProfileConfirmed(App._npDeleteId)">Delete profile</button></div></div>`);
+    this.npEl('modalRoot')?.querySelector('.modal-card')?.classList.add('np-delete-card');
+  },
 
-    deleteProfileConfirmed(id) {
-        this._doDeleteProfile(id);
-    },
+    npCancelDelete(){this._npDeleteId=null;this.closeModal();},
+
+    deleteProfileConfirmed(id){
+    if(id!==this._npDeleteId)return;this._npDeleteId=null;this.closeModal();this._doDeleteProfile(id);
+  },
 
     _doDeleteProfile(id) {
         const profiles = Storage.getProfiles();
+        if (profiles.length <= 1) return;
         const target = profiles.find(p => p.id === id);
         if (!target) return;
         /* Sync tombstone (2026-10-26): without this, the union

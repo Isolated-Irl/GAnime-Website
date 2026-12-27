@@ -300,7 +300,7 @@ const App = {
            here stays here instead of resuming into the app. */
         Storage.clearActiveProfileId();
         try { localStorage.setItem('ganime_last_route', JSON.stringify({ screen: 'profile-picker', at: Date.now() })); } catch (e) {}
-        this.renderProfiles();
+        this.npManageMode(false);
         document.getElementById('authGateScreen').classList.add('hidden');
         document.getElementById('addProfileScreen').classList.add('hidden');
         document.getElementById('appViewport').classList.add('hidden');
