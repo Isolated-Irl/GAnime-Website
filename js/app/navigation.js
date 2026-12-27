@@ -169,6 +169,7 @@ Object.assign(App, {
             this.openStreams(parts[1], ep);
             return true;
         }
+        if(raw==='seeall'&&this._seeAllEntry){if(this.currentScreen!=='screen-seeall')this.navigate('screen-seeall');return true;}
         const target = 'screen-' + parts[0];
         const tabs = ['home', 'search', 'calendar', 'library', 'profile', 'livetv', 'downloads'];
         if (parts.length === 1 && tabs.includes(parts[0])) {

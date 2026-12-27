@@ -417,80 +417,92 @@ Object.assign(App, {
        near the bottom, until a short/empty page ends the list.
        Nothing is fetched all at once. */
     async openSeeAll(key) {
-        const entry = this.railStore[key];
-        if (!entry) return;
-        entry._seeAllToken = (entry._seeAllToken || 0) + 1;
+        const source=this.railStore[key];
+        if(!source)return;
+        // Keep the full catalog separate from the short Home rails.
+        if(this.currentScreen==='screen-home'){
+            this._seeAllHomeScroll={y:window.scrollY||0,rails:[...document.querySelectorAll('#screen-home .rail-row')].map(el=>el.scrollLeft)};
+        }
+        const entry={title:source.title,items:[...(source.items||[])],_seeAllPage:0,_seeAllToken:(this._seeAllSeq||0)+1};
+        this._seeAllSeq=entry._seeAllToken;
+        this._seeAllEntry=entry;this._seeAllKey=key;this._seeAllScroll=0;
         this._renderSeeAll(key);
         this.navigate('screen-seeall');
-        if (entry._seeAllDone) return;
-        await this._seeAllLoadMore(key, entry._seeAllToken);
+        await this._seeAllLoadMore(key,entry._seeAllToken);
     },
 
-    _renderSeeAll(key) {
-        const entry = this.railStore[key];
-        const box = document.getElementById('seeAllRoot');
-        if (!entry || !box) return;
-        const items = entry.items || [];
-        let foot = '';
-        if (!entry._seeAllDone) {
-            if (entry._seeAllError) {
-                foot = `<button class="btn-secondary" style="max-width:220px; margin:18px auto; display:block" onclick="App._seeAllLoadMore('${key}')">↻ Retry</button>`;
-            } else if (typeof IntersectionObserver === 'undefined') {
-                foot = `<button class="btn-secondary" style="max-width:220px; margin:18px auto; display:block" onclick="App._seeAllLoadMore('${key}')">Load more</button>`;
-            } else {
-                foot = `<div id="seeAllSentinel" class="seeall-sentinel">Loading more…</div>`;
-            }
+    closeSeeAll(){
+        this.navigate('screen-home');
+    },
+
+    _renderSeeAll(key){
+        const entry=key===this._seeAllKey?this._seeAllEntry:null;
+        const box=document.getElementById('seeAllRoot');
+        if(!entry||!box)return;
+        const items=entry.items||[];
+        const token=entry._seeAllToken;
+        const safeKey=this._sid(key);
+        let foot='';
+        if(!entry._seeAllDone){
+            const action=entry._seeAllError?'Retry':'Load more';
+            foot=`<div class="mh-seeall-footer"><button type="button" class="mh-seeall-more" onclick="App._seeAllLoadMore('${safeKey}',${token})" ${entry._seeAllLoading?'disabled':''}>${entry._seeAllLoading?'Loading…':action}</button>${!entry._seeAllError&&typeof IntersectionObserver!=='undefined'?'<div id="seeAllSentinel" aria-hidden="true"></div>':''}</div>`;
+        }else if(!items.length){foot='<p class="mh-seeall-empty">No titles found.</p>';}
+        // Preserve existing cards on append to avoid reloading images or losing focus.
+        const grid=box.querySelector('.mh-seeall-grid');
+        const ids=items.map(t=>String(t.id));
+        const rendered=entry._renderedIds||[];
+        const append=grid&&box.dataset.catalogToken===String(token)&&rendered.length<=ids.length&&rendered.every((id,i)=>id===ids[i]);
+        if(append){
+            if(items.length>rendered.length)grid.insertAdjacentHTML('beforeend',items.slice(rendered.length).map(t=>this.posterCardHTML(t)).join(''));
+            box.querySelector('.mh-seeall-count').textContent=items.length+' titles loaded';
+            box.querySelector('.mh-seeall-status').innerHTML=foot;
+        }else{
+            box.dataset.catalogToken=String(token);
+            box.innerHTML=`<header class="mh-seeall-heading">
+                <button type="button" class="mh-seeall-back" aria-label="Back to Home" onclick="App.closeSeeAll()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7M5 12h14"/></svg></button>
+                <div class="mh-seeall-label"><h1>${this.esc(entry.title)}</h1><p class="mh-seeall-count" aria-live="polite">${items.length} titles loaded</p></div>
+                </header><div class="search-grid mh-seeall-grid">${items.map(t=>this.posterCardHTML(t)).join('')}</div><div class="mh-seeall-status">${foot}</div>`;
         }
-        box.innerHTML = `
-                <button class="back-btn" onclick="App.goBack()">←</button>
-                <div class="panel-title" style="margin-top:14px">${entry.title}</div>
-                <div class="section-label">${items.length} TITLES</div>
-                <div class="search-grid">${items.map(t => this.posterCardHTML(t)).join('')}</div>${foot}`;
-        this._observeSeeAllSentinel(key, entry._seeAllToken);
+        entry._renderedIds=ids;
+        this._observeSeeAllSentinel(key,token);
     },
 
-    _observeSeeAllSentinel(key, token) {
-        if (this._seeAllObserver) { try { this._seeAllObserver.disconnect(); } catch (e) {} this._seeAllObserver = null; }
-        const entry = this.railStore[key];
-        if (!entry || entry._seeAllDone || entry._seeAllError || typeof IntersectionObserver === 'undefined') return;
-        const sentinel = document.getElementById('seeAllSentinel');
-        if (!sentinel || typeof sentinel !== 'object') return;
-        try {
-            this._seeAllObserver = new IntersectionObserver((es) => {
-                if (es.some(e => e.isIntersecting)) this._seeAllLoadMore(key, token);
-            });
+    _observeSeeAllSentinel(key,token){
+        if(this._seeAllObserver){this._seeAllObserver.disconnect();this._seeAllObserver=null;}
+        const entry=this._seeAllEntry;
+        if(this.currentScreen!=='screen-seeall'||key!==this._seeAllKey||!entry||entry._seeAllDone||entry._seeAllError||entry._seeAllLoading||typeof IntersectionObserver==='undefined')return;
+        const sentinel=document.getElementById('seeAllSentinel');
+        if(!sentinel)return;
+        try{
+            this._seeAllObserver=new IntersectionObserver(es=>{
+                if(this.currentScreen==='screen-seeall'&&es.some(e=>e.isIntersecting))this._seeAllLoadMore(key,token);
+            },{rootMargin:'0px 0px 180px 0px'});
             this._seeAllObserver.observe(sentinel);
-        } catch (e) { /* observer unavailable — the button path covers it */ }
+        }catch(e){/* Manual Load more remains available. */}
     },
 
-    async _seeAllLoadMore(key, token) {
-        const entry = this.railStore[key];
-        if (!entry || entry._seeAllDone || entry._seeAllLoading) return;
-        if (token !== undefined && token !== entry._seeAllToken) return;
-        entry._seeAllLoading = true;
-        try {
-            const cur = AniList.currentSeason();
-            const nxt = AniList.nextSeason();
-            const page = (entry._seeAllPage || 0) + 1;
-            const items = await AniList.fetchSeeAllPage(entry.title, cur.season, cur.year, nxt.season, nxt.year, page);
-            if (this.railStore[key] !== entry || (token !== undefined && token !== entry._seeAllToken)) return;
-            if (!items) {
-                entry._seeAllDone = true; // unknown rail: nothing to page
-            } else if (items.length) {
-                entry.items = page === 1 ? items : entry.items.concat(items);
-                entry._seeAllPage = page;
-                if (items.length < 50) entry._seeAllDone = true;
-                entry._seeAllError = false;
-            } else {
-                entry._seeAllPage = page;
-                entry._seeAllDone = true; // empty page ends the list, keep what loaded
+    async _seeAllLoadMore(key,token){
+        const entry=this._seeAllEntry;
+        if(key!==this._seeAllKey||!entry||entry._seeAllDone||entry._seeAllLoading||(token!==undefined&&token!==entry._seeAllToken))return;
+        entry._seeAllLoading=true;
+        this._renderSeeAll(key);
+        try{
+            const cur=AniList.currentSeason(),nxt=AniList.nextSeason();
+            const page=(entry._seeAllPage||0)+1;
+            const items=await AniList.fetchSeeAllPage(entry.title,cur.season,cur.year,nxt.season,nxt.year,page);
+            if(this._seeAllEntry!==entry)return;
+            if(!items){entry._seeAllDone=true;}
+            else{
+                this.cacheTitles(items);
+                const prior=page===1?[]:entry.items,seen=new Set(prior.map(t=>String(t.id)));
+                entry.items=prior.concat(items.filter(t=>{const id=String(t.id);if(seen.has(id))return false;seen.add(id);return true;}));
+                entry._seeAllPage=page;
+                entry._seeAllDone=items.length<50;
             }
-        } catch (e) {
-            if (this.railStore[key] === entry && (token === undefined || token === entry._seeAllToken)) entry._seeAllError = true;
-        } finally {
-            entry._seeAllLoading = false;
-        }
-        if (this.railStore[key] === entry && (token === undefined || token === entry._seeAllToken)) this._renderSeeAll(key);
+            entry._seeAllError=false;
+        }catch(e){if(this._seeAllEntry===entry)entry._seeAllError=true;}
+        finally{entry._seeAllLoading=false;}
+        if(this._seeAllEntry===entry)this._renderSeeAll(key);
     },
 
     /* Fetch live data from AniList (sole source). Sample content
