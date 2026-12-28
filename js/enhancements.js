@@ -542,7 +542,7 @@ const GAnimePlus = {
         };
         App.sSelect = (key, label, options, desc) => {
             const s = Storage.getSettings();
-            const opts = options.map(o => `<option value="${UI.esc(o)}" ${String(s[key]) === String(o) ? 'selected' : ''}>${UI.esc(o)}</option>`).join('');
+            const opts = options.map(o => `<option value="${UI.esc(o)}" ${String(s[key]) === String(o) ? 'selected' : ''}>${UI.esc(({full_bleed:"Full bleed",card:"Card",bottom:"Bottom",top:"Top",auto:"Auto",minimal:"Grid",details:"Detailed",grid:"Grid",list:"List",portrait:"Portrait",landscape:"Landscape",adaptive:"Adaptive",large:"Large",dense:"Dense",compact:"Compact",standard:"Standard",expanded:"Expanded",off:"Off",dark:"Dark",balanced:"Balanced",vivid:"Vivid",cinema:"Cinema",wide:"Wide",poster:"Poster",banner:"Banner"})[o]||o)}</option>`).join('');
             return `
                 <div class="setting-row">
                     <div class="setting-text">
@@ -859,8 +859,8 @@ const GAnimePlus = {
         };
 
         // 12) Enhance Settings pages (Layout, Playback, Account, Addons, About)
-        const origPageLayout = App.pageLayout.bind(App);
-        App.pageLayout = () => origPageLayout() + `
+        const origPageAppearance = App.pageAppearance.bind(App);
+        App.pageAppearance = () => origPageAppearance() + `
             <div class="section-label">APPEARANCE & POLISH</div>
             <div class="settings-group">
                 ${App.sToggle('accentGradient', 'Accent Gradient', 'Subtle gradient sheen on primary buttons and active accents.')}
@@ -880,14 +880,14 @@ const GAnimePlus = {
                     <input type="url" class="app-input ga-inline-inp" placeholder="https://…" value="${UI.esc(Storage.getSettings().customBgUrl || '')}" onchange="App.updateSetting('customBgUrl', this.value.trim())">
                 </div>
             </div>
-            <div class="section-label">HERO & CONTINUE WATCHING</div>
+`;
+        const origPageHome=App.pageHomescreen.bind(App);
+        App.pageHomescreen=()=>origPageHome()+`
+            <div class="section-label">HERO TRAILERS</div>
             <div class="settings-group">
                 ${App.sToggle('heroTrailerAutoplay', 'Hero Trailer Autoplay', 'Plays YouTube trailers inside the Home hero carousel.')}
                 ${App.sToggle('heroTrailerSound', 'Start Trailer With Sound', 'Off keeps hero trailers muted by default.')}
                 ${App.sSelect('heroTrailerDelay', 'Trailer Start Delay', ['Instant', '2s', '4s', '6s'], 'Wait time before trailer starts playing.')}
-                ${App.sToggle('cwShowTitle', 'Show Title on Continue Watching', 'Hide title text for ultra-clean artwork cards.')}
-                ${App.sToggle('cwShowBadge', 'Show Status Text on Continue Watching', 'Hide episode/time subtitle under cards.')}
-                ${App.sToggle('spoilerSafe', 'Spoiler-Safe Mode', 'Blur unwatched episode art, synopses, and spoiler tags.')}
             </div>`;
 
         const origPagePlayback = App.pagePlayback.bind(App);
@@ -917,9 +917,8 @@ const GAnimePlus = {
                 </div>
             </div>`;
 
-        const origPageAccount = App.pageAccountTab.bind(App);
-        App.pageAccountTab = () => origPageAccount() + `
-            <div style="height:18px"></div>
+        App.pageData = () => `
+            ${App.backHeader('Data & backup')}
             <div class="section-label">INSIGHTS & BACKUP</div>
             <div class="settings-group">
                 <div class="setting-row clickable" onclick="GAnimePlus.openInsightsModal()">

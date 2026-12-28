@@ -1,18 +1,19 @@
 // App feature module — loaded in index.html order.
 Object.assign(App, {
     /* --- General tab --- */
-    pageLayout() {
+    pageAppearance() {
         const s = Storage.getSettings();
         const themes = Config.ACCENT_PRESETS.map(p => `
             <button class="theme-choice ${s.accentId === p.id ? 'active' : ''}" onclick="App.setAccent('${this._sid(p.id)}')">
                 <span class="theme-dot" style="background:${p.color}">${s.accentId === p.id ? '✓' : ''}</span>
                 <span class="theme-name">${this.esc(p.name)}</span>
-                <span class="theme-bar" style="background:${p.color}"></span>
+                
             </button>
         `).join('');
         return `
-            ${this.backHeader('Layout')}
-            <div class="section-label">THEME</div>
+            ${this.backHeader('Appearance')}
+            <div class="mh-theme-preview"><span>Theme preview</span><div class="mh-theme-preview-body"><strong>GAnime</strong><div><span class="mh-theme-primary">Primary action</span><span class="mh-theme-secondary">Secondary</span></div><div class="mh-theme-track"><span></span></div></div><div class="mh-theme-dock">${['user','search','grid','info'].map(i=>this._mhSettingsIcon(i)).join('')}<span>${this._mhSettingsIcon('palette')}</span></div></div>
+            <div class="section-label">COLOR PALETTE</div>
             <div class="settings-group"><div class="theme-grid">${themes}</div></div>
             <div class="section-label">DISPLAY</div>
             <div class="settings-group">
@@ -20,9 +21,13 @@ Object.assign(App, {
                 ${this.sSelect('navBarPosition', 'Navigation Bar Position', ['bottom', 'top'])}
                 ${this.sToggle('liquidGlassTab', 'Liquid Glass Tab Bar', 'Glass effect on the floating navigation bar')}
             </div>
-            <div class="section-label">HOME & DETAILS</div>
+`;
+    },
+    pageLayout(){return `
+            ${this.backHeader('Layout')}
+            <div class="section-label">SCREEN CUSTOMIZATION</div>
             <div class="settings-group">
-                ${this.sRow('Homescreen','Hero and catalog rows',"App.openSettingsPage('homescreen','layout')")}
+                ${this.sRow('Home','Hero and catalog rows',"App.openSettingsPage('homescreen','layout')")}
                 ${this.sRow('Poster customization','Size, shape and metadata',"App.openSettingsPage('posters','layout')")}
                 ${this.sRow('Library','Layout and display preferences',"App.openSettingsPage('librarylayout','layout')")}
                 ${this.sRow('Continue watching','Cards and progress',"App.openSettingsPage('homecw','layout')")}
@@ -32,13 +37,9 @@ Object.assign(App, {
             <div class="settings-group">
                 ${this.sToggle('streamsSearchBar', 'Search stream results')}
             </div>
-            <div class="section-label">DETAIL PAGE</div>
-            <div class="settings-group">
-                <label class="setting-row">Episode layout <select class="setting-select" onchange="Storage.saveEpDesign(this.value)">
-                    ${['minimal', 'details'].map(mode => `<option ${Storage.getEpDesign() === mode ? 'selected' : ''}>${mode}</option>`).join('')}
-                </select></label>
-            </div>`;
+            <div class="section-label">DETAIL PAGE</div><div class="settings-group">${this.sRow('Anime details & episodes','Episode layout and spoiler preferences', "App.openSettingsPage('episodeslayout','layout')")}</div>`;
     },
+    pageEpisodesLayout(){return `${this.backHeader('Anime details & episodes')}<div class="settings-group"><label class="setting-row"><span class="setting-text">Episode layout</span><select class="setting-select" aria-label="Episode layout" onchange="Storage.saveEpDesign(this.value)">${[['minimal','Grid'],['list','List'],['details','Detailed']].map(([v,l])=>`<option value="${v}" ${Storage.getEpDesign()===v?'selected':''}>${l}</option>`).join('')}</select></label>${this.sToggle('spoilerSafe','Spoiler-safe mode','Hide unwatched episode metadata')}</div>`;},
 
     pageLibraryLayout(){
         return `${this.backHeader('Library')}<div class="settings-group">
@@ -53,7 +54,7 @@ Object.assign(App, {
     },
     pageHomescreen(){
         const hidden=this.homeHidden(),rows=this.homeOrder();
-        return `${this.backHeader('Homescreen')}<div class="section-label">FEATURED HERO</div><div class="settings-group">
+        return `${this.backHeader('Home')}<div class="section-label">FEATURED HERO</div><div class="settings-group">
         ${this.sToggle('showHero','Show featured anime')}
         ${this.sSelect('heroStyle','Hero style',['full_bleed','card'])}
         ${this.sSelect('homeHeroArtwork','Artwork',['auto','poster','banner'])}
@@ -106,7 +107,7 @@ Object.assign(App, {
             </div>
             <div class="section-label">ANIME SKIPPING</div>
             <div class="settings-group">
-                ${this.sRow('AniSkip Service', '', "App.openSettingsPage('aniskip')")}
+                ${this.sRow('AniSkip Service', '', "App.openSettingsPage('aniskip','playback')")}
             </div>
             <div class="section-label">SUBTITLE AND AUDIO</div>
             <div class="settings-group">

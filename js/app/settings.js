@@ -6,7 +6,7 @@ Object.assign(App, {
        services, layout editors) remember their parent tab, so Back
        returns to the tab you came from. */
     openSettingsPage(page, parent) {
-        const tabs = ['account', 'tracking', 'layout', 'addons', 'playback', 'about'];
+        const tabs = ['account', 'appearance', 'tracking', 'layout', 'addons', 'playback', 'data', 'about'];
         if (tabs.includes(page)) {
             this.settingsPage = page;
             this.settingsParent = page;
@@ -16,6 +16,7 @@ Object.assign(App, {
         }
         /* Mobile: a tapped menu row (or deep link) opens that section. */
         this.mobileSettings = page;
+        this._settingsSearchQuery='';this._settingsScrollReset=true;
         this.renderSettings();
         window.scrollTo(0, 0);
     },
@@ -24,12 +25,14 @@ Object.assign(App, {
         this.settingsPage = this.settingsParent || 'account';
         /* Mobile: back from a sub-page lands on its parent section. */
         this.mobileSettings = this.settingsParent || 'account';
+        this._settingsScrollReset=true;
         this.renderSettings();
     },
 
     /* Mobile: back from a section lands on the Settings menu. */
     closeMobileSettings() {
         this.mobileSettings = null;
+        this._settingsSearchQuery='';this._settingsScrollReset=true;
         this.renderSettings();
     },
 
@@ -37,6 +40,8 @@ Object.assign(App, {
         const root = document.getElementById('settingsRoot');
         if (!root) return;
         if (!this.settingsPage) this.settingsPage = 'account';
+        const oldPanel=root.querySelector('.settings-panel'),scroll=this._settingsScrollReset?0:oldPanel?.scrollTop||0;
+        this._settingsScrollReset=false;
         /* Mobile menu: Settings opens on a tappable section list.
            Tapping a row calls openSettingsPage, which sets
            mobileSettings and re-renders into the section view below. */
@@ -48,6 +53,9 @@ Object.assign(App, {
         switch (this.settingsPage) {
             case 'account':       panel = this.pageAccountTab(); break;
             case 'tracking':      panel = this.pageTracking(); break;
+            case 'appearance':    panel = this.pageAppearance(); break;
+            case 'data':          panel = this.pageData(); break;
+            case 'episodeslayout': panel = this.pageEpisodesLayout(); break;
             case 'layout':        panel = this.pageLayout(); break;
             case 'homescreen':    panel = this.pageHomescreen(); break;
             case 'posters':       panel = this.pagePosters(); break;
@@ -60,50 +68,48 @@ Object.assign(App, {
             default:
                 panel = this.pageAccountTab();
         }
-        const tab = (page, label) => `
-            <button class="side-tab ${this.settingsPage === page ? 'active' : ''}" onclick="App.openSettingsPage('${page}')">${label}</button>`;
-        /* Mobile section view: panel only, no sidebar — the section's
-           own back arrow (see backHeader) returns to the menu. */
-        if (this._isMobileSettings() && this.mobileSettings != null) {
-            root.innerHTML = `<div class="settings-panel">${panel}</div>`;
-            return;
+        if(this._isMobileSettings()){
+            root.innerHTML='<div class="settings-panel">'+panel+'</div>';return;
         }
-        root.innerHTML = `
-            <div class="settings-layout">
-                <aside class="settings-sidebar">
-                    <div class="settings-side-title">Settings</div>
-                    ${tab('account', 'Account')}
-                    ${tab('tracking', 'Tracking')}
-                    ${tab('layout', 'Layout')}
-                    ${tab('addons', 'Addon')}
-                    ${tab('playback', 'Playback')}
-                    ${tab('about', 'About & Credits')}
-                    <div class="settings-footer">Made with ♥ by Isolated<br>${Config.APP_VERSION}</div>
-                </aside>
-                <div class="settings-panel">${panel}</div>
-            </div>`;
+        root.innerHTML='<div class="settings-layout"><aside class="settings-sidebar"><h1 class="settings-side-title">Settings</h1>'+this._mhSettingsSearch()+this._mhSettingsNav(true)+'<div class="settings-footer">'+this.esc(Config.APP_VERSION)+' · Made by Isolated</div></aside><div class="settings-panel">'+panel+'</div></div>';
+        const current=root.querySelector('.settings-panel');if(current)current.scrollTop=scroll;
     },
-
-    /* Mobile Settings menu (2026-10-27): icon + title + description
-       rows, one per section. Tapping a row opens that section. */
-    settingsMenuHTML() {
-        const ico = (inner) => `<span class="settings-menu-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg></span>`;
-        const row = (page, icon, title, desc) => `
-            <div class="settings-menu-row" onclick="App.openSettingsPage('${page}')">
-                ${ico(icon)}
-                <span class="settings-menu-text"><b>${title}</b><span>${desc}</span></span>
-            </div>`;
-        return `
-            <div class="panel-title">Settings</div>
-            <div class="settings-menu-card">
-                ${row('account', '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>', 'Account', 'Profile, sign in, cloud sync')}
-                ${row('tracking', '<path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>', 'Tracking', 'AniList, MyAnimeList, Simkl')}
-                ${row('layout', '<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>', 'Layout', 'Theme, hero, rails, detail pages')}
-                ${row('addons', '<path d="M8 3h8v4h4v8h-4v4H8v-4H4V7h4z"/>', 'Addon', 'Install and manage addons')}
-                ${row('playback', '<circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"/>', 'Playback', 'Player, subtitles, and auto-play')}
-                ${row('about', '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>', 'About & Credits', 'Version, credits, and links')}
-            </div>
-            <div class="settings-footer">Made with ♥ by Isolated<br>${Config.APP_VERSION}</div>`;
+    _mhSettingsCategories(){
+        return [
+            ['account','Account','Profile and sign-in','user',''],
+            ['appearance','Appearance','Theme, glass and navigation','palette','Personalization'],
+            ['layout','Layout','Home, posters, Library and episodes','grid','Personalization'],
+            ['tracking','Tracking','AniList, MyAnimeList and Simkl','sync','Preferences'],
+            ['playback','Playback','Player, audio and subtitles','play','Preferences'],
+            ['addons','Add-ons','Existing integrations','puzzle','Preferences'],
+            ['data','Data & backup','Import, export and insights','data','System'],
+            ['about','About GAnime','Version, credits and diagnostics','info','System']
+        ];
+    },
+    _mhSettingsIcon(name){
+        const paths={user:'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3-7 8-7s8 3 8 7"/>',palette:'<path d="M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1-4c-1-1 0-2 1-2h3a3 3 0 0 0 3-3 9 9 0 0 0-9-9Z"/><path d="M7 10h.01M10 6h.01M15 6h.01M18 10h.01"/>',grid:'<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',sync:'<path d="M20 7H6l3-3M4 17h14l-3 3M20 7l-3 3M4 17l3-3"/>',play:'<circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z"/>',puzzle:'<path d="M8 3h8v4h4v8h-4v5H8v-5H4V7h4z"/>',data:'<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10h.01"/>',search:'<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>'};
+        return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(paths[name]||paths.info)+'</svg>';
+    },
+    _mhSettingsSearch(){
+        return '<div class="mh-settings-search">'+this._mhSettingsIcon('search')+'<input type="search" aria-label="Search settings" placeholder="Search settings" value="'+this.esc(this._settingsSearchQuery||'')+'" oninput="App.filterSettingsMenu(this.value)"></div>';
+    },
+    filterSettingsMenu(q){
+        this._settingsSearchQuery=String(q);const n=document.getElementById('mhSettingsNav');if(n)n.innerHTML=this._mhSettingsNavContent(!this._isMobileSettings());
+    },
+    _mhSettingsNav(sidebar){return '<div id="mhSettingsNav" class="mh-settings-nav">'+this._mhSettingsNavContent(sidebar)+'</div>';},
+    _mhSettingsNavContent(sidebar){
+        const q=String(this._settingsSearchQuery||'').trim().toLowerCase();
+        const items=this._mhSettingsCategories(),subs=[['homescreen','Home','Hero and catalog rows','grid','Layout','layout'],['posters','Posters','Size, spacing and artwork orientation','grid','Layout','layout'],['librarylayout','Library','Grid, progress and status counts','grid','Layout','layout'],['homecw','Continue watching','Cards and progress','grid','Layout','layout'],['episodeslayout','Anime details & episodes','Grid, list, detailed and spoilers','grid','Layout','layout'],['aniskip','AniSkip','Opening and ending','play','Playback','playback']];
+        const row=([page,title,desc,icon,group,parent])=>{
+            const on=sidebar&&(this.settingsPage===page||this.settingsParent===page);
+            return '<button type="button" class="mh-settings-nav-row '+(on?'active':'')+'" '+(on?'aria-current="page"':'')+' onclick="App.openSettingsPage(\''+page+'\''+(parent?',\''+parent+'\'':'')+')"><span class="mh-settings-nav-icon">'+this._mhSettingsIcon(icon)+'</span><span class="mh-settings-nav-text"><b>'+this.esc(title)+'</b>'+(sidebar?'':'<small>'+this.esc(desc)+'</small>')+'</span>'+(sidebar?'':'<span class="setting-chevron">›</span>')+'</button>';
+        };
+        if(q){const matches=[...items,...subs].filter(x=>[x[1],x[2],x[4]].join(' ').toLowerCase().includes(q));return matches.length?'<div class="mh-settings-nav-group">'+matches.map(row).join('')+'</div>':'<p class="mh-settings-noresults">No matching categories</p>';}
+        return ['','Personalization','Preferences','System'].filter(g=>sidebar||g).map(g=>'<div class="mh-settings-nav-section">'+(g?'<div class="mh-settings-section-label">'+g+'</div>':'')+'<div class="mh-settings-nav-group">'+items.filter(x=>x[4]===g).map(row).join('')+'</div></div>').join('');
+    },
+    settingsMenuHTML(){
+        const auth=Storage.getAuthState()||{},profile=Storage.getActiveProfile?.()||{};
+        return '<h1 class="mh-settings-title">Settings</h1>'+this._mhSettingsSearch()+'<button type="button" class="mh-settings-account" onclick="App.openSettingsPage(\'account\')"><span class="mh-settings-avatar">'+this._mhSettingsIcon('user')+'</span><span class="mh-settings-nav-text"><b>'+this.esc(profile.name||'Profile')+'</b><small>'+this.esc(auth.isGuest?'Guest · Local storage':auth.email||'Account')+'</small><small class="mh-settings-account-link">'+(auth.isGuest?'Sign in or create account':'Manage account')+'</small></span><span class="setting-chevron">›</span></button>'+this._mhSettingsNav(false)+'<div class="settings-footer">'+this.esc(Config.APP_VERSION)+' · Made by Isolated</div>';
     },
 
     /* --- row helpers (read current settings each render) ---
@@ -167,14 +173,14 @@ Object.assign(App, {
     },
 
     backHeader(title) {
-        const topTabs = ['account', 'tracking', 'layout', 'addons', 'playback', 'about'];
+        const topTabs = ['account', 'appearance', 'tracking', 'layout', 'addons', 'playback', 'data', 'about'];
         /* Mobile section view: tab pages get a back arrow to the menu
            instead of a bare title (desktop keeps the bare title, since
            its sidebar tabs are the navigation). */
         if (topTabs.includes(this.settingsPage) && this._isMobileSettings() && this.mobileSettings != null) {
             return `
             <div class="subpage-header">
-                <button class="back-btn" onclick="App.closeMobileSettings()">←</button>
+                <button class="back-btn" aria-label="Go back" onclick="App.closeMobileSettings()">←</button>
                 <h2 class="subpage-title">${title}</h2>
             </div>`;
         }
@@ -183,7 +189,7 @@ Object.assign(App, {
         }
         return `
             <div class="subpage-header">
-                <button class="back-btn" onclick="App.backToSettingsTab()">←</button>
+                <button class="back-btn" aria-label="Go back" onclick="App.backToSettingsTab()">←</button>
                 <h2 class="subpage-title">${title}</h2>
             </div>`;
     },
@@ -226,7 +232,7 @@ Object.assign(App, {
         return `
             ${this.backHeader('Account')}
             <div class="settings-group">
-                ${this.sInfo('Status', status)}
+                ${this.sInfo('Status', this.esc(status))}
             </div>
             <div style="height:14px"></div>
             ${syncBlock}
@@ -240,7 +246,7 @@ Object.assign(App, {
                Guests have no cloud copy, so for them it stays as
                the only way to clear this device. */
               isGuest
-                ? `<button class="btn-secondary" style="color:#f87171; border-color:rgba(248,113,113,0.3)" onclick="App.wipeDeviceData()">Reset All Local Data</button>`
+                ? `<div class="section-label mh-settings-danger-label">DEVICE DATA</div><button class="btn-secondary mh-settings-danger" style="color:#f87171; border-color:rgba(248,113,113,0.3)" onclick="App.wipeDeviceData()">Reset All Local Data</button>`
                 : ''}`;
     },
 
