@@ -32,8 +32,13 @@ Object.assign(Player, {
         const mp = this.movi;
         if (!mp) return;
         try {
-            if (mp.paused) { const p = mp.play(); if (p && p.catch) p.catch(() => {}); }
-            else mp.pause();
+            if (mp.paused) {
+                if (mp.duration > 0 && mp.currentTime >= mp.duration - 0.25) mp.currentTime = 0;
+                const p = mp.play();
+                if (p && p.catch) p.catch(() => {});
+            } else {
+                mp.pause();
+            }
         } catch (e) {}
     },
 
@@ -60,6 +65,7 @@ Object.assign(Player, {
         const mp = this.movi;
         if (!mp) return;
         const fit = (mode === 'cover' || mode === 'fill' || mode === 'zoom') ? mode : 'contain';
+        try { mp.engine?.setRenderMode?.(fit === 'cover' || fit === 'fill' ? 1 : 0); } catch (e) {}
         mp.querySelectorAll('canvas, video').forEach(el => {
             el.style.objectFit = fit === 'zoom' ? 'contain' : fit;
             el.style.transform = fit === 'zoom' ? 'scale(1.15)' : '';

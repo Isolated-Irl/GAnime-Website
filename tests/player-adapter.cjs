@@ -171,6 +171,24 @@ async function test() {
     staleTime();
     Player.close();
     check(saves.join() === '12', 'private viewing suppresses resume');
+    // Regression checks for runtime Libmedia codecparProxy layout, MSE routing, VTT->SRT, and 'None' sub pref
+    const utils = new Function('window', 'navigator', 'HTMLElement', 'customElements', 'Player',
+        read('open') + read('tracks') +
+        '\nreturn { ganimeShouldUseMSE, ganimeStreamMeta, ganimeVttToSrt, GAnimeAVPlayer };')({}, {userAgent:'Chrome'}, El, {get:() => true}, Player);
+    check(utils.ganimeStreamMeta({codecpar: 12345, mediaType: 'Audio', codecparProxy: {codecType: 1, codecId: 86018}}).type === 1, 'codecparProxy audio detection when codecpar is pointer');
+    check(!utils.ganimeShouldUseMSE([{mediaType:'Video',codecparProxy:{codecType:0,codecId:167}},{mediaType:'Audio',codecparProxy:{codecType:1,codecId:86076}}], 'clip.webm'), 'WebM/VP9/Opus routes to decoder');
+    check(!utils.ganimeShouldUseMSE([{mediaType:'Video',codecparProxy:{codecType:0,codecId:27}},{mediaType:'Audio',codecparProxy:{codecType:1,codecId:86056}}], 'movie.mkv'), 'EAC3 routes to decoder');
+    check(utils.ganimeShouldUseMSE([{mediaType:'Video',codecparProxy:{codecType:0,codecId:27}},{mediaType:'Audio',codecparProxy:{codecType:1,codecId:86018}}], 'movie.mp4'), 'H264+AAC MP4 uses MSE');
+    const srtOut = utils.ganimeVttToSrt('WEBVTT\n\n01:02.345 --> 01:05.5 align:middle\n<i>Hi</i> cue');
+    check(srtOut.includes('1\n00:01:02,345 --> 00:01:05,500\nHi cue'), 'WebVTT normalizes to SRT');
+    let autoSubOff = null;
+    const prevSelect = Player.movi;
+    Player.movi = { selectSubtitleTrack(id) { autoSubOff = id; } };
+    Player._subManual = false;
+    Player._settings = () => ({ preferredSubtitleLanguage: 'None' });
+    Player._autoSelectTracks({ audio: [], subs: [{ id: 3, lang: 'eng', active: true }] });
+    check(autoSubOff === null, 'preferredSubtitleLanguage None disables active embedded sub');
+    Player.movi = prevSelect;
     console.log(count, 'checks passed');
 }
 test().catch(error => { console.error(error); process.exitCode = 1; });

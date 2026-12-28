@@ -31,17 +31,28 @@ const PlayerPlus = {
 
     /* ---------- Universal PiP (Desktop + Android + iPad/iOS Safari) ---------- */
     canPiP(video) {
-        if (!video) return !!(document.pictureInPictureEnabled || ('webkitSupportsPresentationMode' in HTMLVideoElement.prototype));
-        return !!(
-            (document.pictureInPictureEnabled && typeof video.requestPictureInPicture === 'function') ||
-            (typeof video.webkitSupportsPresentationMode === 'function' && video.webkitSupportsPresentationMode('picture-in-picture'))
-        );
+        if (video) {
+            return !!(
+                (document.pictureInPictureEnabled && typeof video.requestPictureInPicture === 'function') ||
+                (typeof video.webkitSupportsPresentationMode === 'function' && video.webkitSupportsPresentationMode('picture-in-picture'))
+            );
+        }
+        const mp = (typeof Player !== 'undefined' && Player.movi) || null;
+        if (mp?._started && !mp.engine?.isMSE?.()) return !!('documentPictureInPicture' in window);
+        return !!(document.pictureInPictureEnabled || ('webkitSupportsPresentationMode' in HTMLVideoElement.prototype));
     },
 
     async togglePiP() {
         const video = (typeof Player !== 'undefined' && Player._moviVideo) ? Player._moviVideo() : null;
+        const mp = (typeof Player !== 'undefined' && Player.movi) || null;
         if (!video) {
-            if (typeof UI !== 'undefined') UI.toast('Video element not ready for Picture-in-Picture yet.', 'warn');
+            const pipBtn = mp?.querySelector('.avplayer-ui-control-pip');
+            if (mp?._started && pipBtn && ('documentPictureInPicture' in window)) {
+                try { pipBtn.click(); return; } catch (e) {}
+            }
+            if (typeof UI !== 'undefined') {
+                UI.toast(mp?._started ? 'Picture-in-Picture is not supported in software/canvas mode on this browser.' : 'Video element not ready for Picture-in-Picture yet.', 'warn');
+            }
             return;
         }
         try {
@@ -184,7 +195,7 @@ const PlayerPlus = {
             tag.id = 'gaSubPlusCSS';
             document.head.appendChild(tag);
         }
-        const size = Number(s.subtitleSize) || 18;
+        const size = Math.max(12, Number(s.subtitleSize) || 18);
         const alpha = (Number(s.subtitleBgTransparency != null ? s.subtitleBgTransparency : 50)) / 100;
         const bold = s.subtitleBold ? '700' : '500';
         const shadow = s.subtitleShadow
@@ -194,11 +205,18 @@ const PlayerPlus = {
         const fontFam = this._customFontUrl ? `'GAnimeCustomSub', sans-serif` : 'inherit';
         tag.textContent = `
             #playerOverlay video::cue {
-                font-size: ${Math.max(12, size)}px !important;
+                font-size: ${size}px !important;
                 font-weight: ${bold} !important;
                 text-shadow: ${shadow} !important;
                 background-color: ${bg} !important;
                 font-family: ${fontFam} !important;
+            }
+            #playerOverlay .ASS-box .ASS-dialogue span {
+                font-size: ${size}px !important;
+                font-weight: ${bold} !important;
+                text-shadow: ${shadow} !important;
+                ${s.subtitleBgPerLine !== false && alpha > 0 ? `background-color: ${bg}; padding: 1px 6px; border-radius: 4px;` : ''}
+                ${this._customFontUrl ? `font-family: 'GAnimeCustomSub', sans-serif !important;` : ''}
             }
         `;
     },
@@ -348,7 +366,7 @@ const PlayerPlus = {
         wrap.querySelector('.ga-dlg-done').addEventListener('click', () => close());
     },
 
-    /* ---------- Local Subtitle File Picker (.vtt / .srt) ---------- */
+    /* ---------- Local Subtitle File Picker (.vtt / .srt / .ass / .ssa) ---------- */
     loadLocalSubtitle() {
         const mp = Player.movi;
         if (!mp?._started) { UI.toast('Start playback first.', 'warn'); return; }
@@ -359,8 +377,10 @@ const PlayerPlus = {
             const file = inp.files?.[0];
             if (!file || mp !== Player.movi) return;
             mp.enqueue(async engine => {
-                const result = await engine.loadExternalSubtitle({source:file, title:file.name});
+                const loader = mp._loadSubtitleInput ? mp._loadSubtitleInput(engine, {source:file, title:file.name}) : engine.loadExternalSubtitle({source:file, title:file.name});
+                const result = await loader;
                 if (result !== 0) throw Error('Subtitle load failed');
+                mp.emit('trackschange');
                 if (mp === Player.movi) UI.toast('Subtitle added. Select it in the subtitle menu.', 'success');
             }, () => UI.toast('Could not load subtitle file.', 'error'));
         };
@@ -371,7 +391,14 @@ const PlayerPlus = {
     showPlaybackInfo() {
         const video = (typeof Player !== 'undefined' && Player._moviVideo) ? Player._moviVideo() : null;
         const mp = (typeof Player !== 'undefined' && Player.movi) || null;
+        const canvas = !video && mp ? mp.querySelector('canvas') : null;
         const url = (typeof Player !== 'undefined' && Player.currentUrl) || '';
+        const streams = mp?.engine?.getStreams?.() || [];
+        const vStream = streams.find(s => s?.mediaType === 'Video' || s?.codecparProxy?.codecType === 0);
+        const aStream = streams.find(s => s?.id === mp?.engine?.getSelectedAudioStreamId?.()) || streams.find(s => s?.mediaType === 'Audio' || s?.codecparProxy?.codecType === 1);
+        const codecLabel = id => ({27:'H.264/AVC',173:'H.265/HEVC',225:'AV1',167:'VP9',139:'VP8',86018:'AAC',86017:'MP3',86076:'Opus',86021:'Vorbis',86019:'AC3',86056:'EAC3',86028:'FLAC',86020:'DTS'}[id] || (id ? 'Codec #' + id : '—'));
+        const resW = (video && video.videoWidth) || vStream?.codecparProxy?.width || canvas?.width || 0;
+        const resH = (video && video.videoHeight) || vStream?.codecparProxy?.height || canvas?.height || 0;
         let bufferedAhead = '—';
         try {
             if (video && video.buffered && video.buffered.length) {
@@ -396,9 +423,10 @@ const PlayerPlus = {
             return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
         };
         const rows = [
-            ['Resolution', video && video.videoWidth ? `${video.videoWidth} × ${video.videoHeight}` : 'Unknown'],
+            ['Resolution', resW && resH ? `${resW} × ${resH}` : 'Unknown'],
+            ['Codecs', `${codecLabel(vStream?.codecparProxy?.codecId)} / ${codecLabel(aStream?.codecparProxy?.codecId)}`],
             ['Position', `${fmtTime(mp?.currentTime)} / ${fmtTime(mp?.duration)}`],
-            ['Pipeline', mp?._started ? (mp.engine.isMSE() ? 'MSE' : 'Libmedia decoder') : 'Starting'],
+            ['Pipeline', mp?._started ? (mp.engine.isMSE() ? 'MSE (<video>)' : 'Decoder (<canvas>)') : 'Starting'],
             ['Web Audio', mp?.engine?.constructor.audioContext?.state || 'Unused'],
             ['Buffered Ahead', bufferedAhead],
             ['Playback Rate', `${(mp && mp.playbackRate) || 1}x`],

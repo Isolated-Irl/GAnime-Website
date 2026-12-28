@@ -28,7 +28,41 @@ Object.assign(Player, {
             #aniskipBtn { transition: opacity 0.28s; }
             .gp-movi-top button { min-height: 44px; min-width: 44px; }
             @media (max-width: 590px) {
-                #playerOverlay .gp-movi-top { gap: 0; flex-wrap: wrap; padding-inline: 4px; }
+                #playerOverlay .gp-movi-top { gap: 2px; flex-wrap: nowrap; padding: 8px 6px; }
+                #playerOverlay .gp-movi-top button { min-width: 36px; min-height: 36px; padding: 4px; }
+            }
+            @media (max-height: 460px) {
+                #playerOverlay .gp-movi-top { padding: 6px 12px; gap: 10px; }
+                #playerOverlay .gp-movi-top button { min-width: 38px; min-height: 38px; }
+            }
+            /* Prevent Libmedia bottom bar overflow on portrait phones & compact landscape */
+            @media (max-width: 720px) {
+                #moviContainer .avplayer-ui-control {
+                    gap: 0 !important; padding: 0 2px !important; overflow-x: auto !important; scrollbar-width: none;
+                }
+                #moviContainer .avplayer-ui-control::-webkit-scrollbar { display: none; }
+                #moviContainer .avplayer-ui-control-item { min-width: 28px !important; width: auto !important; padding: 0 2px !important; }
+                #moviContainer .avplayer-ui-control-timer { font-size: 11px !important; white-space: nowrap; width: auto !important; }
+                #moviContainer .avplayer-ui-footer-left,
+                #moviContainer .avplayer-ui-footer-right { gap: 1px !important; }
+            }
+            @media (max-width: 480px) {
+                #moviContainer .avplayer-ui-control-item:has(> .avplayer-ui-control-loop),
+                #moviContainer .avplayer-ui-control-item:has(> .avplayer-ui-control-pip),
+                #moviContainer .avplayer-ui-control-loop,
+                #moviContainer .avplayer-ui-control-pip { display: none !important; }
+                #moviContainer .avplayer-ui-control-item { min-width: 24px !important; width: auto !important; padding: 0 2px !important; }
+                #moviContainer .avplayer-ui-control-play,
+                #moviContainer .avplayer-ui-control-volume,
+                #moviContainer .avplayer-ui-control-settings,
+                #moviContainer .avplayer-ui-control-fullscreen { width: 26px !important; }
+                #moviContainer .avplayer-ui-control-timer { padding: 0 4px !important; font-size: 10px !important; letter-spacing: -0.2px; }
+                #moviContainer .avplayer-ui-time-label { width: auto !important; min-width: 0 !important; padding: 0 !important; margin: 0 !important; }
+                #moviContainer .avplayer-ui-time-div { margin: 0 2px !important; width: auto !important; padding: 0 !important; }
+                #moviContainer .avplayer-ui-control-video-track-value,
+                #moviContainer .avplayer-ui-control-audio-track-value,
+                #moviContainer .avplayer-ui-control-subtitle-track-value,
+                #moviContainer .avplayer-ui-control-play-rate-value { font-size: 10.5px !important; padding: 0 3px !important; }
             }
             ganime-libmedia .gp-start {
                 position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
@@ -63,7 +97,7 @@ Object.assign(Player, {
                 box-shadow: 0 18px 50px rgba(0,0,0,0.6); }
             #playerOverlay #playerMsg.gp-failure {
                 animation: none; top: 50%; bottom: auto; transform: translate(-50%, -50%);
-                max-height: 75%; overflow-y: auto; max-width: min(90vw, 520px); z-index: 100;
+                max-height: min(76vh, 320px); overflow-y: auto; width: min(92vw, 480px); z-index: 100;
                 touch-action: pan-y; overscroll-behavior: contain;
             }
             #playerMsg.hidden { display: none; }

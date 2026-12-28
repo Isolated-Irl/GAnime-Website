@@ -20,6 +20,10 @@ Object.assign(Player, {
         if (!mp || mp !== this.movi || !this._genLive(gen)) return;
         const previous = this._moviTracks;
         this._moviTracks = tracks;
+        if (!this._subChoice) {
+            const activeSub = (tracks.subs || []).find(x => x.active);
+            if (activeSub) this._subChoice = { kind: 'movi', id: activeSub.id };
+        }
         // A late subtitle should never undo a manual audio change.
         const added = kind => tracks[kind].some(track =>
             !previous?.[kind].some(old => old.id === track.id));
@@ -46,7 +50,10 @@ Object.assign(Player, {
         if (aHit && !aHit.active) this._applyAudioTrack(aHit);
         if (this._subManual) return;
         const pref = s.preferredSubtitleLanguage;
-        if (!pref || pref === 'None') return;
+        if (!pref || pref === 'None') {
+            if ((tr.subs || []).some(x => x.active)) this._applySubtitleTrack(null);
+            return;
+        }
         const prefRe = reFor[pref];
         const sHit = this._pickTrack(tr.subs || [], [prefRe, reFor.English].filter(Boolean));
         if (sHit && !sHit.active) this._applySubtitleTrack(sHit);
@@ -59,6 +66,14 @@ Object.assign(Player, {
     _applySubtitleTrack(track) {
         this._subChoice = track ? {kind:'movi', id:track.id} : {kind:'off', id:null};
         return this.movi?.selectSubtitleTrack(track?.id ?? null);
+    },
+
+    getQualityTracks() {
+        return this.movi?.getVideoTracks?.() || Promise.resolve([]);
+    },
+
+    setQualityTrack(idx) {
+        return this.movi?.selectVideoTrack?.(idx);
     },
 
     async setAudioTrack(type, idx) {

@@ -1,6 +1,7 @@
 // Libmedia owns decoding, rendering and the transport UI. Player.movi is
 // the historical name of the app-facing adapter, never a second engine.
 let ganimeAVPlayerPromise;
+let ganimeAVPlayerClass = null;
 let ganimePlayerReleased = Promise.resolve();
 
 function ganimeLoadAVPlayer() {
@@ -9,11 +10,85 @@ function ganimeLoadAVPlayer() {
         ganimeAVPlayerPromise = import('https://cdn.jsdelivr.net/npm/@libmedia/avplayer-ui@1.4.0/dist/esm/avplayer.js')
             .then(m => {
                 if (typeof m.default !== 'function') throw Error('AVPlayerUI unavailable');
+                ganimeAVPlayerClass = m.default;
                 return m.default;
             })
             .catch(error => { ganimeAVPlayerPromise = null; throw error; });
     }
     return ganimeAVPlayerPromise;
+}
+
+// Codec IDs mirror Libmedia @libmedia/avutil AVCodecID constants.
+// MSE is preferred for hardware-friendly H.264/HEVC/AV1 + AAC/MP3 in MP4/MKV/HLS/DASH,
+// while WebM/OGV/AVI and non-MSE audio codecs (Opus, Vorbis, AC3, EAC3, FLAC, DTS, PCM)
+// route to Libmedia's WebCodecs + WASM decoder pipeline where they play reliably.
+const GANIME_MSE_VIDEO_CODECS = new Set([27, 173, 225]); // H264, HEVC, AV1
+const GANIME_MSE_AUDIO_CODECS = new Set([86018, 86017]); // AAC, MP3
+
+function ganimeStreamMeta(s) {
+    const cp = s?.codecparProxy || (typeof s?.codecpar === 'object' ? s.codecpar : null) || {};
+    const type = cp.codecType ?? (s?.mediaType === 'Video' ? 0 : s?.mediaType === 'Audio' ? 1 : s?.mediaType === 'Subtitle' ? 3 : -1);
+    return {
+        type,
+        codecId: cp.codecId ?? 0,
+        sampleRate: cp.sampleRate ?? 0,
+        channels: cp.chLayout?.nbChannels ?? cp.channels ?? 0
+    };
+}
+
+function ganimeShouldUseMSE(streams, srcUrl) {
+    const cleanUrl = String(srcUrl || '').split(/[?#]/)[0].toLowerCase();
+    if (/\.(webm|ogv|ogg|avi|flv)$/i.test(cleanUrl)) return false;
+    const list = Array.isArray(streams) ? streams : [];
+    const videos = list.map(ganimeStreamMeta).filter(x => x.type === 0);
+    const audios = list.map(ganimeStreamMeta).filter(x => x.type === 1);
+    if (videos.some(v => v.codecId && !GANIME_MSE_VIDEO_CODECS.has(v.codecId))) return false;
+    if (audios.some(a => a.codecId && !GANIME_MSE_AUDIO_CODECS.has(a.codecId))) return false;
+    // Safari MSE throws on audio stream switches across differing codec/rate/channel parameters.
+    const ua = typeof navigator !== 'undefined' ? (navigator.userAgent || '') : '';
+    const isSafari = /Safari/i.test(ua) && !/Chrome|Chromium|Edg|OPR|Android/i.test(ua);
+    if (isSafari && audios.length > 1) {
+        const first = audios[0];
+        if (audios.some(a => a.codecId !== first.codecId || a.sampleRate !== first.sampleRate || a.channels !== first.channels)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Convert WebVTT subtitles to SRT because Libmedia v1.4.0's IWebVttFormat fails
+// on VTT files lacking a trailing blank line after the final cue (ret: -2).
+function ganimeVttToSrt(vttText) {
+    const text = String(vttText || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+    const blocks = text.split(/\n{2,}/);
+    const out = [];
+    let num = 1;
+    const normTs = ts => {
+        const clean = ts.trim().replace(',', '.');
+        const p = clean.split(':');
+        let h = '00', m = '00', s = '00.000';
+        if (p.length === 3) { h = p[0].padStart(2, '0'); m = p[1].padStart(2, '0'); s = p[2]; }
+        else if (p.length === 2) { m = p[0].padStart(2, '0'); s = p[1]; }
+        else return null;
+        const [sec, ms = '000'] = s.split('.');
+        return `${h}:${m}:${sec.padStart(2, '0')},${ms.padEnd(3, '0').slice(0, 3)}`;
+    };
+    for (const raw of blocks) {
+        const block = raw.trim();
+        if (!block || /^(WEBVTT|NOTE|STYLE|REGION)\b/i.test(block)) continue;
+        const lines = block.split('\n');
+        const timingIdx = lines.findIndex(l => l.includes('-->'));
+        if (timingIdx < 0) continue;
+        const parts = lines[timingIdx].split('-->');
+        if (parts.length < 2) continue;
+        const start = normTs(parts[0]);
+        const end = normTs(parts[1].trim().split(/\s+/)[0]);
+        if (!start || !end) continue;
+        const body = lines.slice(timingIdx + 1).join('\n').replace(/<\/?[^>]+>/g, '').trim();
+        if (!body) continue;
+        out.push(`${num++}\n${start} --> ${end}\n${body}`);
+    }
+    return out.join('\n\n') + (out.length ? '\n' : '');
 }
 
 class GAnimeAVPlayer extends HTMLElement {
@@ -25,7 +100,7 @@ class GAnimeAVPlayer extends HTMLElement {
         this._rate = 1;
         this._muted = false;
         this._closed = false;
-        this._subtitleEnabled = true;
+        this._subtitleEnabled = false;
         this._subs = new Set();
         this._queue = Promise.resolve();
         this.requests = new AbortController();
@@ -44,22 +119,24 @@ class GAnimeAVPlayer extends HTMLElement {
         const engine = this.engine;
         this.engine = null;
         if (!engine) return;
-        // Never overlap destroy with load/play/seek or a replacement engine.
-        ganimePlayerReleased = this._queue.then(async () => {
-            const PlayerUI = engine.constructor;
-            const context = PlayerUI.audioContext;
-            try {
-                await engine.destroy();
-            } finally {
-                // destroy releases the instance. The shared pipelines live
-                // until explicitly stopped, and stopPipelines drops the context.
+        // Never overlap destroy/stopPipelines with load/play/seek or a replacement engine.
+        ganimePlayerReleased = Promise.resolve(ganimePlayerReleased).catch(() => {})
+            .then(() => this._queue.catch(() => {}))
+            .then(async () => {
+                const PlayerUI = engine.constructor;
+                const context = PlayerUI.audioContext;
                 try {
-                    await PlayerUI.stopPipelines();
+                    await engine.destroy();
                 } finally {
-                    if (context && context.state !== 'closed') await context.close();
+                    // Close AudioContext before stopPipelines() sets AVPlayer.audioContext = null,
+                    // preventing late statechange listeners from reading null.state.
+                    try {
+                        if (context && context.state !== 'closed') await context.close();
+                    } finally {
+                        await PlayerUI.stopPipelines();
+                    }
                 }
-            }
-        })
+            })
             .catch(() => console.warn('[GAnime] Libmedia teardown failed'));
     }
 
@@ -80,6 +157,7 @@ class GAnimeAVPlayer extends HTMLElement {
     fail(error) {
         if (this._closed) return;
         const reason = error?.name === 'NotAllowedError' ? 'Browser denied playback permission'
+            : error?.message === 'CORS blocked' ? 'Cross-origin (CORS) access denied by stream host'
             : typeof error === 'number' ? 'Engine error ' + error
             : 'Check source access, codec support and player assets';
         this.lastFailure = (this._phase || 'Playback') + ' — ' + reason;
@@ -125,14 +203,15 @@ class GAnimeAVPlayer extends HTMLElement {
         mount.inert = true;
         this.appendChild(mount);
         this._phase = 'Initializing player';
+        const src = this.getAttribute('src') || '';
         const e = this.engine = new AVPlayer({
             container: mount,
             fullscreenDom: document.getElementById('playerOverlay'),
-            // v1.4.0 checks MSE and both stream MIME types before this hook.
-            // Leave WebCodecs, hardware, workers and AudioWorklet at defaults.
-            checkUseMSE: () => true,
+            checkUseMSE: streams => ganimeShouldUseMSE(streams, src),
             ui: {hasFolder:false, hasHeader:false, hasFooter:true}
         });
+        // Prevent Libmedia's internal Keyboard handler from double-triggering GAnime shortcuts.
+        try { e.keyboard?.destroy?.(); } catch (_) {}
         e.on('played', () => {
             if (this._closed) return;
             mount.inert = false;
@@ -145,9 +224,11 @@ class GAnimeAVPlayer extends HTMLElement {
             if (!this._started) {
                 this._started = true;
                 this.duration = Number(e.getDuration()) / 1000;
+                this._subtitleEnabled = (e.getSelectedSubtitleStreamId?.() ?? -1) >= 0;
                 this.emit('loadedmetadata');
                 this.emit('durationchange');
                 this.addSubtitles();
+                this.emit('trackschange');
             }
             this.emit('play');
             this.emit('playing');
@@ -179,12 +260,53 @@ class GAnimeAVPlayer extends HTMLElement {
             if (!e.isMSE()) this.clearResume();
         });
         this._phase = 'Opening media source';
-        await e.load(this.getAttribute('src'));
+        let loadSettled = false;
+        const corsAbort = new AbortController();
+        const corsGuard = /^https?:\/\//i.test(src) ? new Promise((_, reject) => {
+            const onAbort = () => corsAbort.abort();
+            this.requests.signal.addEventListener('abort', onAbort, {once: true});
+            fetch(src, {method: 'GET', headers: {Range: 'bytes=0-0'}, mode: 'cors', credentials: 'omit', signal: corsAbort.signal})
+                .then(r => r.body?.cancel?.())
+                .catch(async err => {
+                    if (loadSettled || this._closed || err?.name === 'AbortError' || corsAbort.signal.aborted) return;
+                    try {
+                        await fetch(src, {method: 'HEAD', mode: 'no-cors', credentials: 'omit', signal: corsAbort.signal});
+                        reject(new Error('CORS blocked'));
+                    } catch (_) { /* Network failure: let e.load finish/fail normally */ }
+                });
+        }) : new Promise(() => {});
+        try {
+            await Promise.race([
+                e.load(src, { ioLoaderOptions: { retryCount: 2, retryInterval: 300 } }),
+                corsGuard
+            ]);
+        } finally {
+            loadSettled = true;
+            corsAbort.abort();
+        }
         if (this._closed) return;
+        this._preferDecoder = !ganimeShouldUseMSE(e.getStreams?.(), src);
         this._observer = new MutationObserver(() => this.addSubtitles());
         this._observer.observe(this, {childList:true});
         this.emit('canplay');
         this.requireTap('Tap to play', () => this.play());
+    }
+
+    _unlockAudioFromGesture() {
+        const e = this.engine;
+        const Base = e ? Object.getPrototypeOf(e.constructor) : ganimeAVPlayerClass;
+        if (!Base) return;
+        try {
+            if (Base.audioContext && Base.audioContext.state !== 'closed') {
+                if (Base.audioContext.state !== 'running') {
+                    Base.audioContext.resume().catch(() => {});
+                }
+            } else if (this._preferDecoder && typeof Base.startAudioPipeline === 'function') {
+                // Synchronously constructs AVPlayer.audioContext inside the user tap before async decode startup.
+                Base.startAudioPipeline(true).catch(() => {});
+                Base.audioContext?.resume?.().catch(() => {});
+            }
+        } catch (_) {}
     }
 
     requireTap(label, action) {
@@ -196,6 +318,7 @@ class GAnimeAVPlayer extends HTMLElement {
         button.className = 'gp-start';
         button.addEventListener('click', event => {
             event.stopPropagation();
+            this._unlockAudioFromGesture();
             button.remove();
             action();
         }, {once:true});
@@ -268,14 +391,36 @@ class GAnimeAVPlayer extends HTMLElement {
         }, 1000);
     }
 
+    async _loadSubtitleInput(engine, {source, lang, title}) {
+        const isVttUrl = typeof source === 'string' && /\.vtt(?:[?#]|$)/i.test(source);
+        const isVttFile = source instanceof File && /\.vtt$/i.test(source.name || '');
+        if (isVttUrl || isVttFile) {
+            let raw = '';
+            if (isVttFile) {
+                raw = await source.text();
+            } else {
+                const resp = await fetch(source, {signal: this.requests.signal, mode: 'cors', credentials: 'omit'});
+                if (!resp.ok) throw Error('Subtitle HTTP ' + resp.status);
+                raw = await resp.text();
+            }
+            const srtText = ganimeVttToSrt(raw);
+            if (!srtText.trim()) throw Error('Empty WebVTT subtitle');
+            const name = ((isVttFile ? source.name : 'external.vtt') || 'external.vtt').replace(/\.vtt$/i, '.srt');
+            const srtFile = new File([srtText], name, {type: 'text/plain'});
+            return engine.loadExternalSubtitle({source: srtFile, lang, title});
+        }
+        return engine.loadExternalSubtitle({source, lang, title});
+    }
+
     addSubtitles() {
         if (!this._started || this._closed) return;
         for (const track of this.querySelectorAll(':scope > track[src]')) {
             if (!track.src || this._subs.has(track.src)) continue;
             this._subs.add(track.src);
             this.enqueue(async e => {
-                const result = await e.loadExternalSubtitle({source:track.src, lang:track.srclang, title:track.label});
+                const result = await this._loadSubtitleInput(e, {source:track.src, lang:track.srclang, title:track.label});
                 if (result !== 0) throw Error('Subtitle load failed');
+                this.emit('trackschange');
             }, () => {
                 this._subs.delete(track.src);
                 this.emit('trackerror');
@@ -297,8 +442,9 @@ class GAnimeAVPlayer extends HTMLElement {
                 active:enabled && id === info.selectedIndex
             }));
         }
+        const targetType = audio ? 1 : 3;
         const selected = audio ? e.getSelectedAudioStreamId() : e.getSelectedSubtitleStreamId();
-        return e.getStreams().filter(s => s.codecpar.codecType === (audio ? 1 : 3))
+        return e.getStreams().filter(s => ganimeStreamMeta(s).type === targetType)
             .map(({id, metadata = {}}, index) => ({
                 id, language:metadata.language || metadata.languageString || '',
                 label:metadata.title || metadata.languageString || metadata.language || metadata.name || kind + ' ' + (index + 1),
@@ -308,14 +454,38 @@ class GAnimeAVPlayer extends HTMLElement {
 
     getAudioTracks() { return this.tracks(true); }
     getSubtitleTracks() { return this.tracks(false); }
+    async getVideoTracks() {
+        const e = this.engine;
+        if (!this._started || !e || !(e.isHls() || e.isDash())) return [];
+        const info = await e.getVideoList().catch(() => null);
+        return (info?.list || []).map((item, id) => ({
+            id,
+            width: item.width || 0,
+            height: item.height || 0,
+            bitrate: item.bandwidth || item.bitrate || 0,
+            codecs: item.codecs || '',
+            label: (item.height ? item.height + 'p' : 'Level ' + (id + 1)) + (item.bandwidth ? ' (' + Math.round(item.bandwidth / 1000) + ' kbps)' : ''),
+            active: id === info.selectedIndex
+        }));
+    }
 
     selectAudioTrack(id) {
         if (this._started) return this.enqueue(e => e.selectAudio(Number(id)), () => this.emit('trackerror'));
     }
 
+    selectVideoTrack(id) {
+        if (this._started) return this.enqueue(e => e.selectVideo(Number(id)), () => this.emit('trackerror'));
+    }
+
     selectSubtitleTrack(id) {
         if (this._started) return this.enqueue(async e => {
-            if (id != null) await e.selectSubtitle(Number(id));
+            if (id != null) {
+                const target = Number(id);
+                const isManifest = e.isHls() || e.isDash();
+                if (isManifest || e.getSelectedSubtitleStreamId?.() !== target) {
+                    await e.selectSubtitle(target);
+                }
+            }
             if (this._closed) return;
             e.setSubtitleEnable(id != null);
             this._subtitleEnabled = id != null;
@@ -421,16 +591,39 @@ Object.assign(Player, {
             const ov = document.getElementById('playerOverlay');
             if (!ov || ov.classList.contains('hidden')) return;
             if (ev.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ev.target.tagName)) return;
+            if (ev.target?.isContentEditable) return;
             this._wakeTopBar();
             if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.isComposing) return;
             const k = ev.key;
             if (k === 'Escape') {
                 if (this._sourcesOpen) { ev.preventDefault(); this.closeSources(); }
                 else if (this._episodesOpen) { ev.preventDefault(); this.closeEpisodes(); }
-                else if (!document.fullscreenElement) { ev.preventDefault(); this.close(); }
+                else if (document.fullscreenElement || document.webkitFullscreenElement) {
+                    ev.preventDefault();
+                    try { (document.exitFullscreen || document.webkitExitFullscreen)?.call(document)?.catch(() => {}); } catch (e) {}
+                } else if (ov.classList.contains('gp-pseudo-fs')) {
+                    ev.preventDefault();
+                    this._setPseudoFs(false);
+                } else {
+                    ev.preventDefault();
+                    this.close();
+                }
+            } else if (k === ' ' || k === 'k' || k === 'K') { ev.preventDefault(); this.togglePlay();
+            } else if (k === 'ArrowLeft') { ev.preventDefault(); this.seekBy(-this._seekInterval());
+            } else if (k === 'ArrowRight') { ev.preventDefault(); this.seekBy(this._seekInterval());
+            } else if (k === 'j' || k === 'J') { ev.preventDefault(); this.seekBy(-10);
+            } else if (k === 'l' || k === 'L') { ev.preventDefault(); this.seekBy(10);
+            } else if (k === 'ArrowUp') { ev.preventDefault(); this.adjustVolume(0.1);
+            } else if (k === 'ArrowDown') { ev.preventDefault(); this.adjustVolume(-0.1);
+            } else if (k === 'm' || k === 'M') { ev.preventDefault(); this.toggleMute();
+            } else if (k === 'f' || k === 'F') { ev.preventDefault(); this.toggleFullscreen();
+            } else if (k === 'c' || k === 'C') { ev.preventDefault(); this.cycleSubtitle();
             } else if (k === 'n' || k === 'N') { ev.preventDefault(); this.nextEpisode();
             } else if (k === 'e' || k === 'E') { ev.preventDefault(); this.toggleEpisodes();
-            } else if (k === 's' || k === 'S') { ev.preventDefault(); this.toggleSources(); }
+            } else if (k === 's' || k === 'S') { ev.preventDefault(); this.toggleSources();
+            } else if ((k === 'p' || k === 'P') && typeof PlayerPlus !== 'undefined') { ev.preventDefault(); PlayerPlus.togglePiP();
+            } else if ((k === 'i' || k === 'I') && typeof PlayerPlus !== 'undefined') { ev.preventDefault(); PlayerPlus.showPlaybackInfo();
+            } else if (k === '?' && typeof PlayerPlus !== 'undefined') { ev.preventDefault(); PlayerPlus.openShortcuts(); }
         };
         document.addEventListener('keydown', this._keyHandler);
 
@@ -589,7 +782,17 @@ Object.assign(Player, {
             if (!this._genLive(gen) || this.movi !== mp) return;
             ready();
             if (mp._diagnosing && document.getElementById('gpLibError')) return;
-            this._showMsg('<div><b>Libmedia could not play this source.</b></div><p id="gpLibError" style="margin:8px 0;overflow-wrap:anywhere"></p><p id="gpLibNetwork" style="font-size:12px">Checking source access…</p><button class="btn-secondary" onclick="Player.close()">Close</button>');
+            this._showMsg(
+                '<div><b>Could not play this source in the browser player.</b></div>' +
+                '<p id="gpLibError" style="margin:8px 0;overflow-wrap:anywhere"></p>' +
+                '<p id="gpLibNetwork" style="font-size:12px;opacity:.85">Checking source access…</p>' +
+                '<div class="player-msg-actions">' +
+                '<button class="btn-primary" type="button" onclick="Player.open(Player.currentUrl, Player.currentLabel, Player._streamObj)">Retry</button>' +
+                '<button class="btn-secondary" type="button" onclick="Player.toggleSources()">Sources</button>' +
+                '<button class="btn-secondary" type="button" onclick="typeof PlayerPlus!==\'undefined\'?PlayerPlus.openExternalPicker():Player.openInM3U()">External</button>' +
+                '<button class="btn-secondary" type="button" onclick="Player.close()">Close</button>' +
+                '</div>'
+            );
             document.getElementById('playerMsg')?.classList.add('gp-failure');
             const detail=document.getElementById('gpLibError');
             if(detail)detail.textContent=mp.lastFailure||'Unknown playback error';
@@ -600,7 +803,17 @@ Object.assign(Player, {
             const timer=setTimeout(()=>controller.abort(),6000);
             fetch(probeUrl,{headers:{Range:'bytes=0-1023'},signal:controller.signal,mode:'cors',credentials:'omit'})
                 .then(r=>{const el=document.getElementById('gpLibNetwork');if(this._genLive(gen)&&el)el.textContent='Source HTTP '+r.status+' · '+(r.headers.get('content-type')||'unknown type')+(r.status===206?' · range request succeeded':r.status===200?' · range not confirmed':'');return r.body?.cancel();})
-                .catch(e=>{const el=document.getElementById('gpLibNetwork');if(this._genLive(gen)&&el)el.textContent=e.name==='AbortError'?'Source check timed out.':'Source fetch blocked or failed (network/CORS).';})
+                .catch(async e=>{
+                    const el=document.getElementById('gpLibNetwork');
+                    if(!this._genLive(gen)||!el)return;
+                    if(e.name==='AbortError'){el.textContent='Source check timed out.';return;}
+                    try{
+                        await fetch(probeUrl,{method:'HEAD',mode:'no-cors',credentials:'omit',signal:controller.signal});
+                        if(this._genLive(gen)&&el)el.textContent='Host reached, but cross-origin (CORS) access is blocked for browser playback. Try another source or External Player.';
+                    }catch(_){
+                        if(this._genLive(gen)&&el)el.textContent='Source fetch blocked or unreachable (network/CORS).';
+                    }
+                })
                 .finally(()=>clearTimeout(timer));
         };
         // A single abort signal removes every session listener on disconnect.
