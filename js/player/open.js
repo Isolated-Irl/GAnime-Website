@@ -18,7 +18,7 @@ class GAnimeAVPlayer extends HTMLElement {
     }
     connectedCallback() { Object.assign(this.style,{display:'block',width:'100%',height:'100%',position:'relative',background:'#000'}); }
     disconnectedCallback() {
-        this._closed = true; this._observer?.disconnect();
+        this._closed = true; this._observer?.disconnect(); clearInterval(this._stallWatch);
         const e = this.engine; this.engine = null;
         if (e) Promise.resolve(this._starting || this._loading).catch(()=>{}).then(()=>this._queue).catch(()=>{}).then(()=>e.destroy()).catch(console.warn);
     }
@@ -34,7 +34,8 @@ class GAnimeAVPlayer extends HTMLElement {
     set currentTime(s) {
         if (this._started && this.engine && Number.isFinite(Number(s))) {
             const e=this.engine;
-            this._queue=this._queue.catch(()=>{}).then(()=>{if(!this._closed)return e.seek(BigInt(Math.round(Math.max(0,Number(s))*1000)));}).then(()=>{this.emit('seeked');this.emit('timeupdate');}).catch(err=>this.fail(err));
+            this._seekInProgress=true;
+            this._queue=this._queue.catch(()=>{}).then(()=>{if(!this._closed)return e.seek(BigInt(Math.round(Math.max(0,Number(s))*1000)));}).then(()=>{this.emit('seeked');this.emit('timeupdate');}).catch(err=>this.fail(err)).finally(()=>{this._seekInProgress=false;});
         }
     }
     get volume(){return this._volume;}
@@ -59,7 +60,7 @@ class GAnimeAVPlayer extends HTMLElement {
         Object.assign(mount.style,{position:'absolute',inset:'0',width:'100%',height:'100%'});
         this.appendChild(mount);
         this._phase='Initializing decoder';
-        const e=this.engine=new AVPlayer({container:mount,fullscreenDom:document.getElementById('playerOverlay'),enableWorker:false,checkUseMSE:()=>false,ui:{hasFolder:false,hasHeader:false,hasFooter:true}});
+        const e=this.engine=new AVPlayer({container:mount,fullscreenDom:document.getElementById('playerOverlay'),enableWorker:false,enableAudioWorklet:false,checkUseMSE:()=>false,ui:{hasFolder:false,hasHeader:false,hasFooter:true}});
         e.on('played',()=>{
             if(this._closed)return;
             const first=!this._started;this._started=true;this.paused=false;
@@ -68,7 +69,9 @@ class GAnimeAVPlayer extends HTMLElement {
             if(!e.isSuspended?.())this._tapButton?.remove();
         });
         e.on('paused',()=>{this.paused=true;this.emit('pause');});
-        e.on('ended',()=>{this.paused=true;this.emit('ended');});
+        e.on('ended',()=>{this.paused=true;clearInterval(this._stallWatch);this.emit('ended');});
+        e.on('firstAudioRendered',()=>{this._audioRendered=true;});
+        e.on('firstVideoRendered',()=>{this._videoRendered=true;});
         e.on('time',()=>this.emit('timeupdate'));
         e.on('seeking',()=>this.emit('waiting'));
         e.on('seeked',()=>this.emit('seeked'));
@@ -105,19 +108,48 @@ class GAnimeAVPlayer extends HTMLElement {
         const e=this.engine;
         this._phase='Starting playback after tap';
         // Invoke the audio unlock in the click handler before any asynchronous work.
-        const unlock=e.resume();
-        Promise.resolve(unlock).catch(()=>{});
+        // AVPlayerUI extends AVPlayer, whose static audioContext is used by its
+        // audio pipeline. Create/resume it while this click is still trusted.
+        const Base=Object.getPrototypeOf(e.constructor);
+        try {
+            const AudioContextClass=window.AudioContext||window.webkitAudioContext;
+            if(Base && typeof Base.startAudioContext==='function' && AudioContextClass){
+                if(!Base.audioContext||Base.audioContext.state==='closed')Base.audioContext=new AudioContextClass();
+                this._audioContext=Base.audioContext;
+                const unlock=this._audioContext.resume();
+                Promise.resolve(unlock).catch(err=>console.warn('[Libmedia audio unlock]',err));
+            }
+        }catch(err){console.warn('[Libmedia audio context]',err);}
         this._starting=(async()=>{
             await e.play();
             if(this._closed)return;
             this._phase='Playback';
-            this.volume=this._volume;this.playbackRate=this._rate;this.addSubtitles();
+            this.volume=this._volume;this.playbackRate=this._rate;this.addSubtitles();this.watchPlayback();
             if(this._resumeRequested||e.isSuspended?.()){
                 if(e.isSuspended?.())this.requireTap('Tap to enable audio',()=>e.resume());
                 else this._tapButton?.remove();
             }
         })();
         return this._starting;
+    }
+    watchPlayback(){
+        clearInterval(this._stallWatch);
+        let last=this.currentTime,stalled=0;
+        this._stallWatch=setInterval(()=>{
+            if(this._closed||!this.engine){clearInterval(this._stallWatch);return;}
+            const now=this.currentTime;
+            if(this.paused||this._seekInProgress||Math.abs(now-last)>0.05){stalled=0;last=now;return;}
+            if(this.duration&&now>=this.duration-0.1)return;
+            if(++stalled!==5)return;
+            const e=this.engine,ctx=this._audioContext||Object.getPrototypeOf(e.constructor)?.audioContext;
+            const message='Playback stalled at '+now.toFixed(2)+' / '+this.duration.toFixed(2)+' s. Audio context: '+(ctx?.state||'unknown')+'; audio rendered: '+(this._audioRendered?'yes':'no')+'; video rendered: '+(this._videoRendered?'yes':'no')+'; '+(e.isMSE?.()?'MSE':'decoder')+' pipeline.';
+            console.warn('[GAnime Libmedia]',message);
+            if(ctx&&ctx.state!=='running'){
+                this.requireTap('Tap to resume audio',async()=>{await ctx.resume();await e.resume();stalled=0;});
+            }else{
+                this.lastFailure=message;this.emit('error');
+            }
+        },1000);
     }
     async play(){
         if(this._closed)return;
