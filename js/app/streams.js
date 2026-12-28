@@ -593,7 +593,7 @@ Object.assign(App, {
         const choiceButtons=choices.map(c=>`<button type="button" class="ftab ${c.key===st.tab?'active':''}" aria-pressed="${c.key===st.tab}" onclick="App.setStreamTab(${c.key==='all'?"'all'":c.key})">${this.esc(c.name)}${c.count===null?' <span class="chip-spin"></span>':' · '+c.count}</button>`).join('');
         box.innerHTML = `
         <div class="screen-pad mh-sources-pad">
-          <header class="mh-sources-heading"><button class="mh-source-icon" aria-label="Back to details" onclick="App.backToDetails()">${this._mhSourceIcon('back')}</button><h1>Sources</h1><button class="mh-source-icon" aria-label="Refresh sources" onclick="App.refreshStreams()" ${st.loading?'disabled':''}>${st.loading?'<span class="chip-spin"></span>':this._mhSourceIcon('refresh')}</button></header>
+          <header class="mh-sources-heading"><button class="mh-source-icon" aria-label="Back to details" onclick="App.backToDetails()">${this._mhSourceIcon('back')}</button><h1>Sources</h1><button class="mh-source-icon mh-source-refresh" aria-label="Refresh sources" onclick="App.refreshStreams()" ${st.loading?'disabled':''}>${st.loading?'<span class="chip-spin"></span>':this._mhSourceIcon('refresh')}</button></header>
           <div class="mh-sources-split"><div class="mh-source-titlecard">${this._safeImgUrl(t.poster)?`<img class="streams-poster" src="${this.esc(this._safeImgUrl(t.poster))}" alt="">`:''}<div class="mh-source-titlecopy"><h2>${this.esc(t.title)}</h2><p>${t.type==='Movie'?'Movie':'Episode '+(st.episode||1)}</p>${t.demo?'<small>Preview test · Open-license samples · Simulated sources</small>':''}</div></div>
           <section class="mh-sources-results" aria-label="Available sources">
             <div class="mh-sources-toolbar">
@@ -607,7 +607,22 @@ Object.assign(App, {
         </div>`;
         const sourceTabs=box.querySelector?.('.mh-source-wide-tabs');
         if(sourceTabs)sourceTabs.scrollLeft=tabScroll;
-        box.onkeydown=(ev)=>{if(ev.key==='Escape'){const opened=box.querySelector?.('.mh-source-filter[open]');if(opened){opened.open=false;opened.querySelector('summary')?.focus();}}};
+        // One filter control, relocated rather than duplicated at the narrow breakpoint.
+        const filterTools=box.querySelector?.('.streams-head-tools');
+        const header=box.querySelector?.('.mh-sources-heading');
+        const toolbar=box.querySelector?.('.mh-sources-toolbar');
+        const refresh=box.querySelector?.('.mh-source-refresh');
+        if(box._mhSourceMedia && box._mhSourceResize)box._mhSourceMedia.removeEventListener?.('change',box._mhSourceResize);
+        if(typeof window!=='undefined'&&window.matchMedia&&filterTools&&header&&toolbar&&refresh){
+            const media=window.matchMedia('(max-width:767px)');
+            const moveFilter=()=>{if(media.matches)header.insertBefore(filterTools,refresh);else toolbar.appendChild(filterTools);};
+            box._mhSourceMedia=media;box._mhSourceResize=moveFilter;
+            media.addEventListener?.('change',moveFilter);moveFilter();
+        }
+        if(box._mhSourceDismiss)box.removeEventListener?.('click',box._mhSourceDismiss,true);
+        box._mhSourceDismiss=(ev)=>{const target=ev.target.closest?.('details');box.querySelectorAll?.('.mh-source-more[open],.mh-source-filter[open]').forEach(d=>{if(d!==target&&!d.contains(ev.target))d.open=false;});};
+        box.addEventListener?.('click',box._mhSourceDismiss,true);
+        box.onkeydown=(ev)=>{if(ev.key==='Escape'){const opened=box.querySelector?.('.mh-source-more[open],.mh-source-filter[open]');if(opened){opened.open=false;opened.querySelector('summary')?.focus();}}};
         if (st.query && Storage.getSettings().streamsSearchBar) this.filterStreamCards(st.query);
     },
 

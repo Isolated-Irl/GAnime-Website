@@ -755,13 +755,12 @@ const GAnimePlus = {
                 smart.className = 'ga-stream-smartbar';
                 const chips = ['4K', '1080p', '720p', 'AAC', 'HEVC', 'Sub', 'Dub', 'Multi'];
                 smart.innerHTML = `
-                    <select class="setting-select ga-stream-sort" aria-label="Sort streams">
-                        <option value="best" ${this._streamSort === 'best' ? 'selected' : ''}>Best match</option>
-                        <option value="quality" ${this._streamSort === 'quality' ? 'selected' : ''}>Highest quality</option>
-                        <option value="smallest" ${this._streamSort === 'smallest' ? 'selected' : ''}>Smallest file</option>
-                        <option value="largest" ${this._streamSort === 'largest' ? 'selected' : ''}>Largest file</option>
-                    </select>
-                    <div class="ga-filter-chips">${chips.map(c => `<button type="button" class="ftab ${this._streamFilters.has(c) ? 'active' : ''}" data-sf="${c}">${c}</button>`).join('')}</div>`;
+                    <span class="mh-filter-label">Sort by</span>
+                    <div class="mh-source-sort-options" role="group" aria-label="Sort streams">
+                        ${[['best','Best match'],['quality','Highest quality'],['smallest','Smallest file'],['largest','Largest file']].map(([value,label])=>`<button type="button" class="ftab ${this._streamSort===value?'active':''}" data-source-sort="${value}" aria-pressed="${this._streamSort===value}">${label}</button>`).join('')}
+                    </div>
+                    <span class="mh-filter-label">Format & language</span>
+                    <div class="ga-filter-chips">${chips.map(c => `<button type="button" class="ftab ${this._streamFilters.has(c) ? 'active' : ''}" data-sf="${c}" aria-pressed="${this._streamFilters.has(c)}">${c}</button>`).join('')}</div>`;
                 const filterBody=box.querySelector('.mh-source-filter-body');
                 if(filterBody)filterBody.appendChild(smart);else listEl.before(smart);
                 const applySmart = () => {
@@ -833,16 +832,18 @@ const GAnimePlus = {
                         }
                     });
                 };
-                smart.querySelector('.ga-stream-sort').addEventListener('change', (e) => {
-                    this._streamSort = e.target.value;
+                smart.querySelectorAll('[data-source-sort]').forEach(btn=>btn.addEventListener('click',()=>{
+                    this._streamSort=btn.dataset.sourceSort;
+                    smart.querySelectorAll('[data-source-sort]').forEach(b=>{const active=b===btn;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));});
                     applySmart();
-                });
+                }));
                 smart.querySelectorAll('[data-sf]').forEach(btn => {
                     btn.addEventListener('click', () => {
                         const f = btn.dataset.sf;
                         if (this._streamFilters.has(f)) this._streamFilters.delete(f);
                         else this._streamFilters.add(f);
-                        btn.classList.toggle('active');
+                        btn.classList.toggle('active',this._streamFilters.has(f));
+                        btn.setAttribute('aria-pressed',String(this._streamFilters.has(f)));
                         applySmart();
                     });
                 });

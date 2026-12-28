@@ -1154,3 +1154,41 @@ body:has(#screen-streams.active-screen) :is(#topBar,#floatingNav){display:none!i
  #screen-streams .mh-source-filter-scrim{background:rgba(0,0,0,.30)}
  #screen-streams .mh-source-filter-body{position:fixed;top:auto;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));width:auto;max-height:min(72dvh,540px);padding:18px;border-radius:26px}
 }
+
+/* Sources v4: native-free sorting, reliable popover stacking, compact mobile cards. */
+#screen-streams .mh-sources-heading .streams-head-tools{margin:0;flex:none}
+#screen-streams .mh-source-filter-body{gap:10px;padding:16px;max-height:min(75vh,600px)}
+#screen-streams .mh-source-filter-body .ga-stream-smartbar{gap:8px}
+#screen-streams .mh-source-filter-body .mh-source-sort-options{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+#screen-streams .mh-source-filter-body .ftab{display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.25;letter-spacing:normal;font-weight:550;min-width:0}
+#screen-streams .mh-source-filter-body .ftab.active{color:var(--on-accent,#111)!important;opacity:1}
+#screen-streams .mh-source-filter-body .mh-source-sort-options .ftab{min-height:40px;padding:7px 6px;border-radius:14px;white-space:normal}
+#screen-streams .mh-source-filter-body .ga-filter-chips .ftab{justify-content:center;font-size:12px}
+#screen-streams .mh-source-filter-body .mh-source-best{font-size:13px;font-weight:600;letter-spacing:normal;color:var(--on-accent,#111)!important;opacity:1}
+#screen-streams .mh-source-filter-body .mh-filter-label{font-weight:500}
+#screen-streams .stream-group:has(.mh-source-more[open]),#screen-streams .stream-card:has(.mh-source-more[open]){position:relative;z-index:45;isolation:auto;overflow:visible!important}
+#screen-streams .mh-source-more[open]{z-index:46}
+#screen-streams .mh-source-actions{z-index:47}
+#screen-streams .mh-source-actions button{display:block;width:100%;line-height:1.4;min-height:40px}
+#screen-streams .mh-source-more:not([open]) .mh-source-actions{display:none}
+@media(max-width:767px){
+ #screen-streams .mh-sources-heading{gap:8px}
+ #screen-streams .mh-sources-heading h1{font-size:clamp(23px,6vw,29px)}
+ #screen-streams .mh-sources-heading .mh-source-icon{width:40px;height:40px}
+ #screen-streams .mh-source-titlecard{margin-bottom:15px}
+ #screen-streams .mh-source-wide-tabs{width:100%;padding-bottom:3px}
+ #screen-streams .mh-sources-toolbar{margin-bottom:9px}
+ #screen-streams .stream-card.compact-row{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"heading more" "file file" "info info" "badges play";column-gap:8px;row-gap:0;align-items:center;padding:12px 13px;border-radius:20px}
+ #screen-streams .stream-card.compact-row .sc-right-body,#screen-streams .stream-card.compact-row .sc-side-actions{display:contents}
+ #screen-streams .stream-card.compact-row .sc-top{grid-area:heading;min-width:0;margin:0}
+ #screen-streams .stream-card.compact-row .sc-addon{font-size:14px;font-weight:650;overflow-wrap:anywhere}
+ #screen-streams .stream-card.compact-row .sc-file{grid-area:file;font-size:12px;font-weight:500;line-height:1.45;color:var(--text-secondary);display:block;white-space:normal;overflow-wrap:anywhere;margin-top:4px}
+ #screen-streams .stream-card.compact-row .sc-info{grid-area:info;font-size:11.5px;line-height:1.45;color:var(--text-secondary);margin-top:3px}
+ #screen-streams .stream-card.compact-row .stream-badges{grid-area:badges;margin-top:8px;min-width:0;align-items:center}
+ #screen-streams .stream-card.compact-row .stream-badges:empty{display:none}
+ #screen-streams .stream-card.compact-row .stream-badge{font-size:10.5px;line-height:1.35;padding:4px 7px}
+ #screen-streams .stream-card.compact-row .mh-source-more{grid-area:more;justify-self:end;align-self:start}
+ #screen-streams .stream-card.compact-row .mh-source-more .mh-source-icon{width:34px;height:34px}
+ #screen-streams #streamList .stream-card.compact-row .sc-play-btn{grid-area:play;justify-self:end;align-self:center;margin-top:8px;min-height:36px;padding:7px 12px;font-size:12px;letter-spacing:normal}
+ #screen-streams .mh-source-filter-body{max-height:min(80dvh,620px);padding:16px;gap:10px}
+}
