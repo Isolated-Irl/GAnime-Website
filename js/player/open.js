@@ -4,16 +4,49 @@ let ganimeAVPlayerPromise;
 let ganimeAVPlayerClass = null;
 let ganimePlayerReleased = Promise.resolve();
 
+const GANIME_LIB_LOAD_TIMEOUT_MS = 15000;
+const GANIME_SOURCE_OPEN_TIMEOUT_MS = 18000;
+const GANIME_PLAY_START_TIMEOUT_MS = 18000;
+const GANIME_RESOLVE_TIMEOUT_MS = 5000;
+const GANIME_TEARDOWN_TIMEOUT_MS = 2500;
+const GANIME_SEEK_STALL_TIMEOUT_MS = 28000;
+
+function ganimeWait(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function ganimeIsManifestUrl(url) {
+    const clean = String(url || '').split(/[?#]/)[0].toLowerCase();
+    return /\.(m3u8|mpd)$/i.test(clean);
+}
+
+function ganimeVodPreloadBytes() {
+    const mem = typeof navigator !== 'undefined' ? Number(navigator.deviceMemory || 0) : 0;
+    const mobile = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        && window.matchMedia('(pointer: coarse)').matches;
+    return (mobile || (mem > 0 && mem <= 4)) ? 10 * 1024 * 1024 : 16 * 1024 * 1024;
+}
+
 function ganimeLoadAVPlayer() {
     if (!ganimeAVPlayerPromise) {
         if (!window.crossOriginIsolated) window.CHEAP_DISABLE_THREAD = true;
-        ganimeAVPlayerPromise = import('https://cdn.jsdelivr.net/npm/@libmedia/avplayer-ui@1.4.0/dist/esm/avplayer.js')
+        let timer = null;
+        const timeout = new Promise((_, reject) => {
+            timer = setTimeout(() => {
+                reject(Object.assign(new Error('Timed out loading player library'), { name: 'TimeoutError' }));
+            }, GANIME_LIB_LOAD_TIMEOUT_MS);
+        });
+        ganimeAVPlayerPromise = Promise.race([
+            import('https://cdn.jsdelivr.net/npm/@libmedia/avplayer-ui@1.4.0/dist/esm/avplayer.js'),
+            timeout
+        ])
             .then(m => {
                 if (typeof m.default !== 'function') throw Error('AVPlayerUI unavailable');
                 ganimeAVPlayerClass = m.default;
                 return m.default;
             })
-            .catch(error => { ganimeAVPlayerPromise = null; throw error; });
+            .catch(error => { ganimeAVPlayerPromise = null; throw error; })
+            .finally(() => clearTimeout(timer));
     }
     return ganimeAVPlayerPromise;
 }
@@ -100,14 +133,103 @@ class GAnimeAVPlayer extends HTMLElement {
         this._rate = 1;
         this._muted = false;
         this._closed = false;
+        this._failed = false;
         this._subtitleEnabled = false;
         this._subs = new Set();
         this._queue = Promise.resolve();
         this.requests = new AbortController();
+        this._queuedSeekMs = null;
+        this._seekTargetSec = null;
+        this._seekFlushScheduled = false;
+        this._seekInFlight = false;
+        this._seekStartedAt = 0;
+        this._seekMaskTimer = null;
+        this._postSeekUnmask = false;
     }
 
     connectedCallback() {
         Object.assign(this.style, {display:'block', width:'100%', height:'100%', position:'relative', background:'#000'});
+    }
+
+    _clearTimers() {
+        clearInterval(this._stallWatch);
+        this._stallWatch = null;
+        clearTimeout(this._seekMaskTimer);
+        this._seekMaskTimer = null;
+    }
+
+    _setSeekMask(on) {
+        clearTimeout(this._seekMaskTimer);
+        this._seekMaskTimer = null;
+        this._postSeekUnmask = false;
+        this.classList?.toggle?.('gp-seeking-frame', !!on);
+    }
+
+    _scheduleSeekUnmask() {
+        if (this._closed || this._queuedSeekMs != null || this._seekInFlight) return;
+        clearTimeout(this._seekMaskTimer);
+        this._postSeekUnmask = true;
+        const delay = this.paused ? 120 : 180;
+        this._seekMaskTimer = setTimeout(() => {
+            this._seekMaskTimer = null;
+            this._postSeekUnmask = false;
+            if (!this._seeking && this._queuedSeekMs == null && !this._seekInFlight) {
+                this.classList?.remove?.('gp-seeking-frame');
+            }
+        }, delay);
+    }
+
+    _teardownEngine(engine) {
+        if (!engine) return Promise.resolve();
+        const PlayerUI = engine.constructor;
+        const context = PlayerUI.audioContext;
+        const destroyP = Promise.resolve().then(() => engine.destroy());
+        destroyP.catch(() => {});
+        return Promise.race([
+            destroyP,
+            ganimeWait(GANIME_TEARDOWN_TIMEOUT_MS)
+        ]).catch(() => {}).finally(async () => {
+            // Close AudioContext before stopPipelines() sets AVPlayer.audioContext = null,
+            // preventing late statechange listeners from reading null.state.
+            try {
+                if (context && context.state !== 'closed') {
+                    const closeP = Promise.resolve(context.close());
+                    closeP.catch(() => {});
+                    await Promise.race([closeP, ganimeWait(GANIME_TEARDOWN_TIMEOUT_MS)]);
+                }
+            } catch (_) {}
+            try {
+                const stopP = Promise.resolve(PlayerUI.stopPipelines());
+                stopP.catch(() => {});
+                await Promise.race([stopP, ganimeWait(GANIME_TEARDOWN_TIMEOUT_MS)]);
+            } catch (_) {}
+        });
+    }
+
+    _releaseEngine(waitQueue = false) {
+        const engine = this.engine;
+        this.engine = null;
+        if (!engine) return;
+        // Never overlap destroy/stopPipelines with load/play/seek or a replacement engine,
+        // and bound teardown so a wedged worker cannot deadlock subsequent Retry/Close.
+        ganimePlayerReleased = Promise.resolve(ganimePlayerReleased).catch(() => {})
+            .then(() => waitQueue
+                ? Promise.race([this._queue.catch(() => {}), ganimeWait(GANIME_TEARDOWN_TIMEOUT_MS)])
+                : undefined)
+            .then(() => this._teardownEngine(engine))
+            .catch(() => console.warn('[GAnime] Libmedia teardown failed'));
+    }
+
+    _withTimeout(promise, ms, message) {
+        // Silence late rejections (e.g. 'ipc port close' after abort/destroy) once timeout wins the race.
+        Promise.resolve(promise).catch(() => {});
+        let timer = null;
+        const timeout = new Promise((_, reject) => {
+            timer = setTimeout(() => {
+                reject(Object.assign(new Error(message), { name: 'TimeoutError' }));
+            }, ms);
+        });
+        return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
     }
 
     disconnectedCallback() {
@@ -115,38 +237,20 @@ class GAnimeAVPlayer extends HTMLElement {
         this._closed = true;
         this.requests.abort();
         this._observer?.disconnect();
-        clearInterval(this._stallWatch);
-        const engine = this.engine;
-        this.engine = null;
-        if (!engine) return;
-        // Never overlap destroy/stopPipelines with load/play/seek or a replacement engine.
-        ganimePlayerReleased = Promise.resolve(ganimePlayerReleased).catch(() => {})
-            .then(() => this._queue.catch(() => {}))
-            .then(async () => {
-                const PlayerUI = engine.constructor;
-                const context = PlayerUI.audioContext;
-                try {
-                    await engine.destroy();
-                } finally {
-                    // Close AudioContext before stopPipelines() sets AVPlayer.audioContext = null,
-                    // preventing late statechange listeners from reading null.state.
-                    try {
-                        if (context && context.state !== 'closed') await context.close();
-                    } finally {
-                        await PlayerUI.stopPipelines();
-                    }
-                }
-            })
-            .catch(() => console.warn('[GAnime] Libmedia teardown failed'));
+        this._clearTimers();
+        this._queuedSeekMs = null;
+        this._seekTargetSec = null;
+        try { this._tapButton?.remove(); this._tapButton = null; } catch (_) {}
+        this._releaseEngine(true);
     }
 
     // Libmedia requires sequential async calls. Keep the tail usable after
     // rejection, including when a track or an external subtitle fails.
     enqueue(action, onError = error => this.fail(error)) {
         const next = this._queue.then(() => {
-            if (!this._closed) return action(this.engine);
+            if (!this._closed && !this._failed) return action(this.engine);
         });
-        this._queue = next.catch(error => { if (!this._closed) onError(error); });
+        this._queue = next.catch(error => { if (!this._closed && !this._failed) onError(error); });
         return this._queue;
     }
 
@@ -155,20 +259,81 @@ class GAnimeAVPlayer extends HTMLElement {
     }
 
     fail(error) {
-        if (this._closed) return;
+        if (this._closed || this._failed) return;
+        this._failed = true;
+        this._loading = null;
+        this._clearTimers();
+        this._queuedSeekMs = null;
+        this._seekTargetSec = null;
+        this._seeking = false;
+        this._seekStartedAt = 0;
+        this._setSeekMask(false);
+        try { this._tapButton?.remove(); this._tapButton = null; } catch (_) {}
         const reason = error?.name === 'NotAllowedError' ? 'Browser denied playback permission'
+            : error?.name === 'TimeoutError' ? (error.message || 'Timed out waiting for stream response')
             : error?.message === 'CORS blocked' ? 'Cross-origin (CORS) access denied by stream host'
             : typeof error === 'number' ? 'Engine error ' + error
-            : 'Check source access, codec support and player assets';
+            : (error?.message || 'Check source access, codec support and player assets');
         this.lastFailure = (this._phase || 'Playback') + ' — ' + reason;
+        // Abort any hung IO/demux workers immediately rather than waiting for overlay teardown.
+        this._releaseEngine(false);
         this.emit('error');
     }
 
-    get currentTime() { return Number(this.engine?.currentTime || 0) / 1000; }
+    get currentTime() {
+        if (this._seekTargetSec != null && (this._seekFlushScheduled || this._seekInFlight || this._seeking)) {
+            return this._seekTargetSec;
+        }
+        return Number(this.engine?.currentTime || 0) / 1000;
+    }
     set currentTime(seconds) {
-        if (!this._started || !Number.isFinite(Number(seconds))) return;
-        const ms = BigInt(Math.round(Math.max(0, Number(seconds)) * 1000));
-        this.enqueue(engine => engine.seek(ms));
+        if (!this._started || this._closed || this._failed || !Number.isFinite(Number(seconds))) return;
+        const clamped = Math.max(0, Number(seconds));
+        const ms = BigInt(Math.round(clamped * 1000));
+        this._coalescedSeek(ms);
+    }
+
+    _coalescedSeek(ms) {
+        if (!this._started || this._closed || this._failed) return Promise.resolve();
+        const targetMs = typeof ms === 'bigint' ? (ms < 0n ? 0n : ms) : BigInt(Math.max(0, Math.round(Number(ms) || 0)));
+        this._queuedSeekMs = targetMs;
+        this._seekTargetSec = Number(targetMs) / 1000;
+        if (!this._seeking) {
+            this._seeking = true;
+            this._seekStartedAt = Date.now();
+            this._setSeekMask(true);
+            this.emit('waiting');
+        }
+        if (!this._seekFlushScheduled) {
+            this._seekFlushScheduled = true;
+            this._seekPromise = this.enqueue(engine => this._flushQueuedSeeks(engine));
+        }
+        return this._seekPromise || Promise.resolve();
+    }
+
+    async _flushQueuedSeeks(engine) {
+        try {
+            while (this._queuedSeekMs != null && !this._closed && !this._failed && engine === this.engine) {
+                const target = this._queuedSeekMs;
+                this._queuedSeekMs = null;
+                this._seekInFlight = true;
+                try {
+                    const invoke = this._nativeSeek ? this._nativeSeek(target) : engine?.seek?.(target);
+                    await Promise.resolve(invoke);
+                } finally {
+                    this._seekInFlight = false;
+                }
+            }
+        } finally {
+            this._seekFlushScheduled = false;
+            if (this._queuedSeekMs == null) {
+                this._seekTargetSec = null;
+                if (!this._seeking) this._scheduleSeekUnmask();
+            } else if (!this._closed && !this._failed) {
+                this._seekFlushScheduled = true;
+                this._seekPromise = this.enqueue(nextEngine => this._flushQueuedSeeks(nextEngine));
+            }
+        }
     }
 
     get volume() { return this._started && !this._muted && this.engine ? this.engine.getVolume() : this._volume; }
@@ -196,8 +361,12 @@ class GAnimeAVPlayer extends HTMLElement {
     async init() {
         this.emit('waiting');
         this._phase = 'Loading player library';
-        const [AVPlayer] = await Promise.all([ganimeLoadAVPlayer(), ganimePlayerReleased]);
-        if (this._closed) return;
+        const [AVPlayer] = await this._withTimeout(
+            Promise.all([ganimeLoadAVPlayer(), ganimePlayerReleased]),
+            GANIME_LIB_LOAD_TIMEOUT_MS,
+            'Timed out loading player library'
+        );
+        if (this._closed || this._failed) return;
         const mount = document.createElement('div');
         Object.assign(mount.style, {position:'absolute', inset:'0'});
         mount.inert = true;
@@ -207,13 +376,18 @@ class GAnimeAVPlayer extends HTMLElement {
         const e = this.engine = new AVPlayer({
             container: mount,
             fullscreenDom: document.getElementById('playerOverlay'),
+            preLoadTime: 2,
             checkUseMSE: streams => ganimeShouldUseMSE(streams, src),
             ui: {hasFolder:false, hasHeader:false, hasFooter:true}
         });
+        if (typeof e.seek === 'function') {
+            this._nativeSeek = e.seek.bind(e);
+            e.seek = ms => (this._started ? this._coalescedSeek(ms) : this._nativeSeek(ms));
+        }
         // Prevent Libmedia's internal Keyboard handler from double-triggering GAnime shortcuts.
         try { e.keyboard?.destroy?.(); } catch (_) {}
         e.on('played', () => {
-            if (this._closed) return;
+            if (this._closed || this._failed || this.engine !== e) return;
             mount.inert = false;
             if (!this._started) {
                 if (this._muted || this._volume !== 1) e.setVolume(this._muted ? 0 : this._volume);
@@ -239,17 +413,36 @@ class GAnimeAVPlayer extends HTMLElement {
         e.on('paused', () => { this.paused = true; this.emit('pause'); });
         e.on('ended', () => {
             this.paused = true;
+            this._seeking = false;
+            this._seekStartedAt = 0;
+            this._setSeekMask(false);
             clearInterval(this._stallWatch);
             this.emit('ended');
         });
         e.on('firstAudioRendered', () => { this._audioRendered = true; });
         e.on('firstVideoRendered', () => { this._videoRendered = true; });
-        e.on('time', () => this.emit('timeupdate'));
-        e.on('seeking', () => { this._seeking = true; this.emit('waiting'); });
-        e.on('seeked', () => { this._seeking = false; this.emit('seeked'); });
+        e.on('time', () => {
+            if (this._postSeekUnmask && !this._seeking && this._queuedSeekMs == null && !this._seekInFlight) {
+                this._setSeekMask(false);
+            }
+            this.emit('timeupdate');
+        });
+        e.on('seeking', () => {
+            this._seeking = true;
+            this._seekStartedAt = this._seekStartedAt || Date.now();
+            this._setSeekMask(true);
+            this.emit('waiting');
+        });
+        e.on('seeked', () => {
+            this._seeking = false;
+            this._seekStartedAt = 0;
+            if (this._queuedSeekMs == null && !this._seekInFlight) this._seekTargetSec = null;
+            this._scheduleSeekUnmask();
+            this.emit('seeked');
+        });
         e.on('changed', () => this.emit('trackschange'));
         e.on('streamUpdate', () => this.emit('trackschange'));
-        e.on('error', error => this.fail(error));
+        e.on('error', error => { if (this.engine === e) this.fail(error); });
         // MSE may fall back to muted HTMLMediaElement playback before
         // 'played'. isSuspended() only reports the Web Audio context.
         e.on('resume', () => {
@@ -260,31 +453,16 @@ class GAnimeAVPlayer extends HTMLElement {
             if (!e.isMSE()) this.clearResume();
         });
         this._phase = 'Opening media source';
-        let loadSettled = false;
-        const corsAbort = new AbortController();
-        const corsGuard = /^https?:\/\//i.test(src) ? new Promise((_, reject) => {
-            const onAbort = () => corsAbort.abort();
-            this.requests.signal.addEventListener('abort', onAbort, {once: true});
-            fetch(src, {method: 'GET', headers: {Range: 'bytes=0-0'}, mode: 'cors', credentials: 'omit', signal: corsAbort.signal})
-                .then(r => r.body?.cancel?.())
-                .catch(async err => {
-                    if (loadSettled || this._closed || err?.name === 'AbortError' || corsAbort.signal.aborted) return;
-                    try {
-                        await fetch(src, {method: 'HEAD', mode: 'no-cors', credentials: 'omit', signal: corsAbort.signal});
-                        reject(new Error('CORS blocked'));
-                    } catch (_) { /* Network failure: let e.load finish/fail normally */ }
-                });
-        }) : new Promise(() => {});
-        try {
-            await Promise.race([
-                e.load(src, { ioLoaderOptions: { retryCount: 2, retryInterval: 300 } }),
-                corsGuard
-            ]);
-        } finally {
-            loadSettled = true;
-            corsAbort.abort();
-        }
-        if (this._closed) return;
+        // Libmedia IOLoader retryInterval is in seconds (Sleep(seconds)), not milliseconds.
+        const ioLoaderOptions = ganimeIsManifestUrl(src)
+            ? { retryCount: 2, retryInterval: 0.35 }
+            : { preload: ganimeVodPreloadBytes(), retryCount: 2, retryInterval: 0.35 };
+        await this._withTimeout(
+            e.load(src, { ioLoaderOptions }),
+            GANIME_SOURCE_OPEN_TIMEOUT_MS,
+            'Timed out opening media source'
+        );
+        if (this._closed || this._failed || this.engine !== e) return;
         this._preferDecoder = !ganimeShouldUseMSE(e.getStreams?.(), src);
         this._observer = new MutationObserver(() => this.addSubtitles());
         this._observer.observe(this, {childList:true});
@@ -348,8 +526,15 @@ class GAnimeAVPlayer extends HTMLElement {
                 this._phase = 'Starting playback';
                 this.emit('waiting');
             }
-            if (this.paused) await e.play();
-            if (!this._closed && this._started && !e.isMSE() && e.isSuspended()) this.promptResume();
+            if (this.paused) {
+                const startPlay = e.play();
+                if (!this._started) {
+                    await this._withTimeout(startPlay, GANIME_PLAY_START_TIMEOUT_MS, 'Timed out starting playback');
+                } else {
+                    await startPlay;
+                }
+            }
+            if (!this._closed && !this._failed && this._started && !e.isMSE() && e.isSuspended()) this.promptResume();
         }, error => {
             if (error?.name === 'NotAllowedError') {
                 this.emit('canplay');
@@ -367,12 +552,34 @@ class GAnimeAVPlayer extends HTMLElement {
 
     watchPlayback() {
         clearInterval(this._stallWatch);
-        let last = this.currentTime, stalled = 0;
+        let last = this.currentTime, stalled = 0, seekWarned = false, seekFailed = false;
         this._stallWatch = setInterval(() => {
             const e = this.engine;
+            if (!e || this._closed || this._failed || document.hidden) {
+                stalled = 0;
+                seekWarned = false;
+                seekFailed = false;
+                return;
+            }
+            if (this._seeking) {
+                const seekAge = this._seekStartedAt ? Date.now() - this._seekStartedAt : 0;
+                if (seekAge >= 8000 && !seekWarned) {
+                    seekWarned = true;
+                    this.emit('stalled');
+                }
+                if (seekAge >= GANIME_SEEK_STALL_TIMEOUT_MS && !seekFailed) {
+                    seekFailed = true;
+                    this._stalledAt = this.currentTime;
+                    this.lastFailure = 'Seeking — Timed out buffering seek position';
+                    this.emit('error');
+                }
+                stalled = 0;
+                return;
+            }
+            seekWarned = false;
+            seekFailed = false;
             const now = this.currentTime;
-            if (!e || this.paused || this._seeking || document.hidden ||
-                Math.abs(now - last) > 0.05 || (this.duration && now >= this.duration - 0.1)) {
+            if (this.paused || Math.abs(now - last) > 0.05 || (this.duration && now >= this.duration - 0.1)) {
                 stalled = 0;
                 last = now;
                 return;
@@ -686,13 +893,20 @@ Object.assign(Player, {
             try {
                 const relay = (typeof Config !== 'undefined' && Config.OAUTH && Config.OAUTH.RELAY_URL) || '';
                 if (relay) {
-                    const r = await fetch(relay + '/resolve', {
-                        method: 'POST', signal: mp.requests.signal,
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ url }),
-                    });
-                    const d = await r.json().catch(() => ({}));
-                    if (r.ok && typeof d.location === 'string' && d.location.startsWith('https://')) playUrl = d.location;
+                    const rc = new AbortController();
+                    mp.requests?.signal?.addEventListener?.('abort', () => rc.abort(), { once: true });
+                    const rt = setTimeout(() => rc.abort(), GANIME_RESOLVE_TIMEOUT_MS);
+                    try {
+                        const r = await fetch(relay + '/resolve', {
+                            method: 'POST', signal: rc.signal,
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ url }),
+                        });
+                        const d = await r.json().catch(() => ({}));
+                        if (r.ok && typeof d.location === 'string' && d.location.startsWith('https://')) playUrl = d.location;
+                    } finally {
+                        clearTimeout(rt);
+                    }
                 }
             } catch (e) { /* fall back to the original link */ }
         }
@@ -799,7 +1013,7 @@ Object.assign(Player, {
             mp._diagnosing=true;
             const probeUrl=mp.getAttribute('src');
             const controller=new AbortController();
-            mp.requests.signal.addEventListener('abort', () => controller.abort(), {once:true});
+            mp.requests?.signal?.addEventListener?.('abort', () => controller.abort(), {once:true});
             const timer=setTimeout(()=>controller.abort(),6000);
             fetch(probeUrl,{headers:{Range:'bytes=0-1023'},signal:controller.signal,mode:'cors',credentials:'omit'})
                 .then(r=>{const el=document.getElementById('gpLibNetwork');if(this._genLive(gen)&&el)el.textContent='Source HTTP '+r.status+' · '+(r.headers.get('content-type')||'unknown type')+(r.status===206?' · range request succeeded':r.status===200?' · range not confirmed':'');return r.body?.cancel();})

@@ -70,7 +70,11 @@ Object.assign(Player, {
                 background: #f5f5f5; color: #141414; white-space: nowrap;
                 font: 700 16px system-ui; touch-action: manipulation; cursor: pointer;
             }
-            #playerOverlay.gp-buffering:not(.gp-noload) ganime-libmedia::after {
+            ganime-libmedia.gp-seeking-frame video,
+            ganime-libmedia.gp-seeking-frame canvas {
+                opacity: 0 !important;
+            }
+            #playerOverlay.gp-buffering:not(.gp-noload):not(:has(#playerMsg.gp-failure)) ganime-libmedia::after {
                 content: 'Buffering…'; position: absolute; bottom: 20%; left: 50%;
                 transform: translateX(-50%); padding: 6px 12px; border-radius: 16px;
                 background: #101014db; color: white; pointer-events: none;

@@ -188,7 +188,38 @@ async function test() {
     Player._settings = () => ({ preferredSubtitleLanguage: 'None' });
     Player._autoSelectTracks({ audio: [], subs: [{ id: 3, lang: 'eng', active: true }] });
     check(autoSubOff === null, 'preferredSubtitleLanguage None disables active embedded sub');
-    Player.movi = prevSelect;
+    // P0/P1 contract checks: VOD preload window, retryInterval in seconds, no speculative pre-failure CORS fetch, coalesced repeated seeks
+    let fetchCalled = 0;
+    const preCorsBuild = new Function('Player','HTMLElement','document','customElements','MutationObserver',
+        'setInterval','clearInterval','AbortController','Event','Engine','App','fetch',
+        read('open') + read('tracks') + read('progress') +
+        '\nganimeAVPlayerPromise = Promise.resolve(Engine); return GAnimeAVPlayer;');
+    let recordedLoadOpts = null;
+    class InspectEngine extends Engine {
+        load(src, opts) { recordedLoadOpts = opts; return super.load(src, opts); }
+    }
+    const PreAdapter = preCorsBuild(Player, El, {createElement:() => new El(), getElementById:() => null},
+        {get:() => true}, class { observe() {} disconnect() {} }, () => 1, () => {},
+        class { abort() { this.aborted = true; } }, class { constructor(type) { this.type = type; } },
+        InspectEngine, {markWatchedEp() {}}, () => { fetchCalled++; return Promise.reject(Error('no fetch')); });
+    const mpUrl = new PreAdapter();
+    mpUrl.getAttribute = () => 'https://cdn.example.invalid/movie.mkv';
+    loadGate = Promise.resolve();
+    await mpUrl.load();
+    check(fetchCalled === 0, 'no speculative CORS probe before failure');
+    check(recordedLoadOpts?.ioLoaderOptions?.retryInterval < 5, 'IOLoader retryInterval configured in seconds');
+    check(recordedLoadOpts?.ioLoaderOptions?.preload >= 10 * 1024 * 1024, 'direct VOD preload tuned >=10MB');
+    mpUrl._tapButton.click();
+    await mpUrl._queue;
+    const seekLog = [];
+    mpUrl._nativeSeek = async ms => { seekLog.push(Number(ms)); mpUrl.engine.currentTime = ms; };
+    mpUrl.currentTime = 10;
+    mpUrl.currentTime = 20;
+    mpUrl.currentTime = 30;
+    check(mpUrl.currentTime === 30, 'coalesced seek exposes latest target immediately');
+    await mpUrl._queue;
+    check(seekLog.length === 1 && seekLog[0] === 30000, 'repeated synchronous seeks coalesce to final target');
+    mpUrl.remove();
     console.log(count, 'checks passed');
 }
 test().catch(error => { console.error(error); process.exitCode = 1; });
