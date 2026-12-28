@@ -739,8 +739,8 @@ const GAnimePlus = {
                 const best = document.createElement('button');
                 best.type = 'button';
                 best.id = 'gaPlayBestBtn';
-                best.className = 'btn-primary btn-xs';
-                best.textContent = '⚡ Play Best';
+                best.className = 'btn-primary btn-xs mh-source-best';
+                best.textContent = 'Play best';
                 best.onclick = () => {
                     const idx = (st.flat || []).findIndex(x => x && x.stream && App.isStreamSupported(x.stream));
                     if (idx >= 0) App.playStreamAt(idx);
@@ -761,7 +761,8 @@ const GAnimePlus = {
                         <option value="largest" ${this._streamSort === 'largest' ? 'selected' : ''}>Largest file</option>
                     </select>
                     <div class="ga-filter-chips">${chips.map(c => `<button type="button" class="ftab ${this._streamFilters.has(c) ? 'active' : ''}" data-sf="${c}">${c}</button>`).join('')}</div>`;
-                listEl.before(smart);
+                const filterBody=box.querySelector('.mh-source-filter-body');
+                if(filterBody)filterBody.appendChild(smart);else listEl.before(smart);
                 const applySmart = () => {
                     const pinned = this._pinnedSources();
                     // Sort groups with pinned addons first
@@ -790,7 +791,7 @@ const GAnimePlus = {
                                 else if (fl === 'aac') ok = ok && /aac|opus|subsplease|erai-raws/.test(txt);
                                 else ok = ok && txt.includes(fl);
                             });
-                            card.style.display = ok ? '' : 'none';
+                            card.style.display = ok && (!st.query || txt.includes(st.query.trim().toLowerCase())) ? '' : 'none';
                         });
                         // Sort cards inside group
                         const cards = Array.from(gEl.querySelectorAll('.stream-card'));
@@ -814,19 +815,19 @@ const GAnimePlus = {
                     // Mark last used stream card + add External Player pill
                     const last = this._lastUsedMap()[st.titleId];
                     listEl.querySelectorAll('.stream-card').forEach((card, idx) => {
-                        const rec = st.flat && st.flat[idx];
+                        const rec = st.flat && st.flat[Number(card.dataset.sourceIndex)];
                         if (last && rec && rec.stream && App._streamKey(rec.stream) === last.key && !card.querySelector('.ga-last-badge')) {
                             const badges = card.querySelector('.stream-badges');
                             if (badges) badges.insertAdjacentHTML('afterbegin', '<span class="stream-badge ga-last-badge">★ Last used</span>');
                         }
-                        const side = card.querySelector('.sc-side-actions');
+                        const side = card.querySelector('.mh-source-actions');
                         if (side && rec && rec.stream && rec.stream.url && !side.querySelector('.ga-sc-ext')) {
                             const eb = document.createElement('button');
                             eb.type = 'button';
                             eb.className = 'btn-mini sc-copy-btn ga-sc-ext';
-                            eb.textContent = 'Apps';
+                            eb.textContent = 'External player';
                             eb.title = 'Open in Infuse / Outplayer / VLC / MPV';
-                            eb.onclick = (ev) => { ev.stopPropagation(); PlayerPlus.openExternalPicker(rec.stream.url); };
+                            eb.onclick = (ev) => { ev.stopPropagation(); eb.closest('details').open=false; PlayerPlus.openExternalPicker(rec.stream.url); };
                             side.appendChild(eb);
                         }
                     });

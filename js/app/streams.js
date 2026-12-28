@@ -525,11 +525,14 @@ Object.assign(App, {
         return !/\b(eac3|e-ac-3|ac3|ac-3|dts|truehd|atmos|5\.1|7\.1)\b/i.test(fullText);
     },
 
+    _mhSourceIcon(name){const paths={back:'<path d="m14 5-7 7 7 7"/>',refresh:'<path d="M20 7v5h-5M20 12a8 8 0 1 0-2 5"/>',filter:'<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="currentColor"/><circle cx="15" cy="17" r="2" fill="currentColor"/>',more:'<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>'};return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(paths[name]||'')+'</svg>';},
     renderStreams() {
         const box = document.getElementById('screen-streams');
         const st = this.streamsState;
         if (!box || !st) return;
         const t = this.titleById(st.titleId);
+        if(!t)return;
+        const filtersOpen=!!box.querySelector?.('.mh-source-filter[open]');
         const rawGroups = st.groups.slice().sort((a, b) => a.idx - b.idx);
         /* Cross-addon dedupe: identical stream (same URL, or same
            infoHash+fileIdx) shows once, under the earliest addon
@@ -577,30 +580,22 @@ Object.assign(App, {
                 <div class="stream-group-head">
                     ${(g.addon.logo && /^https?:\/\//i.test(g.addon.logo)) ? `<img class="stream-group-logo" src="${this.esc(g.addon.logo)}" alt="">` : ''}
                     <span>${this.esc(g.addon.name)}</span>
-                    <span class="version-chip">${shownStreams.length}${st.supportedOnly ? ' / ' + g.streams.length : ''} streams</span>
+                    <span class="version-chip">${shownStreams.length}${st.supportedOnly ? ' / ' + g.streams.length : ''} ${shownStreams.length===1?'source':'sources'}</span>
                 </div>
                 ${g.note ? `<p class="text-secondary">${this.esc(g.note)}</p>` : ''}
                 ${shownStreams.map(s => this.streamCardHTML(g.addon, s, st)).join('')}
                 ${!g.note && !shownStreams.length ? `<p class="text-secondary">${st.supportedOnly && g.streams.length ? 'No browser-supported streams here — turn off the Supported filter to see all.' : 'No streams found for this title.'}</p>` : ''}
             </div>`;
             }).join('');
+        const shownCount=visible.reduce((n,g)=>n+(st.supportedOnly?g.streams.filter(x=>this.isStreamSupported(x)).length:g.streams.length),0);
         box.innerHTML = `
-            <div class="screen-pad">
-                ${t.demo?'<p class="mh-demo-notice">PREVIEW TEST · Open-license samples · Sources are simulated, not fetched from add-ons.</p>':''}
-                <div class="streams-head">
-                    <button class="back-btn" onclick="App.backToDetails()">←</button>
-                    ${this._safeImgUrl(t.poster) ? `<img class="streams-poster" src="${this._safeImgUrl(t.poster)}" alt="">` : ''}
-                    <div style="flex:1; min-width:0">
-                        <div class="streams-title">${this.esc(t.title)}</div>
-                        <div class="setting-desc">${t.type === 'Movie' ? 'Movie' : 'Season 1 · Episode ' + (st.episode || 1)} · ${t.year} · ★ ${t.score}</div>
-                        <div class="setting-desc">${st.loading ? 'Asking your addons…' : total + ' streams (' + supportedTotal + ' browser-ready) from ' + groups.length + ' addons'}</div>
-                    </div>
-                    <div class="streams-head-tools">
-                        <button class="ftab ${st.supportedOnly ? 'active' : ''}" onclick="App.toggleSupportedFilter()" title="Show only browser-playable links">✓ Supported${!st.loading ? ' · ' + supportedTotal : ''}</button>
-                        <button class="ftab" onclick="App.refreshStreams()" ${st.loading ? 'disabled' : ''} title="Refresh all streams">${st.loading ? '<span class="chip-spin"></span>' : '↻'} Refresh</button>
-                    </div>
-                </div>
-                ${st.addons.length ? `<div class="stream-tabs">
+        <div class="screen-pad mh-sources-pad">
+          <header class="mh-sources-heading"><button class="mh-source-icon" aria-label="Back to details" onclick="App.backToDetails()">${this._mhSourceIcon('back')}</button><h1>Sources</h1><button class="mh-source-icon" aria-label="Refresh sources" onclick="App.refreshStreams()" ${st.loading?'disabled':''}>${st.loading?'<span class="chip-spin"></span>':this._mhSourceIcon('refresh')}</button></header>
+          ${t.demo?'<p class="mh-demo-notice">Preview test · Open-license samples · Simulated source list</p>':''}
+          <div class="mh-sources-layout"><aside class="mh-sources-sidebar">
+            <div class="mh-source-titlecard">${this._safeImgUrl(t.poster)?`<img class="streams-poster" src="${this.esc(this._safeImgUrl(t.poster))}" alt="">`:''}<div class="mh-source-titlecopy"><h2>${this.esc(t.title)}</h2><p>${t.type==='Movie'?'Movie':'Episode '+(st.episode||1)}</p><small>${st.loading?'Loading sources…':total+' '+(total===1?'source':'sources')+' · '+supportedTotal+' browser-ready'}</small></div></div>
+            <div class="mh-source-provider-label">Sources</div>
+            ${st.addons.length ? `<div class="stream-tabs">
                     <button class="ftab ${st.tab === 'all' ? 'active' : ''}" onclick="App.setStreamTab('all')">All · ${st.supportedOnly ? supportedTotal : total}</button>
                     ${st.addons.map((a, i) => {
                         /* Fix 6a: chips list STREAMING addons only
@@ -613,9 +608,14 @@ Object.assign(App, {
                         return `<button class="ftab ${st.tab === i ? 'active' : ''}" onclick="App.setStreamTab(${i})">${done ? '' : '<span class="chip-spin"></span>'}${this._escEp(a.name)}${done ? ' · ' + count : ''}</button>`;
                     }).join('')}
                 </div>` : ''}
-                ${Storage.getSettings().streamsSearchBar ? `<input class="app-input" type="search" aria-label="Filter streams" placeholder="Filter streams" value="${this.esc(st.query || '')}" oninput="App.filterStreamCards(this.value)">` : ''}
-                <div id="streamList">${listHTML}</div>
-            </div>`;
+                
+          </aside><section class="mh-sources-results" aria-label="Available sources">
+            <div class="mh-sources-toolbar"><div class="mh-source-compat"><button class="ftab ${!st.supportedOnly?'active':''}" aria-pressed="${!st.supportedOnly}" onclick="if(App.streamsState.supportedOnly)App.toggleSupportedFilter()">All</button><button class="ftab ${st.supportedOnly?'active':''}" aria-pressed="${!!st.supportedOnly}" onclick="if(!App.streamsState.supportedOnly)App.toggleSupportedFilter()">Compatible · ${supportedTotal}</button></div><div class="streams-head-tools"><details class="mh-source-filter" ${filtersOpen?'open':''}><summary class="mh-source-icon" aria-label="Filters and sorting">${this._mhSourceIcon('filter')}</summary><div class="mh-source-filter-body"></div></details></div></div>
+            ${Storage.getSettings().streamsSearchBar?`<input class="app-input mh-source-search" type="search" aria-label="Filter sources" placeholder="Search sources" value="${this.esc(st.query||'')}" oninput="App.filterStreamCards(this.value)">`:''}
+            <div class="mh-source-results-head"><h2>Available sources</h2><span role="status">${st.loading?'Loading…':shownCount+' '+(shownCount===1?'result':'results')}</span></div>
+            <div id="streamList">${listHTML||'<p class="mh-source-empty">No matching sources.</p>'}</div>
+          </section></div>
+        </div>`;
         if (st.query && Storage.getSettings().streamsSearchBar) this.filterStreamCards(st.query);
     },
 
@@ -684,11 +684,11 @@ Object.assign(App, {
            for no information gain. All badges and handlers are
            unchanged; only the layout moved. */
         return `
-            <div class="stream-card compact-row ${playable ? 'is-direct' : ''}" ${cardAction ? `onclick="${cardAction}"` : ''}>
+            <div class="stream-card compact-row ${playable ? 'is-direct' : ''}" data-source-index="${flatIndex}" ${cardAction ? `onclick="${cardAction}"` : ''}>
                 <div class="sc-right-body">
                     <div class="sc-top">
-                        <span class="sc-kind">${playable ? '⚡' : '🧲'}</span>
-                        <span class="sc-addon">${this._escEp(addonName)}</span>
+                        
+                        ${addonName!==addon.name?`<span class="sc-addon">${this._escEp(addonName)}</span>`:'<span class="sc-addon">Source</span>'}
                         ${quality ? `<span class="sc-quality ${qClass}">${this._escEp(quality)}</span>` : ''}
                         ${d.source ? `<span class="sc-source">${this._escEp(d.source)}</span>` : ''}
                         ${d.seeders ? `<span class="sc-stat"><span class="sc-stat-ic">👤</span>${d.seeders}</span>` : ''}
@@ -705,10 +705,11 @@ Object.assign(App, {
                     </div>
                 </div>
                 <div class="sc-side-actions">
-                    ${playable ? `<button class="btn-primary sc-play-btn" onclick="event.stopPropagation(); App.playStreamAt(${flatIndex})" title="Play stream">▶ Play</button>
-                    <button class="btn-mini sc-copy-btn" onclick="event.stopPropagation(); App.copyStreamLinkAt(${flatIndex}, event)" title="Copy direct link">Copy</button>` : ''}
-                    ${s.infoHash ? `<button class="btn-mini sc-copy-btn" onclick="event.stopPropagation(); App.copyMagnetAt(${flatIndex}, event)">🧲 Magnet</button>` : ''}
-                    ${s.externalUrl ? `<button class="btn-mini sc-copy-btn" onclick="event.stopPropagation(); App.openExternalAt(${flatIndex})">↗ Ext</button>` : ''}
+                    ${playable ? `<button class="btn-primary sc-play-btn" onclick="event.stopPropagation(); App.playStreamAt(${flatIndex})" title="Play stream">▶ Play</button>` : ''}
+                    ${playable||s.infoHash||s.externalUrl?`<details class="mh-source-more" onclick="event.stopPropagation()"><summary class="mh-source-icon" aria-label="Source actions">${this._mhSourceIcon('more')}</summary><div class="mh-source-actions">
+                    ${playable?`<button class="btn-mini sc-copy-btn" onclick="App.copyStreamLinkAt(${flatIndex}, event);this.closest('details').open=false">Copy link</button>`:''}
+                    ${s.infoHash?`<button class="btn-mini sc-copy-btn" onclick="App.copyMagnetAt(${flatIndex}, event);this.closest('details').open=false">Copy magnet</button>`:''}
+                    ${s.externalUrl?`<button class="btn-mini sc-copy-btn" onclick="App.openExternalAt(${flatIndex});this.closest('details').open=false">Open external</button>`:''}</div></details>`:''}
                 </div>
             </div>`;
     },
