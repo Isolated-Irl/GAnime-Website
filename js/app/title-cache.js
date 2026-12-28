@@ -252,6 +252,7 @@ Object.assign(App, {
        (single-flight), with stale data retained on failure. */
     async ensureTitle(id, force) {
         if (!id) return null;
+        if(id==='ganime_demo')return this._demoEnabled()?this._demoTitle():null;
         const cached = this.titleCache[id];
         if (!force && cached && !this._titleIsStale(cached)) {
             this._touchTitle(id);
@@ -277,6 +278,7 @@ Object.assign(App, {
 
     titleById(id) {
         if (!id) return null;
+        if(id==='ganime_demo'&&this._demoEnabled())return this._demoTitle();
         if (this.titleCache[id]) {
             this._touchTitle(id);
             return this.titleCache[id];

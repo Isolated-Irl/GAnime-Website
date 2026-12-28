@@ -112,6 +112,11 @@ Object.assign(Player, {
         const st = (typeof App !== 'undefined' && App.streamsState) || null;
         if (!st || !st.titleId || typeof App === 'undefined') return;
         const jumpT = App.titleById ? App.titleById(st.titleId) : null;
+        if(jumpT?.demo){
+            const groups=App._demoSourceGroups(targetEp);if(!groups.length)return;
+            const match=groups.flatMap(g=>g.streams).find(s=>s.url.split('.').pop()===String(this.currentUrl||'').split('.').pop())||groups[0].streams[0];
+            this.closeEpisodes();st.episode=Number(targetEp);st.groups=groups;st.addons=groups.map(g=>g.addon);st.loading=false;st.flat=[];App.renderStreams();this.destroyInstance();return this.open(match.url,jumpT.title+' · Episode '+targetEp,match);
+        }
         if (jumpT && App.isUpcomingEp && App.isUpcomingEp(jumpT, targetEp, App.epDataFor ? App.epDataFor(targetEp) : null)) return;
         /* Claim a generation (Phase 4.10): a rapid second jump
            supersedes this one (last wins); close() claims a newer

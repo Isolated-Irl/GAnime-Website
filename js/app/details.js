@@ -2,6 +2,10 @@
 Object.assign(App, {
     /* ---------- Details (Stage 4 bridge) ---------- */
     openDetails(id) {
+        if(id==='ganime_demo'){
+            if(!this._demoEnabled())return;
+            this.currentTitleId=id;this.detailsUi={range:'all',design:'minimal',epData:[{n:1,title:'Trailer'},{n:2,title:'Full short film'}],titleLoading:false};this.renderDetails();this.navigate('screen-details');return;
+        }
         this.currentTitleId = id;
         const t = this.titleById(id);
         const detailsUi = { range: null, design: Storage.getEpDesign(), filterOpen: false, epData: null, epLoadingFor: null, titleLoading: true, query:'', sort:'asc', status:'all', spoilerSafe:!!Storage.getSettings().spoilerSafe };
@@ -430,6 +434,10 @@ Object.assign(App, {
         const box = document.getElementById('screen-details');
         if (!box || !this.currentTitleId) return;
         const t = this.titleById(this.currentTitleId);
+        if(t?.demo){
+            box.innerHTML='<div class="screen-pad mh-d-pad"><button class="mh-d-icon" aria-label="Back" onclick="App.goBack()">←</button><section class="mh-demo-detail"><div class="mh-d-title-row"><img class="mh-d-poster" src="https://media.w3.org/2010/05/bunny/poster.png" alt=""><div class="mh-d-title-copy"><h1>GAnime Player Lab</h1><p>Big Buck Bunny · Preview-only test anime</p><span class="hchip">2 test episodes</span></div></div><p class="mh-d-synopsis">Playback fixture for UI testing. Big Buck Bunny © Blender Foundation, CC BY 3.0. No history, library or tracker writes.</p><button class="mh-demo-button" onclick="App.openStreams(\'ganime_demo\',1)">Select test stream</button></section><h2>Test episodes</h2><div class="mh-demo-episodes">'+[["Trailer",1],["Full short film",2]].map(([name,n])=>'<button class="mh-demo-episode" onclick="App.openStreams(\'ganime_demo\','+n+')"><span>Episode '+n+'</span><strong>'+name+'</strong><small>Choose sample source ›</small></button>').join('')+'</div></div>';
+            return;
+        }
         if (!t || t.isPlaceholder) {
             const loading = this.detailsUi.titleLoading || this.detailsUi.epLoadingFor;
             box.innerHTML = `<div class="screen-pad">

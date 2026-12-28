@@ -249,7 +249,7 @@ Object.assign(Player, {
 
         const profile = Storage.getActiveProfileId();
         const episode = ep || 0;
-        const resume = t && !settings.privateViewing ? Storage.resumePositions()[t.id] : null;
+        const resume = t && !t.demo && !settings.privateViewing ? Storage.resumePositions()[t.id] : null;
         let restore = resume?.ep === episode ? resume.seconds : 0;
         /* Resume position was reached in an earlier session, so it
            counts toward the auto-mark played credit (capped in
@@ -283,7 +283,7 @@ Object.assign(Player, {
         let lastSave = 0;
         const record = (ended = false, force = false) => {
             if (!this._genLive(gen) || this.movi !== mp) return;
-            if (!t || profile !== Storage.getActiveProfileId() || this._settings().privateViewing) return;
+            if (!t || t.demo || profile !== Storage.getActiveProfileId() || this._settings().privateViewing) return;
             const seconds = mp.currentTime;
             const verified = verifyResume();
             if ((ended && verified) || (mp.duration > 60 && seconds >= mp.duration * 0.85)) Storage.saveResume(t, episode, 0);

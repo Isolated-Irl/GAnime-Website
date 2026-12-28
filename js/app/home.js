@@ -364,17 +364,21 @@ Object.assign(App, {
             </div>`;
     },
 
+    _demoEnabled(){return typeof location!=='undefined'&&location.hostname==='test-material.ganime.pages.dev';},
+    _demoTitle(){return {id:'ganime_demo',demo:true,title:'GAnime Player Lab',titleRomaji:'Big Buck Bunny · test clips',poster:'https://media.w3.org/2010/05/bunny/poster.png',cover:'',year:2008,score:'—',eps:2,type:'TV',status:'FINISHED',synopsis:'Temporary preview-only playback fixture. Big Buck Bunny © Blender Foundation, CC BY 3.0. No add-ons required.',genres:[],hue:135};},
+    _demoHomeHTML(){if(!this._demoEnabled())return '';return '<section class="mh-demo-home"><div class="mh-demo-copy"><small>PREVIEW · TEST ONLY</small><h2>GAnime Player Lab</h2><p>Two open-license video samples. No add-on needed.</p></div><button class="mh-demo-button" onclick="App.openDetails(\'ganime_demo\')">Open test anime ›</button></section>';},
     renderRails() {
         const rails = document.getElementById('homeRails');
         if (!rails) return;
         this.railStore = {};
+        const demo=this._demoHomeHTML();
         if (!this.liveRails && !this.homeLiveFailed) {
             /* Loading: neutral shimmer sections — NEVER the sample
                letter tiles (his complaint 2026-10-22: fake posters
                "not even same" flashing on every load). Samples are
                only an offline fallback after a failed fetch. */
             const titles = this.homeOrder().filter(t=>!this.homeHidden().includes(t));
-            rails.innerHTML = titles.map(title => `
+            rails.innerHTML = demo + titles.map(title => `
                 <div class="home-section">
                     <div class="rail-head"><div class="section-label">${title.toUpperCase()}</div></div>
                     <div class="rail-row">${'<div class="poster-card"><div class="skl-poster"></div></div>'.repeat(7)}</div>
@@ -388,7 +392,7 @@ Object.assign(App, {
             const refreshBar = this.homeRefreshFailed
                 ? `<div style="margin:0 0 12px"><span class="text-secondary">Couldn't refresh Home</span> <button class="btn-secondary" onclick="App.homeRefreshFailed=false; App.renderHome()">Retry</button></div>`
                 : '';
-            rails.innerHTML = refreshBar + this.homeVisibleRails(this.liveRails).map(({rail,i}) => {
+            rails.innerHTML = demo + refreshBar + this.homeVisibleRails(this.liveRails).map(({rail,i}) => {
                 const key = 'rail' + i;
                 this.railStore[key] = rail;
                 return `
@@ -401,7 +405,7 @@ Object.assign(App, {
         }
         /* Failed + nothing cached: a Retry card, NEVER the fake
            sample tiles (his complaint: ugly colored blocks). */
-        rails.innerHTML = `
+        rails.innerHTML = demo + `
                 <div class="settings-group" style="margin-top:24px; padding:20px; text-align:center">
                     <div class="setting-label">Could not reach AniList right now</div>
                     <p class="text-secondary" style="margin:8px 0 14px">AniList may be rate-limiting or temporarily offline.</p>

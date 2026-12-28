@@ -265,7 +265,17 @@ Object.assign(App, {
         }
     },
 
+    _demoSourceGroups(ep){
+        if(!this._demoEnabled()||![1,2].includes(Number(ep)))return [];
+        const file=Number(ep)===1?'trailer':'movie',label=Number(ep)===1?'Trailer':'Full short film',root='https://media.w3.org/2010/05/bunny/';
+        const addon=(uid,name)=>({uid,name,enabled:true,resources:['stream'],types:['series'],idPrefixes:[]});
+        return [
+            {idx:0,addon:addon('demo_mp4','W3C · MP4'),done:true,streams:[{name:'W3C · MP4\nMP4',description:'Big Buck Bunny · '+label+' · CC BY 3.0 · test sample',url:root+file+'.mp4'}]},
+            {idx:1,addon:addon('demo_ogv','W3C · OGV'),done:true,streams:[{name:'W3C · OGV\nOGV',description:'Big Buck Bunny · '+label+' · alternate format · CC BY 3.0',url:root+file+'.ogv',behaviorHints:{notWebReady:true}}]}
+        ];
+    },
     openStreams(titleId, episode) {
+        if(titleId==='ganime_demo'&&(!this._demoEnabled()||![1,2].includes(Number(episode))))return;
         const guardT = this.titleById(titleId);
         if (guardT && episode && this.isUpcomingEp(guardT, episode, this.currentTitleId === titleId ? this.epDataFor(episode) : null)) return;
         /* Addon chips from the first frame (2026-10-26, iOS
@@ -275,7 +285,7 @@ Object.assign(App, {
            "Fetching…" text. Seeding the list synchronously here
            means every installed addon shows with its spinning
            circle for the WHOLE search, from tap to results. */
-        const seedAddons = Storage.getAddons().filter(a => a.enabled && (!a.resources.length || a.resources.includes('stream')));
+        const seedAddons = titleId==='ganime_demo'?this._demoSourceGroups(episode).map(g=>g.addon):Storage.getAddons().filter(a => a.enabled && (!a.resources.length || a.resources.includes('stream')));
         this.streamsState = { titleId, episode: episode || null, groups: [], flat: [], loading: true, tab: 'all', supportedOnly: false, addons: seedAddons };
         this.navigate('screen-streams');
         this.renderStreams();
@@ -390,6 +400,12 @@ Object.assign(App, {
 
     async loadStreams() {
         const st = this.streamsState;
+        if(st.titleId==='ganime_demo'){
+            if(!this._demoEnabled())return;
+            const groups=this._demoSourceGroups(st.episode);st.addons=groups.map(g=>g.addon);st.loading=true;this.renderStreams();
+            await new Promise(resolve=>setTimeout(resolve,350));
+            if(this.streamsState!==st)return;st.groups=groups;st.loading=false;this.renderStreams();return;
+        }
         let t = this.titleById(st.titleId);
         const addons = Storage.getAddons().filter(a => a.enabled && (!a.resources.length || a.resources.includes('stream')));
         this._healAddonsInBackground(addons);
@@ -487,7 +503,7 @@ Object.assign(App, {
     refreshStreams() {
         if (!this.streamsState) return;
         const { titleId, episode, tab, supportedOnly } = this.streamsState;
-        const seedAddons = Storage.getAddons().filter(a => a.enabled && (!a.resources.length || a.resources.includes('stream')));
+        const seedAddons = titleId==='ganime_demo'?this._demoSourceGroups(episode).map(g=>g.addon):Storage.getAddons().filter(a => a.enabled && (!a.resources.length || a.resources.includes('stream')));
         this.streamsState = { titleId, episode, groups: [], flat: [], loading: true, tab, supportedOnly: !!supportedOnly, addons: seedAddons };
         this.renderStreams();
         this.loadStreams();
@@ -570,6 +586,7 @@ Object.assign(App, {
             }).join('');
         box.innerHTML = `
             <div class="screen-pad">
+                ${t.demo?'<p class="mh-demo-notice">PREVIEW TEST · Open-license samples · Sources are simulated, not fetched from add-ons.</p>':''}
                 <div class="streams-head">
                     <button class="back-btn" onclick="App.backToDetails()">←</button>
                     ${this._safeImgUrl(t.poster) ? `<img class="streams-poster" src="${this._safeImgUrl(t.poster)}" alt="">` : ''}

@@ -988,3 +988,15 @@ body:has(#screen-profile.active-screen) #topBar{display:none!important}
  #screen-profile .settings-sidebar,#screen-profile .settings-panel{min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;scrollbar-width:thin}
 }
 @media(max-width:450px){#screen-profile .tracker-stat-row{grid-template-columns:minmax(0,1fr)}#screen-profile .setting-row:has(.setting-range){flex-wrap:wrap}#screen-profile .setting-row:has(.setting-range) .setting-text{flex:1 0 100%}#screen-profile .setting-row .setting-range{max-width:none}#screen-profile .theme-grid{gap:5px}}
+
+/* Preview-only player fixture. */
+.mh-demo-home{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:16px;margin:16px var(--mh-pad);border:1px solid var(--border-subtle);border-radius:20px;background:var(--bg-elevated)}
+.mh-demo-copy{min-width:0}.mh-demo-copy small,.mh-demo-notice{color:var(--accent-text);font-size:12px;line-height:1.5}
+.mh-demo-copy h2{font-size:19px;margin:5px 0}.mh-demo-copy p,.mh-demo-detail p{font-size:13px;line-height:1.5;color:var(--text-secondary);margin:6px 0}
+.mh-demo-button{border:0;border-radius:99px;background:var(--accent);color:var(--on-accent);padding:12px 16px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.mh-demo-detail{display:flex;flex-direction:column;gap:16px;margin:20px 0 30px}.mh-demo-detail .mh-demo-button{align-self:flex-start}
+.mh-demo-episodes{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:12px;margin-top:14px}
+.mh-demo-episode{display:flex;flex-direction:column;align-items:flex-start;gap:7px;padding:16px;text-align:left;color:var(--text-primary);background:var(--bg-elevated);border:1px solid var(--border-subtle);border-radius:16px;cursor:pointer;font:inherit}
+.mh-demo-episode span,.mh-demo-episode small{color:var(--text-secondary);font-size:12px}
+.mh-demo-notice{padding:10px 14px;border:1px solid var(--border-subtle);border-radius:12px;margin:0 0 14px}
+@media(max-width:500px){.mh-demo-home{align-items:flex-start;flex-direction:column}.mh-demo-button{min-height:44px}}

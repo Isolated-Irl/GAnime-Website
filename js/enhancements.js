@@ -694,7 +694,7 @@ const GAnimePlus = {
             const box = document.getElementById('screen-details');
             if (!box || !App.currentTitleId) return;
             const t = App.titleById(App.currentTitleId);
-            if (!t || t.isPlaceholder) return;
+            if (!t || t.isPlaceholder || t.demo) return;
 
             box.classList.toggle('ga-spoiler-safe', !!App.detailsUi.spoilerSafe);
 
@@ -770,13 +770,13 @@ const GAnimePlus = {
                         const head = gEl.querySelector('.stream-group-head');
                         const nameSpan = head && head.querySelector('span');
                         const gName = nameSpan ? nameSpan.textContent.trim() : '';
-                        if (head && !head.querySelector('.ga-pin-btn') && gName) {
+                        if (head && !head.querySelector('.ga-pin-btn') && gName && st.titleId!=='ganime_demo') {
                             const pb = document.createElement('button');
                             pb.type = 'button';
                             pb.className = `ga-pin-btn ${pinned.includes(gName) ? 'on' : ''}`;
                             pb.title = pinned.includes(gName) ? 'Unpin source' : 'Pin source to top';
                             pb.textContent = pinned.includes(gName) ? '📌 Pinned' : 'Pin';
-                            pb.onclick = (e) => { e.stopPropagation(); this.togglePinSource(gName); };
+                            pb.onclick = (e) => { e.stopPropagation(); if(st.titleId!=='ganime_demo')this.togglePinSource(gName); };
                             head.appendChild(pb);
                         }
                         // Apply chip filters
@@ -852,7 +852,7 @@ const GAnimePlus = {
         const origPlayStreamAt = App.playStreamAt.bind(App);
         App.playStreamAt = (idx) => {
             const st = App.streamsState;
-            if (st && st.flat && st.flat[idx] && st.flat[idx].stream) {
+            if (st && st.titleId!=='ganime_demo' && st.flat && st.flat[idx] && st.flat[idx].stream) {
                 this.recordLastUsed(st.titleId, App._streamKey(st.flat[idx].stream), st.flat[idx].addon && st.flat[idx].addon.name);
             }
             return origPlayStreamAt(idx);

@@ -76,7 +76,7 @@ Object.assign(Player, {
         const markEp = ep >= 1 ? ep : (t && t.type === 'Movie' ? 1 : 0);
         const reached = dur > 60 && ((cur / dur) >= threshPct || (ended && (cur / dur) >= Math.max(0.78, threshPct - 0.05)));
         const credit = Math.min(this._playedBase || 0, dur * threshPct) + (this._playedSecs || 0);
-        if (!this._autoMarked && !settings.privateViewing && t && markEp >= 1 && reached && credit >= dur * 0.5) {
+        if (!this._autoMarked && !settings.privateViewing && t && !t.demo && markEp >= 1 && reached && credit >= dur * 0.5) {
             this._autoMarked = true;
             if (typeof App !== 'undefined' && App.markWatchedEp(t.id, markEp)) {
                 this._showMsg(t.type === 'Movie' && ep < 1
