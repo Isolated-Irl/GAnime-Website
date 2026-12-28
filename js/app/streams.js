@@ -271,6 +271,7 @@ Object.assign(App, {
         const addon=(uid,name)=>({uid,name,enabled:true,resources:['stream'],types:['series'],idPrefixes:[]});
         return [
             {idx:0,addon:addon('demo_mp4','W3C · MP4'),done:true,streams:[{name:'W3C · MP4\nMP4',description:'Big Buck Bunny · '+label+' · CC BY 3.0 · test sample',url:root+file+'.mp4'}]},
+            {idx:2,addon:addon('demo_mdn','MDN · MP4 diagnostic'),done:true,streams:[{name:'MDN · MP4 diagnostic\nMP4',description:'Short flower video · CC0 · independent playback diagnostic',url:'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4'}]},
             {idx:1,addon:addon('demo_ogv','W3C · OGV'),done:true,streams:[{name:'W3C · OGV\nOGV',description:'Big Buck Bunny · '+label+' · alternate format · CC BY 3.0',url:root+file+'.ogv',behaviorHints:{notWebReady:true}}]}
         ];
     },
