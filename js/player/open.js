@@ -23,7 +23,13 @@ class GAnimeAVPlayer extends HTMLElement {
         if (e) Promise.resolve(this._starting || this._loading).catch(()=>{}).then(()=>this._queue).catch(()=>{}).then(()=>e.destroy()).catch(console.warn);
     }
     emit(name) { if (!this._closed) this.dispatchEvent(new Event(name)); }
-    fail(error) { if (!this._closed) { console.error('[GAnime Libmedia]',error); this.emit('error'); } }
+    fail(error) {
+        if(this._closed)return;
+        const detail=error instanceof Error ? error.message : typeof error==='string'||typeof error==='number' ? String(error) : error?.message || 'No error message provided';
+        this.lastFailure=(this._phase||'Playback')+': '+String(detail).replace(/https?:\/\/[^\s]+/g,'[URL]').slice(0,240);
+        console.error('[GAnime Libmedia]',this._phase,error);
+        this.emit('error');
+    }
     get currentTime() { return Number(this.engine?.currentTime || 0)/1000; }
     set currentTime(s) {
         if (this._started && this.engine && Number.isFinite(Number(s))) {
@@ -46,11 +52,13 @@ class GAnimeAVPlayer extends HTMLElement {
     }
     async init(){
         this.emit('waiting');
+        this._phase='Loading player library';
         const AVPlayer=await ganimeLoadAVPlayer();
         if(this._closed)return;
         const mount=document.createElement('div');
         Object.assign(mount.style,{position:'absolute',inset:'0',width:'100%',height:'100%'});
         this.appendChild(mount);
+        this._phase='Initializing decoder';
         const e=this.engine=new AVPlayer({container:mount,fullscreenDom:document.getElementById('playerOverlay'),enableWorker:false,ui:{hasFolder:false,hasHeader:false,hasFooter:true}});
         e.on('played',()=>{
             if(this._closed)return;
@@ -66,6 +74,7 @@ class GAnimeAVPlayer extends HTMLElement {
         e.on('changed',()=>this.emit('trackschange'));
         e.on('streamUpdate',()=>this.emit('trackschange'));
         e.on('error',err=>this.fail(err));
+        this._phase='Opening media source';
         await e.load(this.getAttribute('src'));
         if(this._closed)return;
         this.duration=Number(e.getDuration())/1000;
@@ -76,7 +85,7 @@ class GAnimeAVPlayer extends HTMLElement {
         if(this._closed)return;
         if(!this._started){
             if(!this._starting){
-                this._starting=(async()=>{await this.load();if(this._closed||!this.engine)return;await this.engine.play();if(this._closed)return;this.volume=this._volume;this.playbackRate=this._rate;this.addSubtitles();})();
+                this._starting=(async()=>{await this.load();if(this._closed||!this.engine)return;this._phase='Starting playback';await this.engine.play();if(this._closed)return;this._phase='Playback';this.volume=this._volume;this.playbackRate=this._rate;this.addSubtitles();})();
                 this._starting.catch(e=>this.fail(e));
             }
             return this._starting;
@@ -362,7 +371,23 @@ Object.assign(Player, {
             this._fetchAniskipOnce(t, ep, gen);
             this._onTracksReady(null, gen);
         };
-        const onErr = () => { if (this._genLive(gen) && this.movi === mp) this.showError(); };
+        const onErr = () => {
+            if (!this._genLive(gen) || this.movi !== mp) return;
+            this._showMsg('<div><b>Libmedia could not play this source.</b></div><p id="gpLibError" style="margin:8px 0;overflow-wrap:anywhere"></p><p id="gpLibNetwork" style="font-size:12px">Checking source access…</p><button class="btn-secondary" onclick="Player.close()">Close</button>');
+            const msg=document.getElementById('playerMsg');
+            if(msg)Object.assign(msg.style,{top:'50%',bottom:'auto',transform:'translate(-50%,-50%)',maxHeight:'75%',overflowY:'auto',maxWidth:'min(90vw,520px)'});
+            const detail=document.getElementById('gpLibError');
+            if(detail)detail.textContent=mp.lastFailure||'Unknown playback error';
+            if(mp._diagnosing)return;
+            mp._diagnosing=true;
+            const probeUrl=mp.getAttribute('src');
+            const controller=new AbortController();
+            const timer=setTimeout(()=>controller.abort(),6000);
+            fetch(probeUrl,{headers:{Range:'bytes=0-1023'},signal:controller.signal,mode:'cors',credentials:'omit'})
+                .then(r=>{const el=document.getElementById('gpLibNetwork');if(this._genLive(gen)&&el)el.textContent='Source HTTP '+r.status+' · '+(r.headers.get('content-type')||'unknown type')+(r.status===206?' · range request succeeded':r.status===200?' · range not confirmed':'');return r.body?.cancel();})
+                .catch(e=>{const el=document.getElementById('gpLibNetwork');if(this._genLive(gen)&&el)el.textContent=e.name==='AbortError'?'Source check timed out.':'Source fetch blocked or failed (network/CORS).';})
+                .finally(()=>clearTimeout(timer));
+        };
         this._timeHandler = onTime; this._endedHandler = onEnded;
         this._tracksHandler = onTracks; this._metaHandler = onMeta; this._errorHandler = onErr;
         try { mp.addEventListener('timeupdate', onTime); } catch (e) {}
