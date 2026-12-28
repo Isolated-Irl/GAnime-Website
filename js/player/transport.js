@@ -1,6 +1,6 @@
 // Player feature module — loaded in index.html order.
 Object.assign(Player, {
-    /* ---------- transport (movi element only) ---------- */
+    /* ---------- transport via the Libmedia adapter ---------- */
     toggleFullscreen() {
         const overlay = document.getElementById('playerOverlay');
         if (!overlay) return;
@@ -35,9 +35,6 @@ Object.assign(Player, {
             if (mp.paused) { const p = mp.play(); if (p && p.catch) p.catch(() => {}); }
             else mp.pause();
         } catch (e) {}
-        /* Play/pause events will correct this, but update now so the
-           centre button flips immediately on tap. */
-        setTimeout(() => this._updateSeekPlayBtn(), 50);
     },
 
     adjustVolume(d) {
@@ -60,24 +57,13 @@ Object.assign(Player, {
     },
 
     setAspect(mode) {
-        /* Fix 4 (2026-10-25, LIVE-TEST REQUIRED): setting the
-           objectfit attribute alone did not change the picture in
-           Isolated's test. So also set mp.objectFit and style the
-           canvas/video inside movi and its shadowRoot, if reachable.
-           'default'/'16:9'/'4:3' map to contain. Zoom = 1.15x scale. */
         const mp = this.movi;
         if (!mp) return;
         const fit = (mode === 'cover' || mode === 'fill' || mode === 'zoom') ? mode : 'contain';
-        try { mp.objectFit = fit; } catch (e) {}
-        try { mp.setAttribute('objectfit', fit); } catch (e) {}
-        try {
-            [mp, mp.shadowRoot].filter(Boolean).forEach(r => {
-                r.querySelectorAll('canvas, video').forEach(el => {
-                    el.style.objectFit = fit;
-                    el.style.transform = (fit === 'zoom') ? 'scale(1.15)' : '';
-                });
-            });
-        } catch (e) {}
+        mp.querySelectorAll('canvas, video').forEach(el => {
+            el.style.objectFit = fit === 'zoom' ? 'contain' : fit;
+            el.style.transform = fit === 'zoom' ? 'scale(1.15)' : '';
+        });
         this._showMsg('Aspect: ' + mode, 2000);
     },
 
@@ -114,8 +100,10 @@ Object.assign(Player, {
         const jumpT = App.titleById ? App.titleById(st.titleId) : null;
         if(jumpT?.demo){
             const groups=App._demoSourceGroups(targetEp);if(!groups.length)return;
-            const match=groups.flatMap(g=>g.streams).find(s=>s.url.split('.').pop()===String(this.currentUrl||'').split('.').pop())||groups[0].streams[0];
-            this.closeEpisodes();st.episode=Number(targetEp);st.groups=groups;st.addons=groups.map(g=>g.addon);st.loading=false;st.flat=[];App.renderStreams();this.destroyInstance();return this.open(match.url,jumpT.title+' · Episode '+targetEp,match);
+            const previous = App._demoSourceGroups(st.episode).find(group =>
+                group.streams.some(stream => stream.url === this.currentUrl));
+            const match = (groups.find(group => group.addon.uid === previous?.addon.uid) || groups[0]).streams[0];
+            this.closeEpisodes();st.episode=Number(targetEp);st.groups=groups;st.addons=groups.map(g=>g.addon);st.loading=false;st.flat=[];App.renderStreams();return this.open(match.url,jumpT.title+' · Episode '+targetEp,match);
         }
         if (jumpT && App.isUpcomingEp && App.isUpcomingEp(jumpT, targetEp, App.epDataFor ? App.epDataFor(targetEp) : null)) return;
         /* Claim a generation (Phase 4.10): a rapid second jump
@@ -203,7 +191,6 @@ Object.assign(Player, {
             if (typeof App.syncHash === 'function') App.syncHash();
             this._jumpingEp = false;
             const newLabel = (t.title || 'Stream') + ' · Episode ' + targetEp;
-            this.destroyInstance();
             const openedGen = this._gen + 1;
             await this.open(best.stream.url, newLabel, best.stream);
             if (this._genLive(openedGen)) this._showMsg('Episode ' + targetEp + ' · ' + this._escLabel(best.addon.name), 2500);

@@ -118,7 +118,15 @@ const PlayerPlus = {
             const Ctx = window.AudioContext || window.webkitAudioContext;
             if (!Ctx) return false;
             if (!this._audioCtx) this._audioCtx = new Ctx();
-            if (this._audioCtx.state === 'suspended') this._audioCtx.resume().catch(() => {});
+            // Connecting a media element to a suspended graph silences it.
+            if (this._audioCtx.state !== 'running') {
+                const context = this._audioCtx;
+                context.resume().then(() => {
+                    if (context === this._audioCtx && context.state === 'running' &&
+                        Player._moviVideo() === video) this.applyAudioSettings();
+                }).catch(() => {});
+                return false;
+            }
             this._sourceNode = this._audioCtx.createMediaElementSource(video);
             this._compNode = this._audioCtx.createDynamicsCompressor();
             this._gainNode = this._audioCtx.createGain();
@@ -128,7 +136,7 @@ const PlayerPlus = {
             this._connectedEl = video;
             return true;
         } catch (e) {
-            if (typeof UI !== 'undefined') UI.log.warn('Audio graph skipped (likely CORS stream):', e);
+            if (typeof UI !== 'undefined') UI.log.warn('Audio effects unavailable');
             return false;
         }
     },
@@ -157,6 +165,10 @@ const PlayerPlus = {
     },
 
     resetAudio() {
+        for (const node of [this._sourceNode, this._compNode, this._gainNode]) node?.disconnect();
+        if (this._audioCtx && this._audioCtx.state !== 'closed') this._audioCtx.close().catch(() => {});
+        this._audioCtx = null;
+        this._subDelaySec = 0;
         this._connectedEl = null;
         this._sourceNode = null;
         this._compNode = null;
@@ -303,20 +315,8 @@ const PlayerPlus = {
             </div>`);
         const out = wrap.querySelector('#gaEarOut');
         const applyDelta = (sec) => {
-            const delta = sec - this._subDelaySec;
             this._subDelaySec = sec;
-            const video = (typeof Player !== 'undefined' && Player._moviVideo) ? Player._moviVideo() : null;
-            if (video && video.textTracks) {
-                for (let i = 0; i < video.textTracks.length; i++) {
-                    const tr = video.textTracks[i];
-                    if (tr.cues) {
-                        for (let j = 0; j < tr.cues.length; j++) {
-                            tr.cues[j].startTime = Math.max(0, tr.cues[j].startTime + delta);
-                            tr.cues[j].endTime = Math.max(0.1, tr.cues[j].endTime + delta);
-                        }
-                    }
-                }
-            }
+            Player.movi?.engine?.setSubtitleDelay(Math.round(sec * 1000));
             out.textContent = `Current offset: ${sec >= 0 ? '+' : ''}${sec.toFixed(1)}s`;
         };
         const compute = () => {
@@ -350,35 +350,19 @@ const PlayerPlus = {
 
     /* ---------- Local Subtitle File Picker (.vtt / .srt) ---------- */
     loadLocalSubtitle() {
-        const video = (typeof Player !== 'undefined' && Player._moviVideo) ? Player._moviVideo() : null;
-        if (!video) { UI.toast('Open a video first to load subtitles.', 'warn'); return; }
+        const mp = Player.movi;
+        if (!mp?._started) { UI.toast('Start playback first.', 'warn'); return; }
         const inp = document.createElement('input');
         inp.type = 'file';
-        inp.accept = '.vtt,.srt';
-        inp.onchange = async () => {
-            const file = inp.files && inp.files[0];
-            if (!file) return;
-            try {
-                let text = await file.text();
-                if (/\.srt$/i.test(file.name)) {
-                    text = 'WEBVTT\n\n' + text.replace(/\r\n/g, '\n').replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
-                }
-                const blobUrl = URL.createObjectURL(new Blob([text], { type: 'text/vtt' }));
-                const tr = document.createElement('track');
-                tr.kind = 'subtitles';
-                tr.label = file.name.replace(/\.(srt|vtt)$/i, '');
-                tr.srclang = 'en';
-                tr.src = blobUrl;
-                tr.default = true;
-                video.appendChild(tr);
-                setTimeout(() => {
-                    if (tr.track) tr.track.mode = 'showing';
-                }, 120);
-                this.applySubtitleCSS();
-                UI.toast(`Loaded subtitle: ${file.name}`, 'success');
-            } catch (e) {
-                UI.toast('Could not load subtitle file.', 'error');
-            }
+        inp.accept = '.vtt,.srt,.ass,.ssa';
+        inp.onchange = () => {
+            const file = inp.files?.[0];
+            if (!file || mp !== Player.movi) return;
+            mp.enqueue(async engine => {
+                const result = await engine.loadExternalSubtitle({source:file, title:file.name});
+                if (result !== 0) throw Error('Subtitle load failed');
+                if (mp === Player.movi) UI.toast('Subtitle added. Select it in the subtitle menu.', 'success');
+            }, () => UI.toast('Could not load subtitle file.', 'error'));
         };
         inp.click();
     },
@@ -388,7 +372,7 @@ const PlayerPlus = {
         const video = (typeof Player !== 'undefined' && Player._moviVideo) ? Player._moviVideo() : null;
         const mp = (typeof Player !== 'undefined' && Player.movi) || null;
         const url = (typeof Player !== 'undefined' && Player.currentUrl) || '';
-        let bufferedAhead = '0s';
+        let bufferedAhead = '—';
         try {
             if (video && video.buffered && video.buffered.length) {
                 const cur = video.currentTime || 0;
@@ -413,7 +397,9 @@ const PlayerPlus = {
         };
         const rows = [
             ['Resolution', video && video.videoWidth ? `${video.videoWidth} × ${video.videoHeight}` : 'Unknown'],
-            ['Position', `${fmtTime(video ? video.currentTime : 0)} / ${fmtTime(video ? video.duration : 0)}`],
+            ['Position', `${fmtTime(mp?.currentTime)} / ${fmtTime(mp?.duration)}`],
+            ['Pipeline', mp?._started ? (mp.engine.isMSE() ? 'MSE' : 'Libmedia decoder') : 'Starting'],
+            ['Web Audio', mp?.engine?.constructor.audioContext?.state || 'Unused'],
             ['Buffered Ahead', bufferedAhead],
             ['Playback Rate', `${(mp && mp.playbackRate) || 1}x`],
             ['Dropped Frames', dropped],
@@ -623,7 +609,7 @@ const PlayerPlus = {
         }
 
         this.applySubtitleCSS();
-        setTimeout(() => this.applyAudioSettings(), 600);
+
     },
 
     openSubMenu() {
@@ -632,7 +618,7 @@ const PlayerPlus = {
             <h3 class="modal-title">Subtitle & Audio Tools</h3>
             <div class="ga-ext-grid">
                 <button type="button" class="ga-ext-btn" id="gaSubEar"><strong>Sync by Ear</strong><span>Heard / Saw offset</span></button>
-                <button type="button" class="ga-ext-btn" id="gaSubFile"><strong>Load Local Sub</strong><span>.srt or .vtt file</span></button>
+                <button type="button" class="ga-ext-btn" id="gaSubFile"><strong>Load Local Sub</strong><span>SRT, WebVTT, ASS or SSA</span></button>
                 <button type="button" class="ga-ext-btn" id="gaSubFont"><strong>Custom Font</strong><span>Import .ttf / .otf</span></button>
                 <button type="button" class="ga-ext-btn" id="gaNightCycle"><strong>Night Mode: ${UI.esc(s.nightMode || 'Off')}</strong><span>Tap to cycle boost</span></button>
             </div>
@@ -675,6 +661,7 @@ const PlayerPlus = {
             const ov = document.getElementById('playerOverlay');
             if (!ov || ov.classList.contains('hidden')) return;
             if (ev.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ev.target.tagName)) return;
+            if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.isComposing) return;
             if (ev.key === 'p' || ev.key === 'P') { ev.preventDefault(); this.togglePiP(); }
             else if (ev.key === 'i' || ev.key === 'I') { ev.preventDefault(); this.showPlaybackInfo(); }
             else if (ev.key === '?') { ev.preventDefault(); this.openShortcuts(); }

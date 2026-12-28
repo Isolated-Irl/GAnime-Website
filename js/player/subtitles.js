@@ -64,6 +64,8 @@ Object.assign(Player, {
         try {
             ids = await Promise.race([App.resolveAddonIds(t), new Promise(res => setTimeout(() => res(ids), 6000))]);
         } catch (e) {}
+        const session = this.movi?.requests.signal;
+        if (!session || session.aborted || !this._genLive(gen)) return;
         const found = [];
         await Promise.allSettled(addons.map(async addon => {
             const types = addon.types || [];
@@ -73,31 +75,32 @@ Object.assign(Player, {
             const base = String(addon.manifestUrl || '').replace(/^stremio:\/\//i, 'https://').replace(/\/manifest\.json.*$/i, '').replace(/\/+$/, '');
             if (!base) return;
             for (const sid of sids) {
+                if (session.aborted) return;
+                const ctrl = new AbortController();
+                const cancel = () => ctrl.abort();
+                session.addEventListener('abort', cancel, {once:true});
+                const to = setTimeout(cancel, 9000);
                 try {
-                    const ctrl = new AbortController();
-                    const to = setTimeout(() => ctrl.abort(), 9000);
                     const r = await fetch(base + '/subtitles/' + type + '/' + sid + '.json', { signal: ctrl.signal });
-                    clearTimeout(to);
                     if (!r.ok) continue;
                     const j = await r.json();
                     found.push(...this._normalizeSubs(j && j.subtitles, addon.name));
-                } catch (e) {}
+                } catch (e) {
+                    // Other subtitle providers can still succeed.
+                } finally {
+                    clearTimeout(to);
+                    session.removeEventListener('abort', cancel);
+                }
             }
         }));
         if (token !== this._subsToken || !this._genLive(gen) || this.currentUrl !== urlAtStart) return;
         this._subsLoading = false;
         if (!found.length) return;
         this._mergeSubs(found);
-        /* Append as <track> children. Best effort for tracks that
-           arrive after load — live test must confirm whether movi
-           picks them up without a reload. */
+        // The adapter observes new track children and emits trackschange.
         if (this.movi) {
-            found.forEach(sub => { try { this.movi.appendChild(this._makeTrackEl(sub)); } catch (e) {} });
+            for (const sub of found) this.movi.appendChild(this._makeTrackEl(sub));
         }
-        /* Re-poll once so a newly arrived English track can be
-           auto-picked under a named preferred language. */
-        this._tracksReadyDone = false;
-        this._waitTracksReady();
     },
 
 });

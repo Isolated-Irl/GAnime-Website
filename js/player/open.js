@@ -1,193 +1,337 @@
-// Libmedia experiment. Player.movi is retained only as the compatibility slot.
+// Libmedia owns decoding, rendering and the transport UI. Player.movi is
+// the historical name of the app-facing adapter, never a second engine.
 let ganimeAVPlayerPromise;
+let ganimePlayerReleased = Promise.resolve();
+
 function ganimeLoadAVPlayer() {
     if (!ganimeAVPlayerPromise) {
         if (!window.crossOriginIsolated) window.CHEAP_DISABLE_THREAD = true;
         ganimeAVPlayerPromise = import('https://cdn.jsdelivr.net/npm/@libmedia/avplayer-ui@1.4.0/dist/esm/avplayer.js')
-            .then(m => { if (typeof m.default !== 'function') throw Error('AVPlayerUI unavailable'); return m.default; })
-            .catch(e => { ganimeAVPlayerPromise = null; throw e; });
+            .then(m => {
+                if (typeof m.default !== 'function') throw Error('AVPlayerUI unavailable');
+                return m.default;
+            })
+            .catch(error => { ganimeAVPlayerPromise = null; throw error; });
     }
     return ganimeAVPlayerPromise;
 }
+
 class GAnimeAVPlayer extends HTMLElement {
     constructor() {
         super();
-        this.paused = true; this.duration = 0; this._volume = 1; this._rate = 1; this._muted = false;
-        this._closed = false; this._subtitleEnabled = true; this._subs = new Set();
+        this.paused = true;
+        this.duration = 0;
+        this._volume = 1;
+        this._rate = 1;
+        this._muted = false;
+        this._closed = false;
+        this._subtitleEnabled = true;
+        this._subs = new Set();
         this._queue = Promise.resolve();
+        this.requests = new AbortController();
     }
-    connectedCallback() { Object.assign(this.style,{display:'block',width:'100%',height:'100%',position:'relative',background:'#000'}); }
+
+    connectedCallback() {
+        Object.assign(this.style, {display:'block', width:'100%', height:'100%', position:'relative', background:'#000'});
+    }
+
     disconnectedCallback() {
-        this._closed = true; this._observer?.disconnect(); clearInterval(this._stallWatch);
-        const e = this.engine; this.engine = null;
-        if (e) Promise.resolve(this._starting || this._loading).catch(()=>{}).then(()=>this._queue).catch(()=>{}).then(()=>e.destroy()).catch(console.warn);
+        if (this._closed) return;
+        this._closed = true;
+        this.requests.abort();
+        this._observer?.disconnect();
+        clearInterval(this._stallWatch);
+        const engine = this.engine;
+        this.engine = null;
+        if (!engine) return;
+        // Never overlap destroy with load/play/seek or a replacement engine.
+        ganimePlayerReleased = this._queue.then(async () => {
+            const PlayerUI = engine.constructor;
+            const context = PlayerUI.audioContext;
+            try {
+                await engine.destroy();
+            } finally {
+                // destroy releases the instance. The shared pipelines live
+                // until explicitly stopped, and stopPipelines drops the context.
+                try {
+                    await PlayerUI.stopPipelines();
+                } finally {
+                    if (context && context.state !== 'closed') await context.close();
+                }
+            }
+        })
+            .catch(() => console.warn('[GAnime] Libmedia teardown failed'));
     }
-    emit(name) { if (!this._closed) this.dispatchEvent(new Event(name)); }
+
+    // Libmedia requires sequential async calls. Keep the tail usable after
+    // rejection, including when a track or an external subtitle fails.
+    enqueue(action, onError = error => this.fail(error)) {
+        const next = this._queue.then(() => {
+            if (!this._closed) return action(this.engine);
+        });
+        this._queue = next.catch(error => { if (!this._closed) onError(error); });
+        return this._queue;
+    }
+
+    emit(name) {
+        if (!this._closed) this.dispatchEvent(new Event(name));
+    }
+
     fail(error) {
-        if(this._closed)return;
-        const detail=error instanceof Error ? error.message : typeof error==='string'||typeof error==='number' ? String(error) : error?.message || 'No error message provided';
-        this.lastFailure=(this._phase||'Playback')+': '+String(detail).replace(/https?:\/\/[^\s]+/g,'[URL]').slice(0,240);
-        console.error('[GAnime Libmedia]',this._phase,error);
+        if (this._closed) return;
+        const reason = error?.name === 'NotAllowedError' ? 'Browser denied playback permission'
+            : typeof error === 'number' ? 'Engine error ' + error
+            : 'Check source access, codec support and player assets';
+        this.lastFailure = (this._phase || 'Playback') + ' — ' + reason;
         this.emit('error');
     }
-    get currentTime() { return Number(this.engine?.currentTime || 0)/1000; }
-    set currentTime(s) {
-        if (this._started && this.engine && Number.isFinite(Number(s))) {
-            const e=this.engine;
-            this._seekInProgress=true;
-            this._queue=this._queue.catch(()=>{}).then(()=>{if(!this._closed)return e.seek(BigInt(Math.round(Math.max(0,Number(s))*1000)));}).then(()=>{this.emit('seeked');this.emit('timeupdate');}).catch(err=>this.fail(err)).finally(()=>{this._seekInProgress=false;});
-        }
+
+    get currentTime() { return Number(this.engine?.currentTime || 0) / 1000; }
+    set currentTime(seconds) {
+        if (!this._started || !Number.isFinite(Number(seconds))) return;
+        const ms = BigInt(Math.round(Math.max(0, Number(seconds)) * 1000));
+        this.enqueue(engine => engine.seek(ms));
     }
-    get volume(){return this._volume;}
-    set volume(v){this._volume=Math.max(0,Math.min(1,Number(v)||0));if(this._started)this.engine?.setVolume(this._muted?0:this._volume);}
-    get muted(){return this._muted;}
-    set muted(v){this._muted=!!v;if(this._started)this.engine?.setVolume(this._muted?0:this._volume);}
-    get playbackRate(){return this._rate;}
-    set playbackRate(v){this._rate=Number(v)||1;if(this._started)this.engine?.setPlaybackRate(this._rate);}
-    load(){
-        if(!this._loading){
-            this._loading=this.init();
-            this._loading.catch(e=>this.fail(e));
-        }
+
+    get volume() { return this._started && !this._muted && this.engine ? this.engine.getVolume() : this._volume; }
+    set volume(value) {
+        this._volume = Math.max(0, Math.min(1, Number(value) || 0));
+        if (this._started) this.engine?.setVolume(this._muted ? 0 : this._volume);
+    }
+    get muted() { return this._muted || this.volume === 0; }
+    set muted(value) {
+        if (!this._muted && this.volume > 0) this._volume = this.volume;
+        this._muted = !!value;
+        if (this._started) this.engine?.setVolume(this._muted ? 0 : this._volume);
+    }
+    get playbackRate() { return this.engine?.getPlaybackRate() || this._rate; }
+    set playbackRate(value) {
+        this._rate = Number(value) || 1;
+        if (this._started) this.engine?.setPlaybackRate(this._rate);
+    }
+
+    load() {
+        if (!this._loading) this._loading = this.enqueue(() => this.init());
         return this._loading;
     }
-    async init(){
+
+    async init() {
         this.emit('waiting');
-        this._phase='Loading player library';
-        const AVPlayer=await ganimeLoadAVPlayer();
-        if(this._closed)return;
-        const mount=document.createElement('div');
-        Object.assign(mount.style,{position:'absolute',inset:'0',width:'100%',height:'100%'});
+        this._phase = 'Loading player library';
+        const [AVPlayer] = await Promise.all([ganimeLoadAVPlayer(), ganimePlayerReleased]);
+        if (this._closed) return;
+        const mount = document.createElement('div');
+        Object.assign(mount.style, {position:'absolute', inset:'0'});
+        mount.inert = true;
         this.appendChild(mount);
-        this._phase='Initializing decoder';
-        const e=this.engine=new AVPlayer({container:mount,fullscreenDom:document.getElementById('playerOverlay'),enableWorker:false,enableAudioWorklet:false,checkUseMSE:()=>false,ui:{hasFolder:false,hasHeader:false,hasFooter:true}});
-        e.on('played',()=>{
-            if(this._closed)return;
-            const first=!this._started;this._started=true;this.paused=false;
-            if(first){this.duration=Number(e.getDuration())/1000;this.emit('loadedmetadata');this.emit('durationchange');this.emit('trackschange');}
-            this.emit('play');this.emit('playing');
-            if(!e.isSuspended?.())this._tapButton?.remove();
+        this._phase = 'Initializing player';
+        const e = this.engine = new AVPlayer({
+            container: mount,
+            fullscreenDom: document.getElementById('playerOverlay'),
+            // v1.4.0 checks MSE and both stream MIME types before this hook.
+            // Leave WebCodecs, hardware, workers and AudioWorklet at defaults.
+            checkUseMSE: () => true,
+            ui: {hasFolder:false, hasHeader:false, hasFooter:true}
         });
-        e.on('paused',()=>{this.paused=true;this.emit('pause');});
-        e.on('ended',()=>{this.paused=true;clearInterval(this._stallWatch);this.emit('ended');});
-        e.on('firstAudioRendered',()=>{this._audioRendered=true;});
-        e.on('firstVideoRendered',()=>{this._videoRendered=true;});
-        e.on('time',()=>this.emit('timeupdate'));
-        e.on('seeking',()=>this.emit('waiting'));
-        e.on('seeked',()=>this.emit('seeked'));
-        e.on('changed',()=>this.emit('trackschange'));
-        e.on('streamUpdate',()=>this.emit('trackschange'));
-        e.on('error',err=>this.fail(err));
-        e.on('resume',()=>{if(this._started)this.requireTap('Tap to enable audio',()=>this.engine.resume());else this._resumeRequested=true;});
-        this._phase='Opening media source';
+        e.on('played', () => {
+            if (this._closed) return;
+            mount.inert = false;
+            if (!this._started) {
+                if (this._muted || this._volume !== 1) e.setVolume(this._muted ? 0 : this._volume);
+                if (this._rate !== 1) e.setPlaybackRate(this._rate);
+            }
+            this.paused = false;
+            this._phase = 'Playback';
+            if (!this._started) {
+                this._started = true;
+                this.duration = Number(e.getDuration()) / 1000;
+                this.emit('loadedmetadata');
+                this.emit('durationchange');
+                this.addSubtitles();
+            }
+            this.emit('play');
+            this.emit('playing');
+            this.watchPlayback();
+            if (this._resumeRequested || (!e.isMSE() && e.isSuspended())) this.promptResume();
+            else this._tapButton?.remove();
+        });
+        e.on('paused', () => { this.paused = true; this.emit('pause'); });
+        e.on('ended', () => {
+            this.paused = true;
+            clearInterval(this._stallWatch);
+            this.emit('ended');
+        });
+        e.on('firstAudioRendered', () => { this._audioRendered = true; });
+        e.on('firstVideoRendered', () => { this._videoRendered = true; });
+        e.on('time', () => this.emit('timeupdate'));
+        e.on('seeking', () => { this._seeking = true; this.emit('waiting'); });
+        e.on('seeked', () => { this._seeking = false; this.emit('seeked'); });
+        e.on('changed', () => this.emit('trackschange'));
+        e.on('streamUpdate', () => this.emit('trackschange'));
+        e.on('error', error => this.fail(error));
+        // MSE may fall back to muted HTMLMediaElement playback before
+        // 'played'. isSuspended() only reports the Web Audio context.
+        e.on('resume', () => {
+            this._resumeRequested = true;
+            if (this._started) this.promptResume();
+        });
+        e.on('audioContextRunning', () => {
+            if (!e.isMSE()) this.clearResume();
+        });
+        this._phase = 'Opening media source';
         await e.load(this.getAttribute('src'));
-        if(this._closed)return;
-        this.duration=Number(e.getDuration())/1000;
-        this._observer=new MutationObserver(()=>this.addSubtitles());
-        this._observer.observe(this,{childList:true});
-        this._ready=true;
-        this.requireTap('Tap to play',()=>this.startFromTap());
+        if (this._closed) return;
+        this._observer = new MutationObserver(() => this.addSubtitles());
+        this._observer.observe(this, {childList:true});
+        this.emit('canplay');
+        this.requireTap('Tap to play', () => this.play());
     }
-    requireTap(label, action){
-        if(this._closed)return;
+
+    requireTap(label, action) {
+        if (this._closed) return;
         this._tapButton?.remove();
-        const button=document.createElement('button');
-        button.type='button';
-        button.textContent=label;
-        Object.assign(button.style,{position:'absolute',left:'50%',top:'50%',transform:'translate(-50%,-50%)',zIndex:'90',background:'#f5f5f5',color:'#141414',border:'0',borderRadius:'28px',padding:'15px 28px',fontSize:'16px',fontWeight:'700',whiteSpace:'nowrap',touchAction:'manipulation',cursor:'pointer'});
-        button.addEventListener('click',ev=>{
-            ev.stopPropagation();
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = label;
+        button.className = 'gp-start';
+        button.addEventListener('click', event => {
+            event.stopPropagation();
             button.remove();
-            Promise.resolve(action()).catch(err=>this.fail(err));
-        },{once:true});
-        this._tapButton=button;
+            action();
+        }, {once:true});
+        this._tapButton = button;
         this.appendChild(button);
     }
-    async startFromTap(){
-        if(this._closed||!this.engine||!this._ready||this._starting)return;
-        const e=this.engine;
-        this._phase='Starting playback after tap';
-        // Invoke the audio unlock in the click handler before any asynchronous work.
-        // AVPlayerUI extends AVPlayer, whose static audioContext is used by its
-        // audio pipeline. Create/resume it while this click is still trusted.
-        const Base=Object.getPrototypeOf(e.constructor);
-        try {
-            const AudioContextClass=window.AudioContext||window.webkitAudioContext;
-            if(Base && typeof Base.startAudioContext==='function' && AudioContextClass){
-                if(!Base.audioContext||Base.audioContext.state==='closed')Base.audioContext=new AudioContextClass();
-                this._audioContext=Base.audioContext;
-                const unlock=this._audioContext.resume();
-                Promise.resolve(unlock).catch(err=>console.warn('[Libmedia audio unlock]',err));
-            }
-        }catch(err){console.warn('[Libmedia audio context]',err);}
-        this._starting=(async()=>{
-            await e.play();
-            if(this._closed)return;
-            this._phase='Playback';
-            this.volume=this._volume;this.playbackRate=this._rate;this.addSubtitles();this.watchPlayback();
-            if(this._resumeRequested||e.isSuspended?.()){
-                if(e.isSuspended?.())this.requireTap('Tap to enable audio',()=>e.resume());
-                else this._tapButton?.remove();
-            }
-        })();
-        return this._starting;
+
+    clearResume() {
+        this._resumeRequested = false;
+        if (this._started) this._tapButton?.remove();
     }
-    watchPlayback(){
+
+    promptResume() {
+        this.requireTap('Tap to enable audio', () => {
+            this.enqueue(async e => {
+                await e.resume();
+                if (!e.isMSE() && e.isSuspended()) this.promptResume();
+                else this.clearResume();
+            }, () => this.promptResume());
+        });
+    }
+
+    play() {
+        if (!this._loading) return this.load();
+        return this.enqueue(async e => {
+            if (!this._started) {
+                this._phase = 'Starting playback';
+                this.emit('waiting');
+            }
+            if (this.paused) await e.play();
+            if (!this._closed && this._started && !e.isMSE() && e.isSuspended()) this.promptResume();
+        }, error => {
+            if (error?.name === 'NotAllowedError') {
+                this.emit('canplay');
+                this.requireTap('Tap to play', () => this.play());
+            }
+            else this.fail(error);
+        });
+    }
+
+    pause() {
+        return this.enqueue(e => {
+            if (this._started && !this.paused) return e.pause();
+        });
+    }
+
+    watchPlayback() {
         clearInterval(this._stallWatch);
-        let last=this.currentTime,stalled=0;
-        this._stallWatch=setInterval(()=>{
-            if(this._closed||!this.engine){clearInterval(this._stallWatch);return;}
-            const now=this.currentTime;
-            if(this.paused||this._seekInProgress||Math.abs(now-last)>0.05){stalled=0;last=now;return;}
-            if(this.duration&&now>=this.duration-0.1)return;
-            if(++stalled!==5)return;
-            const e=this.engine,ctx=this._audioContext||Object.getPrototypeOf(e.constructor)?.audioContext;
-            const message='Playback stalled at '+now.toFixed(2)+' / '+this.duration.toFixed(2)+' s. Audio context: '+(ctx?.state||'unknown')+'; audio rendered: '+(this._audioRendered?'yes':'no')+'; video rendered: '+(this._videoRendered?'yes':'no')+'; '+(e.isMSE?.()?'MSE':'decoder')+' pipeline.';
-            console.warn('[GAnime Libmedia]',message);
-            if(ctx&&ctx.state!=='running'){
-                this.requireTap('Tap to resume audio',async()=>{await ctx.resume();await e.resume();stalled=0;});
-            }else{
-                this.lastFailure=message;this.emit('error');
+        let last = this.currentTime, stalled = 0;
+        this._stallWatch = setInterval(() => {
+            const e = this.engine;
+            const now = this.currentTime;
+            if (!e || this.paused || this._seeking || document.hidden ||
+                Math.abs(now - last) > 0.05 || (this.duration && now >= this.duration - 0.1)) {
+                stalled = 0;
+                last = now;
+                return;
             }
-        },1000);
+            if (++stalled === 5) {
+                this.emit('stalled');
+                if (this._resumeRequested || (!e.isMSE() && e.isSuspended())) this.promptResume();
+            }
+            if (stalled === 15 && !this._resumeRequested && (e.isMSE() || !e.isSuspended())) {
+                this._stalledAt = now;
+                this.lastFailure = 'Clock stopped at ' + now.toFixed(2) + ' s · ' +
+                    (e.isMSE() ? 'MSE' : 'decoder') + ' · first audio frame ' +
+                    !!this._audioRendered + ' · first video frame ' + !!this._videoRendered;
+                this.emit('error');
+            }
+        }, 1000);
     }
-    async play(){
-        if(this._closed)return;
-        if(!this._started){
-            // Source initialization is deliberately separate from the trusted play tap.
-            await this.load();
-            return;
+
+    addSubtitles() {
+        if (!this._started || this._closed) return;
+        for (const track of this.querySelectorAll(':scope > track[src]')) {
+            if (!track.src || this._subs.has(track.src)) continue;
+            this._subs.add(track.src);
+            this.enqueue(async e => {
+                const result = await e.loadExternalSubtitle({source:track.src, lang:track.srclang, title:track.label});
+                if (result !== 0) throw Error('Subtitle load failed');
+            }, () => {
+                this._subs.delete(track.src);
+                this.emit('trackerror');
+            });
         }
-        try{const resume=this.engine.resume();if(this.paused)await this.engine.play();await resume;}catch(e){this.fail(e);}
     }
-    pause(){if(this._started&&!this.paused&&!this._closed)return Promise.resolve(this.engine.pause()).catch(e=>this.fail(e));}
-    addSubtitles(){
-        if(!this._started||this._closed)return;
-        for(const t of this.querySelectorAll(':scope > track[src]')){
-            if(!t.src||this._subs.has(t.src))continue;
-            this._subs.add(t.src);
-            this._queue=this._queue.catch(()=>{}).then(async()=>{if(this._closed)return;await this.engine.loadExternalSubtitle({source:t.src,lang:t.srclang,title:t.label});this.emit('trackschange');}).catch(e=>console.warn('[Libmedia subtitles]',e));
+
+    async tracks(audio) {
+        const e = this.engine;
+        if (!this._started || !e) return [];
+        const enabled = audio || this._subtitleEnabled;
+        const kind = audio ? 'Audio' : 'Subtitle';
+        if (e.isHls() || e.isDash()) {
+            // Manifest selectors take rendition indices, never demux stream IDs.
+            const info = await (audio ? e.getAudioList() : e.getSubtitleList());
+            return (info?.list || []).map((item, id) => ({
+                id, language:item.lang || '', codec:item.codec,
+                label:item.lang || kind + ' ' + (id + 1),
+                active:enabled && id === info.selectedIndex
+            }));
         }
+        const selected = audio ? e.getSelectedAudioStreamId() : e.getSelectedSubtitleStreamId();
+        return e.getStreams().filter(s => s.codecpar.codecType === (audio ? 1 : 3))
+            .map(({id, metadata = {}}, index) => ({
+                id, language:metadata.language || metadata.languageString || '',
+                label:metadata.title || metadata.languageString || metadata.language || metadata.name || kind + ' ' + (index + 1),
+                active:enabled && id === selected
+            }));
     }
-    tracks(audio){
-        if(!this._started||!this.engine)return [];
-        try{
-            const e=this.engine,kind=audio?'audio':'subtitle',selected=audio?e.getSelectedAudioStreamId():e.getSelectedSubtitleStreamId();
-            return e.getStreams().filter(s=>s.codecpar?.codecType===(audio?1:3)||String(s.mediaType).toLowerCase()===kind).map((s,i)=>({id:s.id,language:s.metadata?.language||'',label:s.metadata?.title||s.metadata?.language||kind+' '+(i+1),active:s.id===selected&&(audio||this._subtitleEnabled)}));
-        }catch(e){return [];}
+
+    getAudioTracks() { return this.tracks(true); }
+    getSubtitleTracks() { return this.tracks(false); }
+
+    selectAudioTrack(id) {
+        if (this._started) return this.enqueue(e => e.selectAudio(Number(id)), () => this.emit('trackerror'));
     }
-    getAudioTracks(){return this.tracks(true);}
-    getSubtitleTracks(){return this.tracks(false);}
-    selectAudioTrack(id){const e=this.engine;if(e&&this._started){this._queue=this._queue.catch(()=>{}).then(()=>{if(!this._closed)return e.selectAudio(Number(id));});return this._queue;}}
-    selectSubtitleTrack(id){const e=this.engine;if(e&&this._started){this._subtitleEnabled=id!=null;this._queue=this._queue.catch(()=>{}).then(async()=>{if(this._closed)return;if(id!=null)await e.selectSubtitle(Number(id));if(!this._closed)e.setSubtitleEnable(id!=null);});return this._queue;}}
+
+    selectSubtitleTrack(id) {
+        if (this._started) return this.enqueue(async e => {
+            if (id != null) await e.selectSubtitle(Number(id));
+            if (this._closed) return;
+            e.setSubtitleEnable(id != null);
+            this._subtitleEnabled = id != null;
+        }, () => this.emit('trackerror'));
+    }
 }
-if(!customElements.get('ganime-libmedia'))customElements.define('ganime-libmedia',GAnimeAVPlayer);
+
+if (!customElements.get('ganime-libmedia')) customElements.define('ganime-libmedia', GAnimeAVPlayer);
 
 // Player feature module — loaded in index.html order.
 Object.assign(Player, {
     async open(url, label, streamObj) {
         if (!url || !/^https?:\/\//i.test(url)) return;
+        this.destroyInstance();
         const gen = this._claimGen();
+        const profile = Storage.getActiveProfileId();
         this._jumpSeq = (this._jumpSeq || 0) + 1;
         this._scrollY = window.scrollY;
         this.currentUrl = url;
@@ -230,7 +374,6 @@ Object.assign(Player, {
         }
 
         this.ensureStyles();
-        const _iv = this._seekInterval();
         const st = (typeof App !== 'undefined' && App.streamsState) || {};
         const t = st.titleId && typeof App !== 'undefined' ? App.titleById(st.titleId) : null;
         const ep = st.episode || 0;
@@ -243,13 +386,13 @@ Object.assign(Player, {
         if (t && t.type !== 'Movie' && ep) subParts.push('S1 · E' + ep);
 
         /* Fullscreen button: ONLY when element fullscreen is
-           unavailable (iOS WKWebView) — elsewhere movi's own
+           unavailable (iOS WKWebView) — elsewhere Libmedia's own
            fullscreen button works, so the row stays at 4 icons.
            Placed leftmost so the existing Episodes → Sources →
            External → Back order (and External-left-of-Back) is
            untouched. It fades with the row via gp-idle, like the
            other top buttons. */
-        const showFsBtn = true;
+        const showFsBtn = !this._nativeFsAvailable(overlay);
         overlay.innerHTML = `
             <div id="moviContainer"></div>
             <div class="gp-movi-top">
@@ -258,11 +401,6 @@ Object.assign(Player, {
                 <button id="gpMoviSrcBtn" title="Sources (S)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>
                 <button id="gpExt" title="Open in MPV / VLC (.m3u)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg></button>
                 <button id="gpBack" title="Back"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
-            </div>
-            <div id="gpSeekCenter" style="display:none">
-                <button id="gpSeekBack" title="Back">${this._svgSeekBack()}<span>${_iv}s</span></button>
-                <button id="gpSeekPlay" class="gp-seek-play" title="Play / Pause">${this._svgPause()}</button>
-                <button id="gpSeekFwd" title="Forward"><span>${_iv}s</span>${this._svgSeekFwd()}</button>
             </div>
             <button id="aniskipBtn"></button>
             <div id="playerMsg" class="player-msg hidden"></div>
@@ -273,9 +411,6 @@ Object.assign(Player, {
         if (document.getElementById('gpExt')) document.getElementById('gpExt').addEventListener('click', () => this.openInM3U());
         if (document.getElementById('gpMoviEpBtn')) document.getElementById('gpMoviEpBtn').addEventListener('click', () => this.toggleEpisodes());
         if (document.getElementById('gpMoviSrcBtn')) document.getElementById('gpMoviSrcBtn').addEventListener('click', () => this.toggleSources());
-        if (document.getElementById('gpSeekBack')) document.getElementById('gpSeekBack').addEventListener('click', () => { this.seekBy(-this._seekInterval()); this._wakeTopBar(); });
-        if (document.getElementById('gpSeekFwd')) document.getElementById('gpSeekFwd').addEventListener('click', () => { this.seekBy(this._seekInterval()); this._wakeTopBar(); });
-        if (document.getElementById('gpSeekPlay')) document.getElementById('gpSeekPlay').addEventListener('click', () => { this.togglePlay(); this._wakeTopBar(); });
         if (typeof PlayerPlus !== 'undefined') {
             PlayerPlus.attachOverlayControls();
             PlayerPlus.updateMediaSession(t, ep);
@@ -287,6 +422,7 @@ Object.assign(Player, {
             if (!ov || ov.classList.contains('hidden')) return;
             if (ev.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ev.target.tagName)) return;
             this._wakeTopBar();
+            if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.isComposing) return;
             const k = ev.key;
             if (k === 'Escape') {
                 if (this._sourcesOpen) { ev.preventDefault(); this.closeSources(); }
@@ -298,7 +434,6 @@ Object.assign(Player, {
         };
         document.addEventListener('keydown', this._keyHandler);
 
-        this.destroyInstance();
         /* Move/wheel listeners live on the overlay element itself and
            are removed only in close(), NOT in destroyInstance(), so
            adding them here (after destroy) is safe — destroy will not
@@ -317,7 +452,7 @@ Object.assign(Player, {
             if (Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) { ev.preventDefault(); ev.stopPropagation(); }
         };
         overlay.addEventListener('wheel', this._wheelHandler, { passive: false });
-        overlay.classList.add('gp-seek-hidden');
+        overlay.classList.remove('gp-buffering');
         this._wakeTopBar();
         this._autoMarked = false;
         this._playedSecs = 0;
@@ -326,9 +461,9 @@ Object.assign(Player, {
         this._skipIntervals = [];
         this._autoSkippedKeys = new Set();
         this._aniskipFetched = false;
-        this._tracksReadyDone = false;
+        this._moviTracks = null;
         this._rawUrl = url;
-        /* Boot: null, NOT 'off' — do not disable movi's own soft-sub
+        /* Boot: null, NOT 'off' — do not disable Libmedia's own soft-sub
            track before auto-select runs (Fix 3). */
         this._subChoice = null;
         this._subManual = false;
@@ -343,15 +478,14 @@ Object.assign(Player, {
         (this._streamSubs || []).forEach(sub => { try { mp.appendChild(this._makeTrackEl(sub)); } catch(e) {} });
         container.appendChild(mp);
         this.movi = mp;
-        try { this._syncMoviTheme(); } catch(e) {}
         /* Torrentio resolve: /resolve/ links are redirects the
            browser player cannot follow (generic "can't load"
            error), while direct links play fine. Resolve first
            via the relay — it returns only the Location header,
-           video never passes through it — and hand Movi the
+           video never passes through it — and hand Libmedia the
            final URL. Any failure keeps the original link.
            Placed AFTER the fullscreen request above (that call
-           must stay inside the click gesture) and BEFORE Movi
+           must stay inside the click gesture) and BEFORE Libmedia
            gets its src below. currentUrl/_rawUrl stay the
            original link (sources list, external handoff, copy). */
         let playUrl = url;
@@ -360,7 +494,7 @@ Object.assign(Player, {
                 const relay = (typeof Config !== 'undefined' && Config.OAUTH && Config.OAUTH.RELAY_URL) || '';
                 if (relay) {
                     const r = await fetch(relay + '/resolve', {
-                        method: 'POST',
+                        method: 'POST', signal: mp.requests.signal,
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ url }),
                     });
@@ -371,9 +505,9 @@ Object.assign(Player, {
         }
         /* Closed while waiting for the CDN? Do not start playback
            on a torn-down player. */
-        if (!this._genLive(gen) || !this.movi || this.currentUrl !== url) return;
+        if (!this._genLive(gen) || this.movi !== mp || this.currentUrl !== url) return;
+        if (profile !== Storage.getActiveProfileId()) return this.close();
 
-        const profile = Storage.getActiveProfileId();
         const episode = ep || 0;
         const resume = t && !t.demo && !settings.privateViewing ? Storage.resumePositions()[t.id] : null;
         let restore = resume?.ep === episode ? resume.seconds : 0;
@@ -419,8 +553,19 @@ Object.assign(Player, {
             }
         };
         this._flushResume = () => record(false, true);
-        const onTime = () => { if (!this._genLive(gen) || this.movi !== mp) return; const _ov3 = document.getElementById('playerOverlay'); if (_ov3 && this.movi && (this.movi.currentTime || 0) > 0.05) { _ov3.classList.remove('gp-seek-hidden'); _ov3.classList.remove('gp-buffering'); } this._onTimeUpdate(t, ep, settings, false, gen); record(); };
-        const onEnded = () => { if (!this._genLive(gen) || this.movi !== mp) return; this._onTimeUpdate(t, ep, settings, true, gen); record(true); };
+        const active = () => this._genLive(gen) && this.movi === mp;
+        const ready = () => { if (active()) overlay.classList.remove('gp-buffering'); };
+        const update = ended => {
+            if (!active() || profile !== Storage.getActiveProfileId()) return;
+            ready();
+            if (mp._stalledAt != null && Math.abs(mp.currentTime - mp._stalledAt) > 0.05) {
+                mp._stalledAt = null;
+                mp._diagnosing = false;
+                if (document.getElementById('gpLibError')) this._hideMsg();
+            }
+            this._onTimeUpdate(t, ep, settings, ended, gen);
+            record(ended);
+        };
         const onTracks = () => { if (this._genLive(gen) && this.movi === mp) this._onTracksReady(null, gen); };
         const onMeta = () => {
             if (!this._genLive(gen) || this.movi !== mp) return;
@@ -436,70 +581,47 @@ Object.assign(Player, {
                 }
                 restore = 0;
             }
+            if (typeof PlayerPlus !== 'undefined') PlayerPlus.applyAudioSettings();
             this._fetchAniskipOnce(t, ep, gen);
             this._onTracksReady(null, gen);
         };
         const onErr = () => {
             if (!this._genLive(gen) || this.movi !== mp) return;
+            ready();
+            if (mp._diagnosing && document.getElementById('gpLibError')) return;
             this._showMsg('<div><b>Libmedia could not play this source.</b></div><p id="gpLibError" style="margin:8px 0;overflow-wrap:anywhere"></p><p id="gpLibNetwork" style="font-size:12px">Checking source access…</p><button class="btn-secondary" onclick="Player.close()">Close</button>');
-            const msg=document.getElementById('playerMsg');
-            if(msg)Object.assign(msg.style,{top:'50%',bottom:'auto',transform:'translate(-50%,-50%)',maxHeight:'75%',overflowY:'auto',maxWidth:'min(90vw,520px)'});
+            document.getElementById('playerMsg')?.classList.add('gp-failure');
             const detail=document.getElementById('gpLibError');
             if(detail)detail.textContent=mp.lastFailure||'Unknown playback error';
-            if(mp._diagnosing)return;
             mp._diagnosing=true;
             const probeUrl=mp.getAttribute('src');
             const controller=new AbortController();
+            mp.requests.signal.addEventListener('abort', () => controller.abort(), {once:true});
             const timer=setTimeout(()=>controller.abort(),6000);
             fetch(probeUrl,{headers:{Range:'bytes=0-1023'},signal:controller.signal,mode:'cors',credentials:'omit'})
                 .then(r=>{const el=document.getElementById('gpLibNetwork');if(this._genLive(gen)&&el)el.textContent='Source HTTP '+r.status+' · '+(r.headers.get('content-type')||'unknown type')+(r.status===206?' · range request succeeded':r.status===200?' · range not confirmed':'');return r.body?.cancel();})
                 .catch(e=>{const el=document.getElementById('gpLibNetwork');if(this._genLive(gen)&&el)el.textContent=e.name==='AbortError'?'Source check timed out.':'Source fetch blocked or failed (network/CORS).';})
                 .finally(()=>clearTimeout(timer));
         };
-        this._timeHandler = onTime; this._endedHandler = onEnded;
-        this._tracksHandler = onTracks; this._metaHandler = onMeta; this._errorHandler = onErr;
-        try { mp.addEventListener('timeupdate', onTime); } catch (e) {}
-        try { mp.addEventListener('ended', onEnded); } catch (e) {}
-        try { mp.addEventListener('trackschange', onTracks); } catch (e) {}
-        try { mp.addEventListener('loadedmetadata', onMeta); } catch (e) {}
-        try { mp.addEventListener('durationchange', onMeta); } catch (e) {}
-        try { mp.addEventListener('error', onErr); } catch (e) {}
-        try { mp.addEventListener('errordisplay', onErr); } catch (e) {}
-        /* Re-arm idle-hide when playback actually starts — this is
-           the second half of the live fix: play starting must wake
-           (and re-time) the top bar, not just mouse/key. */
-        /* Reveal gate (Gemini catch, verified): 'play' fires on intent,
-           before any frame is decoded, so revealing here put our buttons
-           on a black screen over movi's spinner. Reveal only when real
-           frames are painting: playing AND currentTime > 0.05. */
-        this._playHandler = () => { const _ov2 = document.getElementById('playerOverlay'); if (_ov2 && this.movi && (this.movi.currentTime || 0) > 0.05) { _ov2.classList.remove('gp-seek-hidden'); _ov2.classList.remove('gp-buffering'); } this._wakeTopBar(); this._updateSeekPlayBtn(); };
-        try { mp.addEventListener('play', this._playHandler); } catch (e) {}
-        try { mp.addEventListener('playing', this._playHandler); } catch (e) {}
-        /* Inspection fix (2026-10-25): pause via movi's own bar left the
-           centre button stuck on pause, and seek-to-0 left the centre
-           hidden (gate needs time > 0.05). Pause and seeked both clear
-           the hidden/buffering classes, so controls are reachable. */
-        this._pauseHandler = () => { if (!this._genLive(gen) || this.movi !== mp) return; record(false, true); const _ov5 = document.getElementById('playerOverlay'); if (_ov5) { _ov5.classList.remove('gp-seek-hidden'); _ov5.classList.remove('gp-buffering'); } this._wakeTopBar(); this._updateSeekPlayBtn(); };
-        try { mp.addEventListener('pause', this._pauseHandler); } catch (e) {}
-        this._seekedHandler = () => { if (!this._genLive(gen) || this.movi !== mp) return; verifyResume(); const _ov6 = document.getElementById('playerOverlay'); if (_ov6) { _ov6.classList.remove('gp-seek-hidden'); _ov6.classList.remove('gp-buffering'); } };
-        try { mp.addEventListener('seeked', this._seekedHandler); } catch (e) {}
-        this._waitHandler = () => { const _ov4 = document.getElementById('playerOverlay'); if (_ov4) _ov4.classList.add('gp-buffering'); };
-        try { mp.addEventListener('waiting', this._waitHandler); } catch (e) {}
-        try { mp.addEventListener('stalled', this._waitHandler); } catch (e) {}
-
-        try { mp.setAttribute('src', playUrl); } catch (e) { try { mp.src = playUrl; } catch (e2) {} }
-        try { if (typeof mp.load === 'function') mp.load(); } catch (e) {}
-        try {
-            const p = (typeof mp.play === 'function') ? mp.play() : null;
-            if (p && p.catch) p.catch(() => {});
-        } catch (e) {}
-
-        /* Addon subtitles in the background. When they arrive they
-           are appended as <track> children (best effort — whether
-           movi picks up late-added tracks is UNPROVEN, see README).
-           Stream-owned tracks above are the safe path. */
-        this.loadAddonSubs(t, ep, gen);
-        this._waitTracksReady(gen);
+        // A single abort signal removes every session listener on disconnect.
+        const listen = (name, handler) => mp.addEventListener(name, handler, {signal:mp.requests.signal});
+        listen('timeupdate', () => update(false));
+        listen('ended', () => update(true));
+        listen('trackschange', onTracks);
+        listen('loadedmetadata', onMeta);
+        listen('error', onErr);
+        listen('canplay', ready);
+        listen('playing', () => { ready(); this._wakeTopBar(); });
+        listen('pause', () => { ready(); record(false, true); this._wakeTopBar(); });
+        listen('seeked', () => { ready(); verifyResume(); });
+        listen('waiting', () => overlay.classList.add('gp-buffering'));
+        listen('stalled', () => overlay.classList.add('gp-buffering'));
+        listen('trackerror', () => {
+            if (this._genLive(gen) && this.movi === mp) this._showMsg('This track could not be loaded.', 3500);
+        });
+        mp.setAttribute('src', playUrl);
+        mp.load();
+        if (!t?.demo) this.loadAddonSubs(t, ep, gen);
     },
 
 });

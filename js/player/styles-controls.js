@@ -7,7 +7,7 @@ Object.assign(Player, {
         st.textContent = `
             #playerOverlay { overscroll-behavior: none !important; overscroll-behavior-x: none !important; touch-action: none; }
             #moviContainer { position: absolute; inset: 0; background: #000; overscroll-behavior: none !important; overscroll-behavior-x: none !important; touch-action: none; }
-            #moviContainer movi-player { width: 100%; height: 100%; display: block; background: #000; touch-action: none; }
+            #moviContainer ganime-libmedia { width: 100%; height: 100%; display: block; background: #000; touch-action: manipulation; }
             /* Top overlay: bare logos ONLY. No background, no border,
                no circle, no text label — per the locked UI. */
             .gp-movi-top { position: absolute; top: 0; left: 0; right: 0; z-index: 60;
@@ -24,38 +24,23 @@ Object.assign(Player, {
                apply to SVG strokes, so use drop-shadow to stay visible
                on bright video scenes. */
             .gp-movi-top button svg { filter: drop-shadow(0 2px 8px rgba(0,0,0,0.9)); display: block; }
-            /* Centre seek controls (2026-10-25): like all players —
-               left = back, centre = pause/play, right = forward.
-               They fade WITH the top icons: when .gp-movi-top goes
-               idle, the sibling centre cluster fades too. */
-            #gpSeekCenter { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 60;
-                display: flex; align-items: center; gap: 28px; pointer-events: none;
-                opacity: 1; transition: opacity 0.28s cubic-bezier(0.4, 0, 0.2, 1); }
-            .gp-movi-top.gp-idle ~ #gpSeekCenter { opacity: 0; pointer-events: none; }
             .gp-movi-top.gp-idle ~ #aniskipBtn { opacity: 0; pointer-events: none; }
-            #aniskipBtn { transition: opacity 0.28s cubic-bezier(0.4, 0, 0.2, 1); }
-            /* Loading phase: hide OUR centre cluster until the video actually
-               plays, so movi's own loading spinner sits alone in the centre
-               instead of stacking under our pause button. Removed on first play. */
-            #playerOverlay.gp-seek-hidden #gpSeekCenter { opacity: 0 !important; pointer-events: none !important; }
-            /* Mid-stream buffering: hide centre too, so movi's spinner never
-               stacks under our pause icon. Removed on playing-with-frame. */
-            #playerOverlay.gp-buffering #gpSeekCenter { opacity: 0 !important; pointer-events: none !important; visibility: hidden !important; }
-            /* No circle: bare icons/text only, like the top cluster, bigger.
-               Centre icons are inline SVG (2026-10-26, iOS fix): the old
-               text glyphs (↩ ⏸ ↪) render as blue emoji on iOS, which
-               clashed with movi's monochrome theme. SVG cannot be
-               emoji-fied, so the cluster now matches movi on every
-               platform. text-shadow stays for the "5s" labels only;
-               SVGs get the same drop-shadow as the top icons. */
-            #gpSeekCenter button { pointer-events: auto; background: transparent; color: #fff;
-                border: none; cursor: pointer; font-weight: 800;
-                display: flex; align-items: center; justify-content: center; gap: 6px;
-                width: auto; height: auto; padding: 8px 10px; font-size: 18px;
-                text-shadow: 0 2px 8px rgba(0,0,0,0.9); }
-            #gpSeekCenter button svg { filter: drop-shadow(0 2px 8px rgba(0,0,0,0.9)); display: block; flex: none; }
-            #gpSeekCenter button:hover { background: transparent; transform: scale(1.12); }
-            #gpSeekCenter button.gp-seek-play { font-size: 32px; padding: 8px 14px; }
+            #aniskipBtn { transition: opacity 0.28s; }
+            .gp-movi-top button { min-height: 44px; min-width: 44px; }
+            @media (max-width: 590px) {
+                #playerOverlay .gp-movi-top { gap: 0; flex-wrap: wrap; padding-inline: 4px; }
+            }
+            ganime-libmedia .gp-start {
+                position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+                padding: 15px 28px; border: 0; border-radius: 28px; z-index: 90;
+                background: #f5f5f5; color: #141414; white-space: nowrap;
+                font: 700 16px system-ui; touch-action: manipulation; cursor: pointer;
+            }
+            #playerOverlay.gp-buffering:not(.gp-noload) ganime-libmedia::after {
+                content: 'Buffering…'; position: absolute; bottom: 20%; left: 50%;
+                transform: translateX(-50%); padding: 6px 12px; border-radius: 16px;
+                background: #101014db; color: white; pointer-events: none;
+            }
             /* Last-resort fullscreen (no native element fullscreen and
                no video fullscreen API — e.g. an exotic iOS browser):
                at least stack the already-fixed overlay above all else. */
@@ -76,6 +61,11 @@ Object.assign(Player, {
                 max-width: 92vw; background: rgba(14,14,19,0.92); border: 1px solid rgba(255,255,255,0.16);
                 border-radius: 14px; padding: 14px 16px; color: #fff; font-size: 13px; line-height: 1.5;
                 box-shadow: 0 18px 50px rgba(0,0,0,0.6); }
+            #playerOverlay #playerMsg.gp-failure {
+                animation: none; top: 50%; bottom: auto; transform: translate(-50%, -50%);
+                max-height: 75%; overflow-y: auto; max-width: min(90vw, 520px); z-index: 100;
+                touch-action: pan-y; overscroll-behavior: contain;
+            }
             #playerMsg.hidden { display: none; }
             #playerMsg .btn-primary, #playerMsg .btn-secondary { margin: 8px 6px 0 0; }
             /* Episode + Source popups: dark-glass overlays above movi. */
@@ -185,6 +175,7 @@ Object.assign(Player, {
     _showMsg(html, autoHideMs) {
         const msg = document.getElementById('playerMsg');
         if (!msg) return;
+        msg.classList.remove('gp-failure');
         msg.innerHTML = html;
         msg.classList.remove('hidden');
         clearTimeout(this._msgTimer);
@@ -253,11 +244,6 @@ Object.assign(Player, {
         return '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3"></path><path d="M21 8h-3a2 2 0 0 1-2-2V3"></path><path d="M3 16h3a2 2 0 0 1 2 2v3"></path><path d="M16 21v-3a2 2 0 0 1 2-2h3"></path></svg>';
     },
 
-    _updateSeekPlayBtn() {
-        const btn = document.getElementById('gpSeekPlay');
-        if (!btn) return;
-        btn.innerHTML = (this.movi && this.movi.paused) ? this._svgPlay() : this._svgPause();
-    },
 
     /* ---------- iOS fullscreen (2026-10-26) ----------
        iOS browsers (all WKWebView) do NOT support element
@@ -297,10 +283,10 @@ Object.assign(Player, {
             try {
                 if (video.webkitDisplayingFullscreen && video.webkitExitFullscreen) video.webkitExitFullscreen();
                 else video.webkitEnterFullscreen();
-            } catch (e) {}
-            return true;
+                return true;
+            } catch (e) { /* Fall through to CSS fullscreen. */ }
         }
-        /* No <video> to fullscreen (movi paints to a canvas): use
+        /* Canvas output or unavailable native fullscreen: use
            pseudo fullscreen, which also locks page scroll. */
         if (overlay) this._setPseudoFs(!overlay.classList.contains('gp-pseudo-fs'));
         return true;
@@ -337,8 +323,9 @@ Object.assign(Player, {
         let seen = false;
         try { seen = localStorage.getItem('ganime_ios_fs_hint_v1') === '1'; } catch (e) {}
         if (seen) return;
+        const gen = this._gen;
         setTimeout(() => {
-            if (!document.getElementById('playerMsg') || !this.currentUrl) return;
+            if (!this._genLive(gen) || document.getElementById('gpLibError') || !document.getElementById('playerMsg') || !this.currentUrl) return;
             this._showMsg('<b>Want true fullscreen on iPhone?</b><br>Safari does not let websites hide its toolbar. '
                 + 'Tap <b>Share → Add to Home Screen</b>, then open GAnime from that icon.<br>'
                 + '<button class="btn-primary" onclick="Player._dismissIosHint()">Got it</button>');
@@ -348,114 +335,6 @@ Object.assign(Player, {
     _dismissIosHint() {
         try { localStorage.setItem('ganime_ios_fs_hint_v1', '1'); } catch (e) {}
         this._hideMsg();
-    },
-
-    /* ---------- movi theme sync ----------
-       movi is themed through --movi-* CSS custom properties. Their
-       names are not documented to us, so they are discovered live
-       from the element's own stylesheets, then only SANE values are
-       taken (dark panel colour, 6-24px radius, 100-500ms motion).
-       Anything missing keeps the dark-glass defaults. */
-    _moviVarNames(el) {
-        const names = new Set();
-        const add = (txt) => { (String(txt || '').match(/--movi-[a-z0-9-]+/gi) || []).forEach(n => names.add(n)); };
-        const scan = (sheet) => { try { for (const r of sheet.cssRules) add(r.cssText); } catch (e) {} };
-        try {
-            const root = el.shadowRoot;
-            if (root) {
-                for (const s of (root.styleSheets || [])) scan(s);
-                for (const s of (root.adoptedStyleSheets || [])) scan(s);
-                root.querySelectorAll('style').forEach(s => add(s.textContent));
-            }
-        } catch (e) {}
-        try { for (const s of document.styleSheets) scan(s); } catch (e) {}
-        return Array.from(names);
-    },
-
-    _syncMoviTheme() {
-        const ov = document.getElementById('playerOverlay');
-        const el = this.movi;
-        if (!ov || !el) return;
-        let names = [];
-        try { names = this._moviVarNames(el); } catch (e) {}
-        if (!names.length) { this._themeInfo = { found: 0 }; return; }
-        const cs = getComputedStyle(el);
-        const read = (n) => cs.getPropertyValue(n).trim();
-        const toRgba = (v) => {
-            if (!v || !(window.CSS && CSS.supports && CSS.supports('color', v))) return null;
-            const c = document.createElement('canvas').getContext('2d');
-            c.fillStyle = '#010203';
-            c.fillStyle = v;
-            const s = c.fillStyle;
-            let m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(s);
-            if (m) return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16), 1];
-            m = /^rgba?\(([^)]+)\)$/.exec(s);
-            if (m) { const p = m[1].split(',').map(parseFloat); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1]; }
-            return null;
-        };
-        const lum = (c) => (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255;
-        const colour = (patterns, ok, skip) => {
-            for (const re of patterns) {
-                for (const n of names) {
-                    if (!re.test(n) || (skip && skip.test(n))) continue;
-                    const v = read(n);
-                    const c = toRgba(v);
-                    if (c && (!ok || ok(c))) return { value: v, rgba: c };
-                }
-            }
-            return null;
-        };
-        const PANEL = '(menu|panel|popup|popover|settings|surface|dropdown)';
-        const bg = colour([new RegExp(PANEL + '.*(bg|background)', 'i'), new RegExp('(bg|background).*' + PANEL, 'i'), /^--movi-(bg|background)$/i],
-            c => lum(c) < 0.4 && c[3] >= 0.5);
-        const border = colour([new RegExp(PANEL + '.*border', 'i'), /border/i], null);
-        const accent = colour([/^--movi-(accent|primary|theme|brand)(-color)?$/i, /accent|primary/i], c => c[3] > 0.5,
-            /(bg|background|hover|text|fg|contrast|shadow|glow|rgb)/i);
-        let radius = null;
-        for (const re of [new RegExp(PANEL + '.*radius', 'i'), /radius.*(menu|panel|popup)/i, /radius(-(md|medium|lg|large|base|default))?$/i]) {
-            for (const n of names) {
-                if (!re.test(n)) continue;
-                const m = /^([\d.]+)px$/.exec(read(n));
-                if (m && +m[1] >= 6 && +m[1] <= 24) { radius = m[0]; break; }
-            }
-            if (radius) break;
-        }
-        let shadow = null;
-        for (const n of names) {
-            if (!new RegExp(PANEL + '.*shadow', 'i').test(n)) continue;
-            const v = read(n);
-            if (v && /px/.test(v) && !/^none/.test(v)) { shadow = v; break; }
-        }
-        let dur = null, ease = null;
-        for (const n of names) {
-            if (!/(duration|transition|motion)/i.test(n)) continue;
-            const v = read(n);
-            const t = /(\d*\.?\d+)(ms|s)\b/.exec(v);
-            if (t && !dur) {
-                const ms = t[2] === 's' ? parseFloat(t[1]) * 1000 : parseFloat(t[1]);
-                if (ms >= 100 && ms <= 500) dur = Math.round(ms) + 'ms';
-            }
-            const e = /(cubic-bezier\([^)]*\)|ease-in-out|ease-out|ease-in|ease|linear)/.exec(v);
-            if (e && !ease) ease = e[1];
-        }
-        for (const n of names) {
-            if (ease || !/(ease|easing|curve)/i.test(n)) continue;
-            const v = read(n);
-            if (v && window.CSS && CSS.supports && CSS.supports('transition-timing-function', v)) ease = v;
-        }
-        const set = (k, v) => { if (v) ov.style.setProperty(k, v); };
-        set('--gp-bg', bg && bg.value);
-        set('--gp-border', border && border.value);
-        if (accent) {
-            set('--gp-accent', accent.value);
-            set('--gp-on-accent', lum(accent.rgba) > 0.55 ? '#101418' : '#ffffff');
-        }
-        set('--gp-radius', radius);
-        set('--gp-shadow', shadow);
-        set('--gp-dur', dur);
-        set('--gp-ease', ease);
-        this._themeInfo = { found: names.length, names: names, applied: { bg: bg && bg.value, border: border && border.value, accent: accent && accent.value, radius, shadow, dur, ease } };
-        try { console.info('[GAnime] movi theme sync', this._themeInfo); } catch (e) {}
     },
 
 });

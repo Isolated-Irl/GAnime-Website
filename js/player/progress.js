@@ -3,7 +3,7 @@ Object.assign(Player, {
     async _fetchAniskipOnce(t, ep, gen) {
         if (gen == null) gen = this._gen;
         if (!this._genLive(gen)) return;
-        if (this._aniskipFetched || !t || !t.malId || !ep || ep < 1) return;
+        if (this._aniskipFetched || !t || t.demo || !t.malId || !ep || ep < 1) return;
         const mp = this.movi;
         const dur = mp ? (mp.duration || 0) : 0;
         if (!dur || dur <= 0) return;
@@ -84,7 +84,7 @@ Object.assign(Player, {
                     : 'Marked Episode ' + markEp + ' as watched ✓', 4000);
             }
         }
-        if (settings.autoNextEp !== false && typeof PlayerPlus !== 'undefined' && PlayerPlus.maybeShowNextCard) {
+        if (t && !t.demo && settings.autoNextEp !== false && typeof PlayerPlus !== 'undefined' && PlayerPlus.maybeShowNextCard) {
             PlayerPlus.maybeShowNextCard(t, ep, cur, dur);
         }
     },

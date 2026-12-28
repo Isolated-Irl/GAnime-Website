@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GAnime Player Lab · Synthetic fixtures</title>
+<style>
+body { margin: 1rem; font: 16px system-ui; background: #121216; color: white }
+button { padding: .85em; margin: .25em }
+#playerOverlay { position: relative; width: 100%; aspect-ratio: 16/9; background: black }
+#playerOverlay:fullscreen { height: 100% }
+pre { white-space: pre-wrap }
+</style>
+<h1>Player Lab</h1>
+<p>Generated samples last 12 seconds. The MKV contains a low and a high tone. Start at low volume.</p>
+<div id="samples"></div>
+<div id="playerOverlay"></div>
+<pre id="events" aria-live="polite"></pre>
+<script>
+const Player = {};
+</script>
+<script src="../js/player/styles-controls.js"></script>
+<script src="../js/player/open.js"></script>
+<script>
+Player.ensureStyles();
+const overlay = document.querySelector('#playerOverlay');
+const output = document.querySelector('#events');
+function openSample(file) {
+    overlay.replaceChildren();
+    output.textContent = file + '\n';
+    if (!file) return;
+    const mp = document.createElement('ganime-libmedia');
+    overlay.appendChild(mp);
+    mp.setAttribute('src', new URL('player-media/' + file, location.href).href);
+    let passedOneSecond = false;
+    mp.addEventListener('timeupdate', () => {
+        if (!passedOneSecond && mp.currentTime > 1) {
+            passedOneSecond = true;
+            output.textContent += 'Clock passed one second\n';
+        }
+    });
+    for (const event of ['canplay','playing','pause','seeked','stalled','trackschange','trackerror','ended','error']) {
+        mp.addEventListener(event, () => {
+            const mode = mp._started ? (mp.engine.isMSE() ? 'MSE' : 'decoder') : '';
+            output.textContent += [event, mp.currentTime.toFixed(2), mode, mp.lastFailure || ''].join(' ') + '\n';
+        });
+    }
+    mp.load();
+}
+function button(label, action) {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.onclick = action;
+    document.querySelector('#samples').appendChild(b);
+}
+for (const file of ['pattern.mp4','tracks.mkv','pattern.webm','master.m3u8','pattern.mpd']) {
+    button(file, () => openSample(file));
+}
+button('Add VTT', () => {
+    const mp = overlay.firstElementChild;
+    if (!mp) return;
+    const track = document.createElement('track');
+    track.src = 'player-media/test.vtt';
+    track.label = 'External';
+    track.srclang = 'en';
+    mp.appendChild(track);
+});
+button('Close', () => openSample(''));
+</script>
+</html>

@@ -1,55 +1,6 @@
-// ============================================================
-// GAnime — player.js = VIDEO PLAYER (MOVI-ONLY TEST BUILD, 2026-10-25)
-// This file is a TEST copy. It does NOT touch the original tree.
-// The legacy player engine is gone here on purpose: every stream
-// (HLS .m3u8, DASH .mpd, MP4, MKV) goes through one <movi-player>
-// element, per movi docs (Shaka pipeline for .m3u8/.mpd,
-// WebCodecs/WASM for MKV). movi's own UI is left untouched.
-//
-// ONLY GAnime additions on top of movi, per the locked UI:
-//  (1) top-right bare logos, no circle backgrounds, no text:
-//      external/redirect on the left, back on the right.
-//  (2) AniSkip, dark-glass movi theme, NOT the old white pill.
-//  (3) Episode + Source popups as GAnime overlays above movi,
-//      also dark-glass. Tapping an item destroys movi and opens
-//      that episode/source through the existing App logic.
-//
-// What movi's own menu already covers (do NOT rebuild it here):
-//  Quality, Speed, Audio tracks, Subtitle tracks, Aspect.
-//  Embedded MKV audio/subtitle switching is movi's job.
-//
-// Honest gaps in this build (see README, do not pretend otherwise):
-//  - Addon subtitles are appended as <track> children. movi docs
-//    prove <track> external subtitles for declared tracks; whether
-//    movi picks up tracks appended AFTER load is UNPROVEN and must
-//    be tested live. Stream-owned subtitles are declared before
-//    src is set, so those are the safe path.
-//  - TrueHD / DTS-HD MA sounding, HLS/DASH via movi, and addon
-//    subtitle switching are UNPROVEN until Isolated tests them.
-//    VLC/MPV via the top-left external icon stays the fallback.
-//  - subtitleBold and subtitleOffset (px) from GAnime settings
-//    have no movi equivalent and are NOT applied here.
-//  - No code in this file may assume a <video> element exists:
-//    movi paints to a canvas. All transport goes through the
-//    movi element's HTMLMediaElement-parity properties.
-// ============================================================
-/* ------------------------------------------------------------
-   2026-10-26 changes (player_2):
-   1. Episodes + Sources popups now share ONE panel look and open /
-      close with the same fade + lift as the rest of the player.
-      Their colours, corner radius, shadow, accent and motion come
-      from movi's own --movi-* theme variables, read live from the
-      element (see _syncMoviTheme). If movi exposes nothing usable
-      the dark-glass defaults below are used. The result is logged
-      to the console as "[GAnime] movi theme sync".
-   2. iPhone / iPad fullscreen. iOS Safari has NO element
-      fullscreen for a <div> or <canvas>, and movi paints to a
-      canvas, so auto-fullscreen could never fire. On iOS the
-      overlay now goes "pseudo fullscreen" (fixed, full viewport,
-      page scroll locked) automatically, and a one-time hint
-      explains Add to Home Screen, the only way a website gets
-      the browser bars hidden on iPhone.
-   ------------------------------------------------------------ */
+// Libmedia AVPlayerUI is loaded lazily by player/open.js.
+// The movi property is the legacy handle for the GAnime adapter.
+// Libmedia may render to canvas or video. Use the adapter for transport.
 const Player = {
     movi: null,
     currentUrl: '',
@@ -78,14 +29,10 @@ const Player = {
     _srcPoll: null,
     _episodesOpen: false,
     _epRangeStart: 1,
-    _tracksReadyDone: false,
-    _tracksPoll: null,
     _aniskipFetched: false,
     _keyHandler: null,
     _moveHandler: null,
     _wheelHandler: null,
-    _playHandler: null,
-    _waitHandler: null,
     _idleTimer: null,
     _jumpingEp: false,
     /* Generation token (Phase 4.10): incremented on every open,
@@ -96,11 +43,6 @@ const Player = {
     _gen: 0,
     _jumpSeq: 0,
     _resumeGuardCancel: null,
-    _timeHandler: null,
-    _endedHandler: null,
-    _tracksHandler: null,
-    _metaHandler: null,
-    _errorHandler: null,
 
     _claimGen() { this._gen = (this._gen || 0) + 1; return this._gen; },
     _genLive(gen) { return gen != null && gen === this._gen; },
