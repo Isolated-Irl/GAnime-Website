@@ -589,22 +589,25 @@ Object.assign(App, {
             }).join('');
         const shownCount=visible.reduce((n,g)=>n+(st.supportedOnly?g.streams.filter(x=>this.isStreamSupported(x)).length:g.streams.length),0);
         const choices=[{key:'all',name:'All sources',count:st.supportedOnly?supportedTotal:total},...st.addons.map((addon,i)=>{const g=groups.find(g=>g.idx===i&&g.done!==false);return {key:i,name:addon.name,count:g?(st.supportedOnly?g.streams.filter(x=>this.isStreamSupported(x)).length:g.streams.length):null};})];
-        const selected=choices.find(c=>c.key===st.tab)||choices[0];
+        const tabScroll=box.querySelector?.('.mh-source-wide-tabs')?.scrollLeft||0;
         const choiceButtons=choices.map(c=>`<button type="button" class="ftab ${c.key===st.tab?'active':''}" aria-pressed="${c.key===st.tab}" onclick="App.setStreamTab(${c.key==='all'?"'all'":c.key})">${this.esc(c.name)}${c.count===null?' <span class="chip-spin"></span>':' · '+c.count}</button>`).join('');
         box.innerHTML = `
         <div class="screen-pad mh-sources-pad">
           <header class="mh-sources-heading"><button class="mh-source-icon" aria-label="Back to details" onclick="App.backToDetails()">${this._mhSourceIcon('back')}</button><h1>Sources</h1><button class="mh-source-icon" aria-label="Refresh sources" onclick="App.refreshStreams()" ${st.loading?'disabled':''}>${st.loading?'<span class="chip-spin"></span>':this._mhSourceIcon('refresh')}</button></header>
-          <div class="mh-source-titlecard">${this._safeImgUrl(t.poster)?`<img class="streams-poster" src="${this.esc(this._safeImgUrl(t.poster))}" alt="">`:''}<div class="mh-source-titlecopy"><h2>${this.esc(t.title)}</h2><p>${t.type==='Movie'?'Movie':'Episode '+(st.episode||1)}</p>${t.demo?'<small>Preview test · Open-license samples · Simulated sources</small>':''}</div></div>
+          <div class="mh-sources-split"><div class="mh-source-titlecard">${this._safeImgUrl(t.poster)?`<img class="streams-poster" src="${this.esc(this._safeImgUrl(t.poster))}" alt="">`:''}<div class="mh-source-titlecopy"><h2>${this.esc(t.title)}</h2><p>${t.type==='Movie'?'Movie':'Episode '+(st.episode||1)}</p>${t.demo?'<small>Preview test · Open-license samples · Simulated sources</small>':''}</div></div>
           <section class="mh-sources-results" aria-label="Available sources">
             <div class="mh-sources-toolbar">
-              ${st.addons.length?`<div class="stream-tabs mh-source-wide-tabs" aria-label="Source groups">${choiceButtons}</div><details class="mh-source-picker"><summary class="mh-source-picker-trigger"><span>${this.esc(selected.name)}${selected.count===null?'':' · '+selected.count}</span><span aria-hidden="true">⌄</span></summary><div class="mh-source-picker-menu" aria-label="Source groups">${choiceButtons}</div></details>`:''}
-              <div class="streams-head-tools"><details class="mh-source-filter" ${filtersOpen?'open':''}><summary class="mh-source-icon" aria-label="Filters and sorting">${this._mhSourceIcon('filter')}</summary><div class="mh-source-filter-body"><h3>Filters & sorting</h3><div class="mh-source-compat"><button class="ftab ${!st.supportedOnly?'active':''}" aria-pressed="${!st.supportedOnly}" onclick="if(App.streamsState.supportedOnly)App.toggleSupportedFilter()">Any format</button><button class="ftab ${st.supportedOnly?'active':''}" aria-pressed="${!!st.supportedOnly}" onclick="if(!App.streamsState.supportedOnly)App.toggleSupportedFilter()">Compatible · ${supportedTotal}</button></div></div></details></div>
+              ${st.addons.length?`<div class="stream-tabs mh-source-wide-tabs" aria-label="Source groups">${choiceButtons}</div>`:''}
+              <div class="streams-head-tools"><details class="mh-source-filter" ${filtersOpen?'open':''}><summary class="mh-source-icon" aria-label="Filters and sorting">${this._mhSourceIcon('filter')}</summary><button type="button" class="mh-source-filter-scrim" aria-label="Dismiss filters" tabindex="-1" onclick="this.closest(\'details\').open=false"></button><div class="mh-source-filter-body"><div class="mh-filter-heading"><h3>Filters & sorting</h3><button type="button" class="mh-source-icon mh-filter-close" aria-label="Close filters" onclick="this.closest(\'details\').open=false">✕</button></div><span class="mh-filter-label">Compatibility</span><div class="mh-source-compat"><button class="ftab ${!st.supportedOnly?'active':''}" aria-pressed="${!st.supportedOnly}" onclick="if(App.streamsState.supportedOnly)App.toggleSupportedFilter()">Any format</button><button class="ftab ${st.supportedOnly?'active':''}" aria-pressed="${!!st.supportedOnly}" onclick="if(!App.streamsState.supportedOnly)App.toggleSupportedFilter()">Compatible · ${supportedTotal}</button></div></div></details></div>
             </div>
             ${Storage.getSettings().streamsSearchBar?`<input class="app-input mh-source-search" type="search" aria-label="Filter sources" placeholder="Search sources" value="${this.esc(st.query||'')}" oninput="App.filterStreamCards(this.value)">`:''}
             <div class="mh-source-results-head"><span role="status">${st.loading?'Loading…':shownCount+' '+(shownCount===1?'source':'sources')+' · '+visible.reduce((n,g)=>n+g.streams.filter(x=>this.isStreamSupported(x)).length,0)+' browser-ready'}</span></div>
             <div id="streamList">${listHTML||'<p class="mh-source-empty">No matching sources.</p>'}</div>
-          </section>
+          </section></div>
         </div>`;
+        const sourceTabs=box.querySelector?.('.mh-source-wide-tabs');
+        if(sourceTabs)sourceTabs.scrollLeft=tabScroll;
+        box.onkeydown=(ev)=>{if(ev.key==='Escape'){const opened=box.querySelector?.('.mh-source-filter[open]');if(opened){opened.open=false;opened.querySelector('summary')?.focus();}}};
         if (st.query && Storage.getSettings().streamsSearchBar) this.filterStreamCards(st.query);
     },
 
