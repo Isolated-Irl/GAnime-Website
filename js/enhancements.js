@@ -746,7 +746,8 @@ const GAnimePlus = {
                     if (idx >= 0) App.playStreamAt(idx);
                     else UI.toast('No browser-ready stream found — try External Player.', 'warn');
                 };
-                tools.prepend(best);
+                const filterBody=tools.querySelector('.mh-source-filter-body');
+                if(filterBody)filterBody.appendChild(best);else tools.prepend(best);
             }
             const listEl = document.getElementById('streamList');
             if (listEl && !box.querySelector('.ga-stream-smartbar')) {
