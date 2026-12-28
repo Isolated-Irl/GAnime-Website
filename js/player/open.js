@@ -1,3 +1,111 @@
+// Libmedia experiment. Player.movi is retained only as the compatibility slot.
+let ganimeAVPlayerPromise;
+function ganimeLoadAVPlayer() {
+    if (!ganimeAVPlayerPromise) {
+        if (!window.crossOriginIsolated) window.CHEAP_DISABLE_THREAD = true;
+        ganimeAVPlayerPromise = import('https://cdn.jsdelivr.net/npm/@libmedia/avplayer-ui@1.4.0/dist/esm/avplayer.js')
+            .then(m => { if (typeof m.default !== 'function') throw Error('AVPlayerUI unavailable'); return m.default; })
+            .catch(e => { ganimeAVPlayerPromise = null; throw e; });
+    }
+    return ganimeAVPlayerPromise;
+}
+class GAnimeAVPlayer extends HTMLElement {
+    constructor() {
+        super();
+        this.paused = true; this.duration = 0; this._volume = 1; this._rate = 1; this._muted = false;
+        this._closed = false; this._subtitleEnabled = true; this._subs = new Set();
+        this._queue = Promise.resolve();
+    }
+    connectedCallback() { Object.assign(this.style,{display:'block',width:'100%',height:'100%',position:'relative',background:'#000'}); }
+    disconnectedCallback() {
+        this._closed = true; this._observer?.disconnect();
+        const e = this.engine; this.engine = null;
+        if (e) Promise.resolve(this._starting || this._loading).catch(()=>{}).then(()=>this._queue).catch(()=>{}).then(()=>e.destroy()).catch(console.warn);
+    }
+    emit(name) { if (!this._closed) this.dispatchEvent(new Event(name)); }
+    fail(error) { if (!this._closed) { console.error('[GAnime Libmedia]',error); this.emit('error'); } }
+    get currentTime() { return Number(this.engine?.currentTime || 0)/1000; }
+    set currentTime(s) {
+        if (this._started && this.engine && Number.isFinite(Number(s))) {
+            const e=this.engine;
+            this._queue=this._queue.catch(()=>{}).then(()=>{if(!this._closed)return e.seek(BigInt(Math.round(Math.max(0,Number(s))*1000)));}).then(()=>{this.emit('seeked');this.emit('timeupdate');}).catch(err=>this.fail(err));
+        }
+    }
+    get volume(){return this._volume;}
+    set volume(v){this._volume=Math.max(0,Math.min(1,Number(v)||0));if(this._started)this.engine?.setVolume(this._muted?0:this._volume);}
+    get muted(){return this._muted;}
+    set muted(v){this._muted=!!v;if(this._started)this.engine?.setVolume(this._muted?0:this._volume);}
+    get playbackRate(){return this._rate;}
+    set playbackRate(v){this._rate=Number(v)||1;if(this._started)this.engine?.setPlaybackRate(this._rate);}
+    load(){
+        if(!this._loading){
+            this._loading=this.init();
+            this._loading.catch(e=>this.fail(e));
+        }
+        return this._loading;
+    }
+    async init(){
+        this.emit('waiting');
+        const AVPlayer=await ganimeLoadAVPlayer();
+        if(this._closed)return;
+        const mount=document.createElement('div');
+        Object.assign(mount.style,{position:'absolute',inset:'0',width:'100%',height:'100%'});
+        this.appendChild(mount);
+        const e=this.engine=new AVPlayer({container:mount,fullscreenDom:document.getElementById('playerOverlay'),enableWorker:false,ui:{hasFolder:false,hasHeader:false,hasFooter:true}});
+        e.on('played',()=>{
+            if(this._closed)return;
+            const first=!this._started;this._started=true;this.paused=false;
+            if(first){this.duration=Number(e.getDuration())/1000;this.emit('loadedmetadata');this.emit('durationchange');this.emit('trackschange');}
+            this.emit('play');this.emit('playing');
+        });
+        e.on('paused',()=>{this.paused=true;this.emit('pause');});
+        e.on('ended',()=>{this.paused=true;this.emit('ended');});
+        e.on('time',()=>this.emit('timeupdate'));
+        e.on('seeking',()=>this.emit('waiting'));
+        e.on('seeked',()=>this.emit('seeked'));
+        e.on('changed',()=>this.emit('trackschange'));
+        e.on('streamUpdate',()=>this.emit('trackschange'));
+        e.on('error',err=>this.fail(err));
+        await e.load(this.getAttribute('src'));
+        if(this._closed)return;
+        this.duration=Number(e.getDuration())/1000;
+        this._observer=new MutationObserver(()=>this.addSubtitles());
+        this._observer.observe(this,{childList:true});
+    }
+    async play(){
+        if(this._closed)return;
+        if(!this._started){
+            if(!this._starting){
+                this._starting=(async()=>{await this.load();if(this._closed||!this.engine)return;await this.engine.play();if(this._closed)return;this.volume=this._volume;this.playbackRate=this._rate;this.addSubtitles();})();
+                this._starting.catch(e=>this.fail(e));
+            }
+            return this._starting;
+        }
+        try{if(this.paused)await this.engine.play();await this.engine.resume();}catch(e){this.fail(e);}
+    }
+    pause(){if(this._started&&!this.paused&&!this._closed)return Promise.resolve(this.engine.pause()).catch(e=>this.fail(e));}
+    addSubtitles(){
+        if(!this._started||this._closed)return;
+        for(const t of this.querySelectorAll(':scope > track[src]')){
+            if(!t.src||this._subs.has(t.src))continue;
+            this._subs.add(t.src);
+            this._queue=this._queue.catch(()=>{}).then(async()=>{if(this._closed)return;await this.engine.loadExternalSubtitle({source:t.src,lang:t.srclang,title:t.label});this.emit('trackschange');}).catch(e=>console.warn('[Libmedia subtitles]',e));
+        }
+    }
+    tracks(audio){
+        if(!this._started||!this.engine)return [];
+        try{
+            const e=this.engine,kind=audio?'audio':'subtitle',selected=audio?e.getSelectedAudioStreamId():e.getSelectedSubtitleStreamId();
+            return e.getStreams().filter(s=>s.codecpar?.codecType===(audio?1:3)||String(s.mediaType).toLowerCase()===kind).map((s,i)=>({id:s.id,language:s.metadata?.language||'',label:s.metadata?.title||s.metadata?.language||kind+' '+(i+1),active:s.id===selected&&(audio||this._subtitleEnabled)}));
+        }catch(e){return [];}
+    }
+    getAudioTracks(){return this.tracks(true);}
+    getSubtitleTracks(){return this.tracks(false);}
+    selectAudioTrack(id){const e=this.engine;if(e&&this._started){this._queue=this._queue.catch(()=>{}).then(()=>{if(!this._closed)return e.selectAudio(Number(id));});return this._queue;}}
+    selectSubtitleTrack(id){const e=this.engine;if(e&&this._started){this._subtitleEnabled=id!=null;this._queue=this._queue.catch(()=>{}).then(async()=>{if(this._closed)return;if(id!=null)await e.selectSubtitle(Number(id));if(!this._closed)e.setSubtitleEnable(id!=null);});return this._queue;}}
+}
+if(!customElements.get('ganime-libmedia'))customElements.define('ganime-libmedia',GAnimeAVPlayer);
+
 // Player feature module — loaded in index.html order.
 Object.assign(Player, {
     async open(url, label, streamObj) {
@@ -64,7 +172,7 @@ Object.assign(Player, {
            External → Back order (and External-left-of-Back) is
            untouched. It fades with the row via gp-idle, like the
            other top buttons. */
-        const showFsBtn = !this._nativeFsAvailable(overlay);
+        const showFsBtn = true;
         overlay.innerHTML = `
             <div id="moviContainer"></div>
             <div class="gp-movi-top">
@@ -74,7 +182,7 @@ Object.assign(Player, {
                 <button id="gpExt" title="Open in MPV / VLC (.m3u)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg></button>
                 <button id="gpBack" title="Back"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
             </div>
-            <div id="gpSeekCenter">
+            <div id="gpSeekCenter" style="display:none">
                 <button id="gpSeekBack" title="Back">${this._svgSeekBack()}<span>${_iv}s</span></button>
                 <button id="gpSeekPlay" class="gp-seek-play" title="Play / Pause">${this._svgPause()}</button>
                 <button id="gpSeekFwd" title="Forward"><span>${_iv}s</span>${this._svgSeekFwd()}</button>
@@ -107,14 +215,6 @@ Object.assign(Player, {
                 if (this._sourcesOpen) { ev.preventDefault(); this.closeSources(); }
                 else if (this._episodesOpen) { ev.preventDefault(); this.closeEpisodes(); }
                 else if (!document.fullscreenElement) { ev.preventDefault(); this.close(); }
-            } else if (k === ' ' || k === 'k' || k === 'K') { ev.preventDefault(); this.togglePlay();
-            } else if (k === 'ArrowLeft') { ev.preventDefault(); this.seekBy(-this._seekInterval());
-            } else if (k === 'ArrowRight') { ev.preventDefault(); this.seekBy(this._seekInterval());
-            } else if (k === 'ArrowUp') { ev.preventDefault(); this.adjustVolume(0.1);
-            } else if (k === 'ArrowDown') { ev.preventDefault(); this.adjustVolume(-0.1);
-            } else if (k === 'f' || k === 'F') { ev.preventDefault(); this.toggleFullscreen();
-            } else if (k === 'm' || k === 'M') { ev.preventDefault(); this.toggleMute();
-            } else if (k === 'c' || k === 'C') { ev.preventDefault(); this.cycleSubtitle();
             } else if (k === 'n' || k === 'N') { ev.preventDefault(); this.nextEpisode();
             } else if (k === 'e' || k === 'E') { ev.preventDefault(); this.toggleEpisodes();
             } else if (k === 's' || k === 'S') { ev.preventDefault(); this.toggleSources(); }
@@ -159,65 +259,14 @@ Object.assign(Player, {
         this._streamSubs = [];
         this._mergeSubs(this._normalizeSubs(streamObj && streamObj.subtitles, 'Stream'));
 
-        /* Create the movi element. Stream-owned subtitles are
-           declared as <track> children BEFORE src is set, which
-           is the documented external-subtitle path. */
+        // Libmedia is the only active playback engine.
         const container = document.getElementById('moviContainer');
         if (!container) return;
-        const mp = document.createElement('movi-player');
-        try { mp.setAttribute('controls', ''); } catch (e) {}
-        try { mp.setAttribute('theme', 'dark'); } catch (e) {}
-        /* Single keyboard owner: GAnime's handler above. movi's
-           own fullscreen/PiP buttons are off so the overlay
-           fullscreen (which keeps the top icons + popups visible)
-           is the only fullscreen path. */
-        try { mp.setAttribute('nohotkeys', ''); } catch (e) {}
-        try { mp.setAttribute('controlslist', 'nofullscreen nocenterplay'); } catch (e) {}
-        try { mp.setAttribute('fastseek', settings.swipeToSeek === false ? 'none' : 'gestures'); } catch (e) {}
-        /* Subtitle look from GAnime settings, mapped to movi's
-           own attributes. Size is a multiplier (20px = 1.0).
-           Bold and px offset have no movi equivalent: not mapped. */
-        try {
-            const sz = settings.subtitleSize || 20;
-            mp.setAttribute('subtitlesize', String(sz / 20));
-            const bg = (100 - (settings.subtitleBgTransparency ?? 50)) / 100 * 0.85;
-            mp.setAttribute('subtitlebg', String(bg.toFixed(2)));
-        } catch (e) {}
-        (this._streamSubs || []).forEach(sub => {
-            try { mp.appendChild(this._makeTrackEl(sub)); } catch (e) {}
-        });
+        const mp = document.createElement('ganime-libmedia');
+        (this._streamSubs || []).forEach(sub => { try { mp.appendChild(this._makeTrackEl(sub)); } catch(e) {} });
         container.appendChild(mp);
         this.movi = mp;
-
-        /* P2 lazy movi: inject the CDN module only now that the
-           player is opening (was eager in index.html). Idempotent
-           across opens; failure falls through to the timeout. */
-        try {
-            if (!window.customElements || !customElements.get('movi-player')) {
-                if (!this._moviScriptPromise) {
-                    this._moviScriptPromise = new Promise(resolve => {
-                        const sc = document.createElement('script');
-                        sc.type = 'module';
-                        sc.src = 'https://cdn.jsdelivr.net/npm/movi-player@0.4.1/dist/element.js';
-                        sc.onload = () => resolve(true);
-                        sc.onerror = () => { this._moviScriptPromise = null; resolve(false); };
-                        document.head.appendChild(sc);
-                    });
-                }
-                await Promise.race([this._moviScriptPromise, new Promise(res => setTimeout(res, 8000))]);
-            }
-        } catch (e) {}
-        /* Wait for the element definition (module script), but do
-           not stall forever if the CDN is slow. */
-        try {
-            if (window.customElements && customElements.whenDefined) {
-                await Promise.race([
-                    customElements.whenDefined('movi-player'),
-                    new Promise(res => setTimeout(res, 8000))
-                ]);
-            }
-        } catch (e) {}
-        try { this._syncMoviTheme(); setTimeout(() => { if (this._genLive(gen)) this._syncMoviTheme(); }, 900); } catch (e) {}
+        try { this._syncMoviTheme(); } catch(e) {}
         /* Torrentio resolve: /resolve/ links are redirects the
            browser player cannot follow (generic "can't load"
            error), while direct links play fine. Resolve first
