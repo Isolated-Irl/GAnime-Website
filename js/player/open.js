@@ -59,12 +59,13 @@ class GAnimeAVPlayer extends HTMLElement {
         Object.assign(mount.style,{position:'absolute',inset:'0',width:'100%',height:'100%'});
         this.appendChild(mount);
         this._phase='Initializing decoder';
-        const e=this.engine=new AVPlayer({container:mount,fullscreenDom:document.getElementById('playerOverlay'),enableWorker:false,ui:{hasFolder:false,hasHeader:false,hasFooter:true}});
+        const e=this.engine=new AVPlayer({container:mount,fullscreenDom:document.getElementById('playerOverlay'),enableWorker:false,checkUseMSE:()=>false,ui:{hasFolder:false,hasHeader:false,hasFooter:true}});
         e.on('played',()=>{
             if(this._closed)return;
             const first=!this._started;this._started=true;this.paused=false;
             if(first){this.duration=Number(e.getDuration())/1000;this.emit('loadedmetadata');this.emit('durationchange');this.emit('trackschange');}
             this.emit('play');this.emit('playing');
+            if(!e.isSuspended?.())this._tapButton?.remove();
         });
         e.on('paused',()=>{this.paused=true;this.emit('pause');});
         e.on('ended',()=>{this.paused=true;this.emit('ended');});
@@ -74,23 +75,58 @@ class GAnimeAVPlayer extends HTMLElement {
         e.on('changed',()=>this.emit('trackschange'));
         e.on('streamUpdate',()=>this.emit('trackschange'));
         e.on('error',err=>this.fail(err));
+        e.on('resume',()=>{if(this._started)this.requireTap('Tap to enable audio',()=>this.engine.resume());else this._resumeRequested=true;});
         this._phase='Opening media source';
         await e.load(this.getAttribute('src'));
         if(this._closed)return;
         this.duration=Number(e.getDuration())/1000;
         this._observer=new MutationObserver(()=>this.addSubtitles());
         this._observer.observe(this,{childList:true});
+        this._ready=true;
+        this.requireTap('Tap to play',()=>this.startFromTap());
+    }
+    requireTap(label, action){
+        if(this._closed)return;
+        this._tapButton?.remove();
+        const button=document.createElement('button');
+        button.type='button';
+        button.textContent=label;
+        Object.assign(button.style,{position:'absolute',left:'50%',top:'50%',transform:'translate(-50%,-50%)',zIndex:'90',background:'#f5f5f5',color:'#141414',border:'0',borderRadius:'28px',padding:'15px 28px',fontSize:'16px',fontWeight:'700',whiteSpace:'nowrap',touchAction:'manipulation',cursor:'pointer'});
+        button.addEventListener('click',ev=>{
+            ev.stopPropagation();
+            button.remove();
+            Promise.resolve(action()).catch(err=>this.fail(err));
+        },{once:true});
+        this._tapButton=button;
+        this.appendChild(button);
+    }
+    async startFromTap(){
+        if(this._closed||!this.engine||!this._ready||this._starting)return;
+        const e=this.engine;
+        this._phase='Starting playback after tap';
+        // Invoke the audio unlock in the click handler before any asynchronous work.
+        const unlock=e.resume();
+        Promise.resolve(unlock).catch(()=>{});
+        this._starting=(async()=>{
+            await e.play();
+            if(this._closed)return;
+            this._phase='Playback';
+            this.volume=this._volume;this.playbackRate=this._rate;this.addSubtitles();
+            if(this._resumeRequested||e.isSuspended?.()){
+                if(e.isSuspended?.())this.requireTap('Tap to enable audio',()=>e.resume());
+                else this._tapButton?.remove();
+            }
+        })();
+        return this._starting;
     }
     async play(){
         if(this._closed)return;
         if(!this._started){
-            if(!this._starting){
-                this._starting=(async()=>{await this.load();if(this._closed||!this.engine)return;this._phase='Starting playback';await this.engine.play();if(this._closed)return;this._phase='Playback';this.volume=this._volume;this.playbackRate=this._rate;this.addSubtitles();})();
-                this._starting.catch(e=>this.fail(e));
-            }
-            return this._starting;
+            // Source initialization is deliberately separate from the trusted play tap.
+            await this.load();
+            return;
         }
-        try{if(this.paused)await this.engine.play();await this.engine.resume();}catch(e){this.fail(e);}
+        try{const resume=this.engine.resume();if(this.paused)await this.engine.play();await resume;}catch(e){this.fail(e);}
     }
     pause(){if(this._started&&!this.paused&&!this._closed)return Promise.resolve(this.engine.pause()).catch(e=>this.fail(e));}
     addSubtitles(){
