@@ -4,7 +4,7 @@ Object.assign(App, {
     openDetails(id) {
         this.currentTitleId = id;
         const t = this.titleById(id);
-        const detailsUi = { range: null, design: Storage.getEpDesign(), filterOpen: false, epData: null, epLoadingFor: null, titleLoading: true };
+        const detailsUi = { range: null, design: Storage.getEpDesign(), filterOpen: false, epData: null, epLoadingFor: null, titleLoading: true, query:'', sort:'asc', status:'all', spoilerSafe:!!Storage.getSettings().spoilerSafe };
         this.detailsUi = detailsUi;
         if (t) this.loadEpisodeData(t);
         this.renderDetails();
@@ -137,6 +137,9 @@ Object.assign(App, {
     isUpcomingEp(t, n, ep) {
         if (!t || !(n >= 1) || t.type === 'Movie') return false;
         const date = (ep && ep.date) || (n === t.nextEp && t.nextRelease ? String(t.nextRelease).slice(0, 10) : '');
+        if(t.status==='NOT_YET_RELEASED')return true;
+        if(t.nextEp&&n===Number(t.nextEp)&&t.nextRelease){const when=new Date(t.nextRelease).getTime();if(Number.isFinite(when))return when>Date.now();}
+        if(t.nextEp&&n>Number(t.nextEp)&&t.status!=='FINISHED')return true;
         if (date) {
             const today = new Date(); today.setHours(0, 0, 0, 0);
             const d = new Date(date + 'T00:00:00');
@@ -201,6 +204,7 @@ Object.assign(App, {
         const detailsUi = this.detailsUi;
         if (detailsUi.epLoadingFor === t.id) return;
         detailsUi.epLoadingFor = t.id;
+        detailsUi.epError=false;
         try {
             const r = await fetch('https://api.ani.zip/mappings?anilist_id=' + t.anilistId, { signal: AbortSignal.timeout(12000) });
             if (!r.ok) throw new Error('Episode lookup failed');
@@ -275,7 +279,7 @@ Object.assign(App, {
                 status: finalT.status || null
             });
             if (this.detailsUi === detailsUi && full.length) detailsUi.epData = full;
-        } catch (e) { /* AniList metadata can still render without episode details. */ }
+        } catch (e) { detailsUi.epError=true; /* Retain cached metadata and numbered placeholders. */ }
         finally {
             detailsUi.epLoadingFor = null;
             if (this.detailsUi === detailsUi && this.currentScreen === 'screen-details') this.renderDetails();
@@ -303,13 +307,41 @@ Object.assign(App, {
         return data.find(e => e.n === n) || null;
     },
 
-    setEpRange(from) { this.detailsUi.range = from; this.renderDetails(); },
-    toggleEpFilter() { this.detailsUi.filterOpen = !this.detailsUi.filterOpen; this.renderDetails(); },
-    setEpDesign(design) {
-        this.detailsUi.design = design;
-        this.detailsUi.filterOpen = false;
-        Storage.saveEpDesign(design);
-        this.renderDetails();
+    refreshEpisodeSection(){
+        const mount=document.getElementById('mhEpisodeSection'),t=this.titleById(this.currentTitleId);
+        if(!mount||!t)return;
+        const old=mount.querySelector('#mhEpSearch'),focused=old&&document.activeElement===old,start=old?.selectionStart,end=old?.selectionEnd;
+        mount.innerHTML=this.episodesSectionHtml(t);
+        if(focused){const el=mount.querySelector('#mhEpSearch');el?.focus({preventScroll:true});try{el?.setSelectionRange(start,end);}catch(e){}}
+    },
+    setEpRange(from){this.detailsUi.range=from==='all'?'all':Number(from);this.detailsUi.query='';this.refreshEpisodeSection();},
+    toggleEpFilter(){this.detailsUi.filterOpen=!this.detailsUi.filterOpen;this.refreshEpisodeSection();},
+    setEpDesign(design){
+        if(!['minimal','list','details'].includes(design))return;
+        this.detailsUi.design=design;this.detailsUi.filterOpen=false;Storage.saveEpDesign(design);this.refreshEpisodeSection();
+    },
+    setEpQuery(q){this.detailsUi.query=String(q);this.refreshEpisodeSection();},
+    setEpSort(v){if(!['asc','desc','unwatched'].includes(v))return;this.detailsUi.sort=v;this.refreshEpisodeSection();},
+    setEpStatus(v){if(!['all','watched','unwatched','saved','upcoming'].includes(v))return;this.detailsUi.status=v;this.refreshEpisodeSection();},
+    toggleEpSpoilers(){this.detailsUi.spoilerSafe=!this.detailsUi.spoilerSafe;document.getElementById('screen-details')?.classList.toggle('ga-spoiler-safe',this.detailsUi.spoilerSafe);this.refreshEpisodeSection();},
+    retryEpisodeMetadata(){const t=this.titleById(this.currentTitleId);if(t){this.detailsUi.epError=false;this.loadEpisodeData(t);this.refreshEpisodeSection();}},
+    _epRows(t){
+        const ui=this.detailsUi,total=this.episodeTotal(t,ui.epData),watched=new Set(this.getEffectiveWatchedEps(t).map(Number)),saved=new Set(((Storage.getLocalEntry(t.id)||{}).savedEps||[]).map(Number));
+        const byN=new Map((ui.epData||[]).map(e=>[Number(e.n),e]));
+        const rows=Array.from({length:total},(_,i)=>{const n=i+1,ep=byN.get(n)||{};const upcoming=this.isUpcomingEp(t,n,ep);return {n,ep,upcoming,watched:!upcoming&&watched.has(n),saved:saved.has(n),hidden:!!ui.spoilerSafe&&(!watched.has(n)||upcoming)};});
+        return rows;
+    },
+    _epFilterRows(rows){
+        const ui=this.detailsUi,q=String(ui.query||'').trim().toLowerCase(),num=/^(?:ep(?:isode)?\s*#?\s*|#)?(\d+)$/.exec(q);
+        const total=rows.length,ranges=this.episodeRanges(total);
+        if(ui.range==null)ui.range=total>48?1:'all';
+        if(ui.range!=='all'&&!ranges.some(r=>r.from===ui.range))ui.range='all';
+        const range=ranges.find(r=>r.from===ui.range);
+        return rows.filter(r=>{
+            if(!q&&range&&(r.n<range.from||r.n>range.to))return false;
+            if(ui.status==='watched'&&!r.watched||ui.status==='unwatched'&&(r.watched||r.upcoming)||ui.status==='saved'&&!r.saved||ui.status==='upcoming'&&!r.upcoming)return false;
+            return !q||(num?Number(num[1])===r.n:('episode '+r.n+' '+(r.hidden?'':r.ep.title||'')).toLowerCase().includes(q));
+        }).sort((a,b)=>ui.sort==='desc'?b.n-a.n:ui.sort==='unwatched'?Number(a.upcoming)-Number(b.upcoming)||Number(a.watched)-Number(b.watched)||a.n-b.n:a.n-b.n);
     },
     toggleWatchedEp(titleId, n) {
         const t = this.titleById(titleId);
@@ -358,111 +390,28 @@ Object.assign(App, {
         return d;
     },
 
-    episodesSectionHtml(t) {
-        const ui = this.detailsUi;
-        const epData = ui.epData;
-        const lastKnown = (epData || []).reduce((max, episode) => Math.max(max, episode.n || 0), 0);
-        const total = this.episodeTotal(t, epData);
-        if (!total) {
-            return `<div class="section-label">EPISODES</div>
-                <p class="text-secondary">${ui.epLoadingFor ? 'Fetching episode details…' : 'Episode information is unavailable.'}</p>
-                ${ui.epLoadingFor ? '' : '<button class="btn-secondary" onclick="App.openDetails(App.currentTitleId)">Retry episodes</button>'}`;
-        }
-        if (ui.range === null) ui.range = total > 48 ? 1 : 'all';
-        const ranges = this.episodeRanges(total);
-        if (ui.range !== 'all' && !ranges.some(r => r.from === ui.range)) ui.range = 'all';
-        const active = ui.range === 'all' ? { from: 1, to: total } : ranges.find(r => r.from === ui.range);
-        const watchedEps = this.getEffectiveWatchedEps(t).filter(n => n <= total && !this.isUpcomingEp(t, n, this.epDataFor(n)));
-        const savedEps = ((Storage.getLocalEntry(t.id) || {}).savedEps || []);
-        const saveSvg = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>';
-        const pct = total ? Math.max(0, Math.min(100, Math.round(watchedEps.length / total * 100))) : 0;
-        const wave = this.wavePathD();
-        const nums = [];
-        for (let n = active.from; n <= active.to; n++) nums.push(n);
-        const fallbackArt = this._safeImgUrl(t.cover)
-            ? `background-image:url('${this._safeImgUrl(t.cover)}'); background-size:cover; background-position:center 30%`
-            : `background:linear-gradient(150deg, hsl(${t.hue} 55% 32%), hsl(${t.hue + 40} 60% 14%))`;
-        const artFor = (ep) => (ep && this._safeImgUrl(ep.img))
-            ? `background-image:url('${this._safeImgUrl(ep.img)}'); background-size:cover; background-position:center`
-            : fallbackArt;
-
-        /* Episode body per design — BOTH designs use the same
-           View eye as the watched marker (his ask, 2026-10-22). */
-        const eyeSvg = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
-        let body = '';
-        if (ui.design === 'details') {
-            body = `<div class="ep-big-strip">` + nums.map(n => {
-                const ep = this.epDataFor(n);
-                const watched = watchedEps.includes(n);
-                const upcoming = this.isUpcomingEp(t, n, ep);
-                return `<div class="ep-big${upcoming ? ' ep-upcoming' : ''}" ${upcoming ? '' : `onclick="App.playTitle('${this._sid(t.id)}', ${n})"`}>
-                    <div class="ep-big-still" style="${artFor(ep)}">
-                        <div class="ep-big-shade"></div>
-                        <button class="ep-save ${savedEps.includes(n) ? 'on' : ''}" title="${savedEps.includes(n) ? 'Saved — tap to unsave' : 'Save this episode'}" onclick="event.stopPropagation(); App.toggleSavedEp('${this._sid(t.id)}', ${n})">${saveSvg}</button>
-                        ${upcoming ? '' : `<button class="ep-eye ${watched ? 'on' : ''}" title="${watched ? 'Viewed — tap to unmark' : 'Mark as viewed'}" onclick="event.stopPropagation(); App.toggleWatchedEp('${this._sid(t.id)}', ${n})">${eyeSvg}</button>`}
-                        <div class="ep-big-body">
-                            <span class="ep-chip">S1E${n}</span>${upcoming ? `<span class="ep-upcoming-badge">◷ Upcoming${ep && ep.date ? ' · ' + this.formatEpDate(ep.date) : ''}</span>` : ''}
-                            <div class="ep-big-title">${ep && ep.title ? this._escEp(ep.title) : 'Episode ' + n}</div>
-                            ${ep && ep.overview ? `<div class="ep-big-syn">${this._escEp(ep.overview)}</div>` : ''}
-                            <div class="ep-big-foot"><span>${ep && ep.runtime ? ep.runtime + 'm' : (t.duration ? t.duration + 'm' : '')}</span><span>${ep ? this.formatEpDate(ep.date) : ''}</span></div>
-                        </div>
-                    </div>
-                </div>`;
-            }).join('') + `</div>`;
-        } else {
-            body = `<div class="ep-pic-grid">` + nums.map(n => {
-                const ep = this.epDataFor(n);
-                const watched = watchedEps.includes(n);
-                const upcoming = this.isUpcomingEp(t, n, ep);
-                return `<div class="ep-pic${upcoming ? ' ep-upcoming' : ''}" style="${artFor(ep)}" ${upcoming ? '' : `onclick="App.playTitle('${this._sid(t.id)}', ${n})"`}>
-                    <button class="ep-save ${savedEps.includes(n) ? 'on' : ''}" title="${savedEps.includes(n) ? 'Saved — tap to unsave' : 'Save this episode'}" onclick="event.stopPropagation(); App.toggleSavedEp('${this._sid(t.id)}', ${n})">${saveSvg}</button>
-                    ${upcoming ? '' : `<button class="ep-eye ${watched ? 'on' : ''}" title="${watched ? 'Viewed — tap to unmark' : 'Mark as viewed'}" onclick="event.stopPropagation(); App.toggleWatchedEp('${this._sid(t.id)}', ${n})">${eyeSvg}</button>`}
-                    <span class="ep-badge">EP ${n}</span>
-                    ${upcoming ? `<span class="ep-upcoming-badge">◷ Upcoming${ep && ep.date ? ' · ' + this.formatEpDate(ep.date) : ''}</span>` : (ep && ep.date ? `<span class="ep-date-badge">${this.formatEpDate(ep.date)}</span>` : '')}
-                </div>`;
-            }).join('') + `</div>`;
-        }
-
-        /* Filter menu (expands downward, compact original rows —
-           the big stacked cards were reverted 2026-10-22: too big) */
-        const previewEp = (epData && epData[0]) || null;
-        const menuRow = (id, name, previewInner) => `
-            <button class="ep-menu-row ${ui.design === id ? 'on' : ''}" onclick="App.setEpDesign('${this._sid(id)}')">
-                <span class="ep-menu-prev" style="${artFor(previewEp)}">${previewInner}</span>
-                <span class="ep-menu-name">${name}</span>
-                ${ui.design === id ? '<span class="ep-menu-tick">✓</span>' : ''}
-            </button>`;
-        const sheet = ui.filterOpen ? `
-            <div class="ep-menu">
-                <div class="ep-menu-title">EPISODE DESIGN</div>
-                ${menuRow('minimal', 'Minimal', '<span class="ep-menu-epb">EP 1</span>')}
-                ${menuRow('details', 'Detailed', '<span class="ep-menu-ttl">Title…</span>')}
-            </div>` : '';
-
-        return `
-            <div class="wp-card">
-                <div class="wp-top"><span class="wp-lbl">Watching Progress</span><span class="wp-cnt">${watchedEps.length} / ${total}</span><button class="btn-mini" onclick="App.openTrackingEditor('${this._sid(t.id)}')">⚙ Tracking</button></div>
-                <svg class="wp-wave" viewBox="0 0 600 14" preserveAspectRatio="none" aria-hidden="true">
-                    <path d="${wave}" fill="none" stroke="var(--focus-bg)" stroke-width="5" stroke-linecap="round"/>
-                    <path d="${wave}" pathLength="100" stroke-dasharray="${pct} 100" fill="none" stroke="var(--accent)" stroke-width="5" stroke-linecap="round"/>
-                </svg>
-            </div>
-            <div class="section-label">EPISODES</div>
-            <div class="ep-barwrap">
-                <div class="ep-fixed">
-                    <button class="ep-filter-btn ${ui.filterOpen ? 'open' : ''}" onclick="App.toggleEpFilter()">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2" fill="currentColor" stroke="none"/><circle cx="10" cy="17" r="2.2" fill="currentColor" stroke="none"/></svg>
-                        Filter
-                    </button>
-                    <button class="ep-pill ${ui.range === 'all' ? 'on' : ''}" onclick="App.setEpRange('all')">All<span class="ep-pill-n">${total}</span></button>
-                </div>
-                <div class="ep-scroll">
-                    ${ranges.map(r => `<button class="ep-pill ${ui.range === r.from ? 'on' : ''}" onclick="App.setEpRange(${r.from})">${r.label}<span class="ep-pill-n">${r.count}</span></button>`).join('')}
-                </div>
-            </div>
-            ${sheet}
-            ${body}
-            ${ui.epLoadingFor ? '<p class="text-secondary" style="margin-top:14px">Fetching episode details…</p>' : ''}`;
+    _mhEpisodeProgress(t,rows){
+        const total=rows.length,watched=rows.filter(e=>e.watched).length,aired=rows.filter(e=>!e.upcoming).length,next=rows.find(e=>!e.watched&&!e.upcoming),announced=t.type==='Movie'?1:Math.max(0,Number(t.eps)||0);
+        const denom=announced?Math.max(announced,total):t.status==='FINISHED'&&total?total:0,pct=denom?Math.min(100,Math.round(watched/denom*100)):null;
+        return `<section class="mh-d-progress"><div class="mh-d-progress-head"><div><h2>Watching progress</h2><strong>${watched}<small> / ${denom||'?'}</small></strong><p>${denom?'Episodes watched':'Total not announced'}</p></div>${pct!==null?`<svg class="mh-d-ring" viewBox="0 0 76 76" aria-label="${pct}% watched" role="img"><circle cx="38" cy="38" r="30" fill="none" stroke="var(--border-subtle)" stroke-width="6"/><circle cx="38" cy="38" r="30" fill="none" stroke="var(--accent)" stroke-width="6" pathLength="100" stroke-dasharray="${pct} 100" stroke-linecap="round" transform="rotate(-90 38 38)"/><text x="38" y="42" text-anchor="middle" fill="currentColor" font-size="13" font-weight="600">${pct}%</text></svg>`:''}</div>${pct!==null?`<div class="mh-d-progress-track" role="progressbar" aria-label="Episodes watched" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%"></span></div>`:''}<div class="mh-d-progress-foot"><span>${next?'Next unwatched · Episode '+next.n:aired?'All known aired episodes watched':'No aired episodes recorded'}</span><button class="mh-d-text-action" onclick="App.openTrackingEditor('${this._sid(t.id)}')">Edit progress</button></div></section>`;
+    },
+    episodesSectionHtml(t){
+        const ui=this.detailsUi,rows=this._epRows(t),total=rows.length,shown=this._epFilterRows(rows),next=rows.find(e=>!e.watched&&!e.upcoming),mode=['minimal','list','details'].includes(ui.design)?ui.design:'minimal';
+        const svg=(path)=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+path+'</svg>';
+        const icons={minimal:svg('<rect x="3" y="4" width="8" height="7" rx="1"/><rect x="13" y="4" width="8" height="7" rx="1"/><rect x="3" y="13" width="8" height="7" rx="1"/><rect x="13" y="13" width="8" height="7" rx="1"/>'),list:svg('<path d="M4 6h3m4 0h9M4 12h3m4 0h9M4 18h3m4 0h9"/>'),details:svg('<rect x="3" y="3" width="18" height="11" rx="2"/><path d="M4 18h16M4 21h11"/>'),save:svg('<path d="M6 4h12v16l-6-4-6 4z"/>'),eye:svg('<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>'),check:svg('<path d="m5 12 4 4L19 6"/>'),hide:svg('<path d="m3 3 18 18M10 5h2c6 0 10 7 10 7a18 18 0 0 1-3 4M6 6c-3 2-4 6-4 6s4 7 10 7l3-.5"/>'),search:svg('<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>')};
+        const options=(items,value)=>items.map(([v,l])=>'<option value="'+v+'" '+(String(v)===String(value)?'selected':'')+'>'+this.esc(l)+'</option>').join('');
+        const card=r=>{
+            const e=r.ep,n=r.n,id=this._sid(t.id),img=r.hidden?'':this._safeImgUrl(e.img),fallback=r.hidden?'':this._safeImgUrl(t.cover||t.poster),title=r.hidden?'':String(e.title||''),name=t.type==='Movie'?'Movie':'Episode '+n;
+            const date=e.date?this.formatEpDate(e.date):'',meta=[date,e.runtime?e.runtime+' min':t.duration?t.duration+' min':'',r.upcoming?'Upcoming':r.watched?'Watched':'Unwatched'].filter(Boolean).join(' · ');
+            const thumb=img||fallback;
+            return `<article class="mh-ep-card ${r.watched?'is-watched':''} ${r.upcoming?'is-upcoming':''}" data-ep="${n}"><div class="mh-ep-art">${thumb?`<img src="${this.esc(thumb)}" alt="" loading="lazy" decoding="async">`:`<div class="mh-ep-placeholder">${r.hidden?icons.hide:icons.details}</div>`}<button class="mh-ep-art-action mh-ep-bookmark ${r.saved?'on':''}" aria-label="${r.saved?'Unsave':'Save'} episode ${n}" aria-pressed="${r.saved}" onclick="App.toggleSavedEp('${id}',${n})">${icons.save}</button>${r.upcoming?'':`<button class="mh-ep-art-action mh-ep-watched ${r.watched?'on':''}" aria-label="${r.watched?'Unmark':'Mark watched'} episode ${n}" aria-pressed="${r.watched}" onclick="App.toggleWatchedEp('${id}',${n})">${r.watched?icons.check:icons.eye}</button>`}${!r.upcoming?`<button class="mh-ep-art-open" aria-label="${this.esc(name)}" onclick="App.playTitle('${id}',${n})"></button>`:''}${next?.n===n&&t.type!=='Movie'?'<span class="mh-ep-next">Up next</span>':r.upcoming?'<span class="mh-ep-next mh-ep-future">Upcoming</span>':''}</div><div class="mh-ep-info"><button class="mh-ep-title" ${r.upcoming?'disabled':`onclick="App.playTitle('${id}',${n})"`}>${name}</button>${title&&title!==name?`<div class="mh-ep-name">${this.esc(title)}</div>`:''}<div class="mh-ep-meta">${this.esc(meta)}</div>${mode==='details'?'<p class="mh-ep-summary">'+this.esc(r.hidden?'Synopsis hidden':e.overview||'No episode synopsis available.')+'</p>':''}</div></article>`;
+        };
+        const ranges=this.episodeRanges(total);
+        return `<div class="mh-ep-header"><div><h2>${t.type==='Movie'?'Movie':'Episodes'}</h2><p>${total?total+' known · '+rows.filter(r=>r.watched).length+' watched':'Episode count unavailable'}</p></div><div class="mh-ep-modes">${[['minimal','Grid'],['list','List'],['details','Detailed']].map(([v,l])=>`<button class="mh-d-icon ${mode===v?'on':''}" aria-label="${l} view" aria-pressed="${mode===v}" onclick="App.setEpDesign('${v}')">${icons[v]}</button>`).join('')}</div></div>
+        ${total?`<div class="mh-ep-search">${icons.search}<input id="mhEpSearch" type="text" inputmode="search" aria-label="Search episodes" placeholder="Search or jump to episode" value="${this.esc(ui.query||'')}" oninput="if(!event.isComposing)App.setEpQuery(this.value)" oncompositionend="App.setEpQuery(this.value)">${ui.query?'<button aria-label="Clear episode search" onclick="App.setEpQuery(\'\')">×</button>':''}</div>
+        <div class="mh-ep-tools"><select aria-label="Episode status" onchange="App.setEpStatus(this.value)">${options([['all','All episodes'],['watched','Watched'],['unwatched','Unwatched'],['saved','Saved'],['upcoming','Upcoming']],ui.status||'all')}</select><select aria-label="Sort episodes" onchange="App.setEpSort(this.value)">${options([['asc','1 → Last'],['desc','Last → 1'],['unwatched','Unwatched first']],ui.sort||'asc')}</select><button class="mh-d-icon ${ui.spoilerSafe?'on':''}" aria-label="Spoiler protection" aria-pressed="${!!ui.spoilerSafe}" title="Spoiler protection" onclick="App.toggleEpSpoilers()">${ui.spoilerSafe?icons.hide:icons.eye}</button></div>
+        ${ranges.length>1?`<div class="mh-ep-range"><label>Episode range <select onchange="App.setEpRange(this.value)">${options([['all','All'],...ranges.map(r=>[r.from,r.label])],ui.range)}</select></label>${ui.query?'<small>Searching all ranges</small>':''}</div>`:''}<p class="mh-ep-count">${shown.length} episode${shown.length===1?'':'s'} · ${ui.spoilerSafe?'Spoilers hidden':'Spoilers visible'}</p><div class="mh-ep-cards mh-ep-${mode}">${shown.map(card).join('')}</div>${shown.length?'':'<div class="mh-d-empty">No matching episodes</div>'}`:'<div class="mh-d-empty">'+(ui.epLoadingFor?'Loading episode metadata…':'Episode information is unavailable.')+'</div>'}
+        ${ui.epLoadingFor?'<p class="mh-ep-count" role="status">Fetching episode metadata…</p>':ui.epError?'<p class="mh-ep-count">Episode metadata could not be refreshed. <button class="mh-d-text-action" onclick="App.retryEpisodeMetadata()">Retry</button></p>':''}`;
     },
 
     /* Meta snapshot stored alongside Local/watched entries so
@@ -481,7 +430,7 @@ Object.assign(App, {
         const box = document.getElementById('screen-details');
         if (!box || !this.currentTitleId) return;
         const t = this.titleById(this.currentTitleId);
-        if (t.isPlaceholder) {
+        if (!t || t.isPlaceholder) {
             const loading = this.detailsUi.titleLoading || this.detailsUi.epLoadingFor;
             box.innerHTML = `<div class="screen-pad">
                 <button class="btn-secondary" onclick="App.goBack()">Back</button>
@@ -490,9 +439,6 @@ Object.assign(App, {
             </div>`;
             return;
         }
-        const detailsCover = this._safeImgUrl(t.cover)
-            ? `background-image:url('${this._safeImgUrl(t.cover)}'); background-size:cover; background-position:center 22%`
-            : `background:linear-gradient(160deg, hsl(${t.hue} 62% 36%), hsl(${t.hue + 50} 70% 13%) 75%)`;
         const statusLabel = t.status ? String(t.status).replace(/_/g, ' ') : '';
         const watchedEps = this.getEffectiveWatchedEps(t);
         /* Same fallback as the episodes section and the mark button
@@ -513,115 +459,17 @@ Object.assign(App, {
         const allWatchedLocal = airedEps.length > 0 && airedEps.every(n => localWatchedEps.includes(n));
         const libEntry = Storage.getLocalEntry(t.id);
         const libStatuses = ['Watching', 'Completed', 'Plan to Watch', 'On Hold', 'Dropped', 'Rewatching'];
-        const lower = t.type === 'Movie' ? this.movieSectionHtml(t) : this.episodesSectionHtml(t);
-        box.innerHTML = `
-            <div class="details-hero" style="${detailsCover}">
-                <button class="back-btn" onclick="App.goBack()">←</button>
-                <div class="hero-content">
-                    <div class="hero-chips">
-                        <span class="hchip">★ ${t.score}</span>
-                        <span class="hchip">${t.type}</span>
-                        ${statusLabel ? `<span class="hchip">${statusLabel}</span>` : ''}
-                        <span class="hchip">${t.year}</span>
-                        ${t.studio ? `<span class="hchip">${this._escEp(t.studio)}</span>` : ''}
-                    </div>
-                    <div class="hero-title">${this.esc(t.title)}</div>
-                    ${(t.titleRomaji && t.titleRomaji !== t.title) ? `<div class="hero-title-sub">${this._escEp(t.titleRomaji)}</div>` : ''}
-                    ${(t.genres && t.genres.length) ? `<div class="hero-genres">${t.genres.map(g => `<button class="gpill" data-genre="${this.esc(g)}" onclick="App.searchGenre(this.dataset.genre)">${this.esc(g)}</button>`).join('')}</div>` : ''}
-                    <div class="hero-synopsis justified">${this.esc(t.synopsis)}</div>
-                    <div class="hero-actions">
-                        ${nextUpcoming ? `<button class="btn-play" disabled>◷ Ep ${nextUpcoming} upcoming${t.nextRelease ? ' · ' + this.formatEpDate(String(t.nextRelease).slice(0, 10)) : ''}</button>` : `<button class="btn-play" onclick="App.playTitle('${this._sid(t.id)}', ${nextEp})">${t.type === 'Movie' ? '▶ Play Movie' : '▶ Play Ep ' + nextEp}</button>`}
-                        <div class="lib-wrap">
-                            <button class="btn-ghost" onclick="App.toggleLibMenu(event)">${libEntry && libEntry.status ? '✓ ' + libEntry.status : 'Add to Library'} ▾</button>
-                            <div class="lib-menu hidden" id="libMenu">
-                                ${libStatuses.map(s => `<button class="lib-menu-row ${libEntry && libEntry.status === s ? 'active' : ''}" onclick="App.setLibraryStatus('${s}')">${s}</button>`).join('')}
-                                ${libEntry && libEntry.status ? '<button class="lib-menu-row danger" onclick="App.setLibraryStatus(null)">Remove from Library</button>' : ''}
-                            </div>
-                        </div>
-                        <button class="btn-ghost" onclick="App.markAllWatched()">${t.type === 'Movie' ? (localWatchedEps.includes(1) ? '✓ Watched' : 'Mark Watched') : (allWatchedLocal ? '✓ All Watched' : 'Mark All Watched')}</button>
-                        ${t.trailerId ? `<button class="btn-ghost" onclick="App.openTrailer()">🎬 Trailer</button>` : ''}
-                    </div>
-                </div>
-            </div>
-            <div class="screen-pad">
-                <button class="btn-secondary" onclick="App.collectionPicker(true)">Manage collections for this title</button>
-            ${lower}
-            </div>`;
-        // Mobile inside layout v2 (2026-10-27): clean banner on top,
-        // everything below it on dark. Desktop keeps everything
-        // inside the hero, untouched.
-        if (window.matchMedia('(max-width: 640px)').matches) {
-            const hero = box.querySelector('.details-hero');
-            const content = hero && hero.querySelector('.hero-content');
-            const chips = content && content.querySelector('.hero-chips');
-            const dTitle = content && content.querySelector('.hero-title');
-            const sub = content && content.querySelector('.hero-title-sub');
-            const genres = content && content.querySelector('.hero-genres');
-            const syn = content && content.querySelector('.hero-synopsis');
-            const acts = content && content.querySelector('.hero-actions');
-            const play = acts && acts.querySelector('.btn-play');
-            const mark = acts && acts.querySelector('button[onclick="App.markAllWatched()"]');
-            const trailer = acts && acts.querySelector('button[onclick="App.openTrailer()"]');
-            const libWrap = acts && acts.querySelector('.lib-wrap');
-            if (hero && content && chips && dTitle && syn && acts) {
-                const below = document.createElement('div');
-                below.className = 'details-below';
-                const divider = document.createElement('div');
-                divider.className = 'details-divider';
-                const aboutH = document.createElement('div');
-                aboutH.className = 'details-about-h';
-                aboutH.textContent = 'About this anime';
-                below.append(chips, dTitle);
-                if (sub) below.append(sub);
-                if (genres) below.append(genres);
-                below.append(divider, aboutH, syn);
-                if (t.type !== 'Movie') {
-                    const nextLine = document.createElement('div');
-                    nextLine.className = 'details-next-ep';
-                    nextLine.textContent = '◷ Episode ' + nextEp + ' · ' + (watchedEps.length ? 'Continue watching' : 'Start watching');
-                    below.append(nextLine);
-                }
-                if (play) below.append(play);
-                const row = document.createElement('div');
-                row.className = 'details-btn-row';
-                if (libWrap) {
-                    // Icon-only library button: the picked status's logo,
-                    // or a bookmark when the title is not in the library.
-                    // Tapping it still opens the status menu, as before.
-                    const libBtn = libWrap.querySelector('button');
-                    const libStatus = libEntry && libEntry.status;
-                    const bookmarkSVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg>';
-                    if (libBtn) libBtn.innerHTML = libStatus ? this.statusIconSVG(libStatus) : bookmarkSVG;
-                    row.append(libWrap);
-                }
-                if (mark) {
-                    // Icon-only tick: green while all watched, grey else.
-                    mark.textContent = '✓';
-                    mark.classList.toggle('is-watched', allWatchedLocal);
-                    mark.title = allWatchedLocal ? 'All watched — tap to unwatch' : 'Mark watched';
-                    row.append(mark);
-                }
-                if (trailer) { trailer.textContent = '🎬'; row.append(trailer); }
-                below.append(row);
-                hero.after(below);
-                // Only the back button stays in the hero: clean banner.
-                content.remove();
-                // Full banner, never cut: swap the cropped background for
-                // a real image fitted to mobile width. Gradient fallback
-                // (no cover URL) keeps the old strip.
-                const bg = hero.style.backgroundImage || '';
-                const m = bg.match(/url\(['"]?(.*?)['"]?\)/);
-                if (m && m[1]) {
-                    const bannerImg = document.createElement('img');
-                    bannerImg.className = 'details-banner-img';
-                    bannerImg.src = m[1];
-                    bannerImg.alt = '';
-                    hero.style.backgroundImage = 'none';
-                    hero.classList.add('has-banner-img');
-                    hero.appendChild(bannerImg);
-                }
-            }
-        }
+        const oldSearch=box.querySelector?.('#mhEpSearch'),searchFocused=oldSearch&&document.activeElement===oldSearch,searchStart=oldSearch?.selectionStart,searchEnd=oldSearch?.selectionEnd;
+        const rows=this._epRows(t),progress=this._mhEpisodeProgress(t,rows),id=this._sid(t.id),cover=this._safeImgUrl(t.cover),poster=this._safeImgUrl(t.poster);
+        box.innerHTML=`
+        <div class="mh-d-banner">${cover?`<img src="${this.esc(cover)}" alt="" decoding="async">`:poster?`<img src="${this.esc(poster)}" alt="" class="mh-d-fallback-banner">`:''}<button class="mh-d-icon mh-d-back" aria-label="Go back" onclick="App.goBack()">←</button></div>
+        <div class="screen-pad mh-d-pad"><div class="mh-d-layout"><aside class="mh-d-overview"><div class="mh-d-title-row">${poster?`<img class="mh-d-poster" src="${this.esc(poster)}" alt="">`:''}<div class="mh-d-title-copy"><h1>${this.esc(t.title)}</h1>${t.titleRomaji&&t.titleRomaji!==t.title?`<p>${this.esc(t.titleRomaji)}</p>`:''}<div class="hero-chips"><span class="hchip">★ ${this.esc(t.score||'—')}</span><span class="hchip">${this.esc(t.type||'')}</span>${t.year?`<span class="hchip">${this.esc(t.year)}</span>`:''}${statusLabel?`<span class="hchip">${this.esc(statusLabel)}</span>`:''}</div></div></div>
+        ${t.genres?.length?`<div class="hero-genres">${t.genres.map(g=>`<button class="gpill" data-genre="${this.esc(g)}" onclick="App.searchGenre(this.dataset.genre)">${this.esc(g)}</button>`).join('')}</div>`:''}
+        ${t.synopsis?`<p class="mh-d-synopsis">${this.esc(t.synopsis)}</p>`:''}${t.studio?`<p class="mh-d-studio">Studio · ${this.esc(t.studio)}</p>`:''}
+        <div class="mh-d-primary-actions">${!total?'<button class="btn-play" disabled>Episode information unavailable</button>':nextUpcoming?`<button class="btn-play" disabled>Episode ${nextUpcoming} upcoming</button>`:`<button class="btn-play" onclick="App.playTitle('${id}',${nextEp})">${t.type==='Movie'?'▶ Play Movie':'▶ Episode '+nextEp}</button>`}<div class="lib-wrap"><button class="btn-ghost" onclick="App.toggleLibMenu(event)">${libEntry?.status?'✓ '+this.esc(libEntry.status):'Add to Library'} ▾</button><div class="lib-menu hidden" id="libMenu">${libStatuses.map(s=>`<button class="lib-menu-row ${libEntry?.status===s?'active':''}" onclick="App.setLibraryStatus('${s}')">${s}</button>`).join('')}${libEntry?.status?'<button class="lib-menu-row danger" onclick="App.setLibraryStatus(null)">Remove from Library</button>':''}</div></div></div>
+        <div class="mh-d-tools">${t.trailerId?'<button onclick="App.openTrailer()">Trailer</button>':''}<button onclick="App.collectionPicker(true)">Collections</button><button onclick="App.openTrackingEditor('\''+id+'\')">Tracking</button><button onclick="App.markAllWatched()">${t.type==='Movie'?(allWatchedLocal?'Unmark watched':'Mark watched'):(allWatchedLocal?'Unmark all':'Mark all watched')}</button></div>
+        ${progress}</aside><section id="mhEpisodeSection" class="mh-d-episodes">${this.episodesSectionHtml(t)}</section></div></div>`;
+        if(searchFocused){const el=box.querySelector('#mhEpSearch');el?.focus({preventScroll:true});try{el?.setSelectionRange(searchStart,searchEnd);}catch(e){}}
     },
 
     toggleLibMenu(ev) {

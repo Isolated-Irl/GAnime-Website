@@ -696,10 +696,7 @@ const GAnimePlus = {
             const t = App.titleById(App.currentTitleId);
             if (!t || t.isPlaceholder) return;
 
-            this.updateDynamicBg(t.poster || t.cover, t.hue);
-
-            // Inject Spoiler-Safe mode class
-            box.classList.toggle('ga-spoiler-safe', !!Storage.getSettings().spoilerSafe && !this._spoilerReveal);
+            box.classList.toggle('ga-spoiler-safe', !!App.detailsUi.spoilerSafe);
 
             // Next Airing Countdown badge
             const chips = box.querySelector('.hero-chips');
@@ -713,61 +710,6 @@ const GAnimePlus = {
                     chip.textContent = `◷ Ep ${t.nextEp || '?'} in ${days > 0 ? days + 'd ' : ''}${hrs}h`;
                     chips.appendChild(chip);
                 }
-            }
-
-            // Inject Episode Navigator bar above episodes if episode bar exists
-            const epWrap = box.querySelector('.ep-barwrap');
-            if (epWrap && !box.querySelector('.ga-ep-nav')) {
-                const nav = document.createElement('div');
-                nav.className = 'ga-ep-nav';
-                nav.innerHTML = `
-                    <input type="search" class="app-input ga-ep-search" placeholder="Search or jump to episode #…" value="${UI.esc(this._epQuery)}" aria-label="Search episodes">
-                    <select class="setting-select ga-ep-sort" aria-label="Sort episodes">
-                        <option value="asc" ${this._epSort === 'asc' ? 'selected' : ''}>1 → Last</option>
-                        <option value="desc" ${this._epSort === 'desc' ? 'selected' : ''}>Last → 1</option>
-                        <option value="unwatched" ${this._epSort === 'unwatched' ? 'selected' : ''}>Unwatched first</option>
-                    </select>
-                    <button type="button" class="ftab ga-spoiler-btn" title="Toggle spoiler blur">${Storage.getSettings().spoilerSafe && !this._spoilerReveal ? '👁 Show spoilers' : '🙈 Spoilers'}</button>`;
-                epWrap.after(nav);
-                const applyEpFilter = () => {
-                    const q = this._epQuery.trim().toLowerCase();
-                    const container = box.querySelector('.ep-big-strip, .ep-pic-grid');
-                    if (!container) return;
-                    const items = Array.from(container.children);
-                    items.forEach(el => {
-                        const txt = el.textContent.toLowerCase();
-                        el.style.display = (!q || txt.includes(q)) ? '' : 'none';
-                    });
-                    const getNum = (el) => {
-                        const m = /(?:EP|S1E)\s*(\d+)/i.exec(el.textContent);
-                        return m ? Number(m[1]) : 0;
-                    };
-                    if (this._epSort === 'desc') items.sort((a, b) => getNum(b) - getNum(a));
-                    else if (this._epSort === 'unwatched') {
-                        items.sort((a, b) => {
-                            const aw = a.querySelector('.ep-eye.on') ? 1 : 0;
-                            const bw = b.querySelector('.ep-eye.on') ? 1 : 0;
-                            return aw - bw || getNum(a) - getNum(b);
-                        });
-                    } else {
-                        items.sort((a, b) => getNum(a) - getNum(b));
-                    }
-                    items.forEach(el => container.appendChild(el));
-                };
-                nav.querySelector('.ga-ep-search').addEventListener('input', (e) => {
-                    this._epQuery = e.target.value;
-                    applyEpFilter();
-                });
-                nav.querySelector('.ga-ep-sort').addEventListener('change', (e) => {
-                    this._epSort = e.target.value;
-                    applyEpFilter();
-                });
-                nav.querySelector('.ga-spoiler-btn').addEventListener('click', () => {
-                    this._spoilerReveal = !this._spoilerReveal;
-                    box.classList.toggle('ga-spoiler-safe', !!Storage.getSettings().spoilerSafe && !this._spoilerReveal);
-                    nav.querySelector('.ga-spoiler-btn').textContent = (Storage.getSettings().spoilerSafe && !this._spoilerReveal) ? '👁 Show spoilers' : '🙈 Spoilers';
-                });
-                applyEpFilter();
             }
 
             // Inject Quick Rate + AniList Extras container
