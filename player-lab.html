@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="dark"><title>GAnime · Player Lab</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101014;color:#f4f2f8;font:15px system-ui,sans-serif}main{max-width:960px;margin:auto;padding:20px clamp(14px,3vw,28px) 30px}header{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header h1{font-size:24px;flex:1;margin:0}a,button{font:inherit;color:inherit}button,a.back{display:inline-flex;align-items:center;justify-content:center;min-height:44px;background:#202027;border:1px solid #ffffff25;border-radius:999px;padding:8px 15px;text-decoration:none;cursor:pointer}button[aria-pressed=true]{background:#e9e5fa;color:#181322;border-color:transparent}button:focus-visible,a:focus-visible{outline:2px solid #bfb0ff;outline-offset:3px}p{color:#b9b7c4;line-height:1.5}h2{font-size:15px;margin:18px 0 8px}.choices{display:flex;gap:8px;flex-wrap:wrap}.stage{margin-top:18px;background:#000;border-radius:16px;overflow:hidden;border:1px solid #ffffff25;aspect-ratio:16/9}video-player,video-compat-skin,video{display:block;width:100%;height:100%}video{object-fit:contain;background:#000}.status{padding:12px 0;font-size:13px;color:#c8c4d2;overflow-wrap:anywhere}.note{font-size:13px}.hidden,[hidden]{display:none!important}
+</style></head>
+<body><main><header><a class="back" href="./" id="back">← GAnime</a><h1>Player Lab</h1></header><p id="notice">Preview-only comparison · Big Buck Bunny © Blender Foundation, CC BY 3.0.</p>
+<div id="lab" hidden>
+<h2>Player</h2><div class="choices" role="group" aria-label="Player"><button type="button" data-engine="videojs" aria-pressed="true">Video.js 10</button><button type="button" data-engine="native" aria-pressed="false">Native HTML5</button></div>
+<h2>Sample</h2><div class="choices" role="group" aria-label="Sample"><button type="button" data-sample="trailer" aria-pressed="true">Trailer</button><button type="button" data-sample="movie" aria-pressed="false">Full short film</button></div>
+<div id="stage" class="stage"></div><div id="status" class="status" role="status">Preparing player…</div><p class="note">Tap play to begin. Switching player or sample resets playback. Movi remains available from the original Player Lab Sources screen. No library or tracker data is used here.</p>
+</div></main>
+<script>
+(function(){
+'use strict';
+if(location.hostname!=='test-material.ganime.pages.dev'){document.getElementById('notice').textContent='This experiment is available only on the test-material preview.';return;}
+const lab=document.getElementById('lab'),stage=document.getElementById('stage'),status=document.getElementById('status');
+lab.hidden=false;
+const samples=Object.freeze({trailer:'https://media.w3.org/2010/05/bunny/trailer.mp4',movie:'https://media.w3.org/2010/05/bunny/movie.mp4'});
+let engine='videojs',sample='trailer',generation=0,current=null,modulePromise=null;
+function loadVideoJs(){
+ if(modulePromise)return modulePromise;
+ modulePromise=new Promise((resolve,reject)=>{
+  const tag=document.createElement('script');tag.type='module';tag.src='https://cdn.jsdelivr.net/npm/@videojs/cdn@10.10.0/video-compat.js';
+  const timeout=setTimeout(()=>reject(new Error('Player module timed out')),12000);
+  tag.onload=()=>{clearTimeout(timeout);if(customElements.get('video-player')&&customElements.get('video-compat-skin'))resolve();else reject(new Error('Player elements not registered'));};
+  tag.onerror=()=>{clearTimeout(timeout);reject(new Error('Player module could not load'));};document.head.appendChild(tag);
+ }).catch(err=>{modulePromise=null;throw err;});return modulePromise;
+}
+function release(){if(current){const old=current;current=null;old.pause();old.removeAttribute('src');old.load();}stage.replaceChildren();}
+function mark(){document.querySelectorAll('[data-engine]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.engine===engine)));document.querySelectorAll('[data-sample]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.sample===sample)));}
+async function render(){
+ const token=++generation;release();mark();status.textContent=engine==='videojs'?'Loading Video.js 10…':'Loading native player…';
+ if(engine==='videojs'){try{await loadVideoJs();}catch(err){if(token===generation)status.textContent=err.message+' — select Native HTML5 to compare.';return;}}
+ if(token!==generation)return;
+ const media=document.createElement('video');media.playsInline=true;media.preload='metadata';media.controls=engine==='native';media.poster='https://media.w3.org/2010/05/bunny/poster.png';current=media;
+ const label=engine==='videojs'?'Video.js 10.10.0':'Native HTML5';
+ const note=t=>{if(token===generation)status.textContent=label+' · '+t;};
+ media.addEventListener('loadedmetadata',()=>note(media.videoWidth+' × '+media.videoHeight+' · Ready'));
+ media.addEventListener('playing',()=>note('Playing'));
+ media.addEventListener('waiting',()=>note('Buffering'));
+ media.addEventListener('pause',()=>{if(!media.ended)note('Paused');});
+ media.addEventListener('ended',()=>note('Ended'));
+ media.addEventListener('error',()=>note('Media error '+(media.error?.code||'unknown')));
+ if(engine==='videojs'){const player=document.createElement('video-player'),skin=document.createElement('video-compat-skin');player.setAttribute('content-title','Big Buck Bunny');skin.style.setProperty('--media-controls-before-start','visible');skin.appendChild(media);player.appendChild(skin);stage.appendChild(player);}else stage.appendChild(media);
+ media.src=samples[sample];note('Tap play to test');
+}
+document.querySelectorAll('[data-engine]').forEach(b=>b.addEventListener('click',()=>{if(b.dataset.engine!==engine){engine=b.dataset.engine;render();}}));
+document.querySelectorAll('[data-sample]').forEach(b=>b.addEventListener('click',()=>{if(b.dataset.sample!==sample){sample=b.dataset.sample;render();}}));
+window.addEventListener('pagehide',()=>{generation++;release();});window.addEventListener('pageshow',e=>{if(e.persisted)render();});
+document.getElementById('back').addEventListener('click',e=>{if(document.referrer&&new URL(document.referrer).origin===location.origin&&history.length>1){e.preventDefault();history.back();}});
+render();
+})();
+</script></body></html>
