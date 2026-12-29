@@ -1192,3 +1192,108 @@ body:has(#screen-streams.active-screen) :is(#topBar,#floatingNav){display:none!i
  #screen-streams #streamList .stream-card.compact-row .sc-play-btn{grid-area:play;justify-self:end;align-self:center;margin-top:8px;min-height:36px;padding:7px 12px;font-size:12px;letter-spacing:normal}
  #screen-streams .mh-source-filter-body{max-height:min(80dvh,620px);padding:16px;gap:10px}
 }
+
+/* Stage 1.5 — approved static UI polish. Existing data and playback handlers unchanged. */
+:root{--mh-touch:44px;--mh-copy:14px;--mh-caption:12px;--mh-control-gap:8px}
+:is(#screen-home,#screen-seeall,#screen-search,#screen-library) .poster-title{font-size:var(--mh-copy);line-height:1.4}
+:is(#screen-home,#screen-seeall,#screen-search,#screen-library) .poster-meta{font-size:var(--mh-caption);line-height:1.45}
+#screen-home .viewall-link{min-height:var(--mh-touch)}
+#homeHero .mh-hero .gpill{font-size:12px}
+#homeHero .mh-hero .hero-synopsis{line-height:1.5}
+#screen-search .mh-sort-trigger,#screen-search .view-toggle,#screen-search .fopt{min-height:var(--mh-touch)}
+#screen-search .view-toggle{width:var(--mh-touch)}
+#screen-search .results-toolbar .section-label{font-size:13px}
+#screen-search #mhSearchSortMenu button{min-height:var(--mh-touch)}
+#screen-search .search-wrap:focus-within,#screen-library .mh-lib-search:focus-within,#screen-details .mh-ep-search:focus-within,#screen-profile .mh-settings-search:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+#screen-details .mh-d-overview{gap:16px}
+#screen-details .mh-d-title-row{order:0}
+#screen-details .mh-d-overview>.hero-genres{order:1}
+#screen-details .mh-d-primary-actions{order:2}
+#screen-details .mh-d-tools{order:3;align-items:center;gap:8px}
+#screen-details .mh-d-description{order:4;min-width:0}
+#screen-details .mh-d-studio{order:5;font-size:13px}
+#screen-details .mh-d-progress{order:6;gap:10px;padding:16px}
+#screen-details .mh-d-progress-head strong{font-size:24px}
+#screen-details .mh-d-progress-head h2{font-size:15px}
+#screen-details .mh-d-progress-foot{font-size:12px}
+#screen-details .mh-d-description:has(.mh-d-readmore):not(.expanded) .mh-d-synopsis{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+#screen-details .mh-d-text-action{min-height:var(--mh-touch)}
+#screen-details .mh-d-icon,#screen-details .lib-menu-row{min-height:var(--mh-touch)}
+#screen-details .mh-d-icon{width:var(--mh-touch);height:var(--mh-touch)}
+#screen-details .mh-d-tools button{min-height:var(--mh-touch);font-size:13px}
+#screen-details .mh-d-more,#screen-library .mh-lib-more{position:relative;flex:none}
+#screen-details .mh-d-more>summary,#screen-library .mh-lib-more>summary{list-style:none;display:grid;place-items:center;cursor:pointer;min-width:44px;min-height:44px;border-radius:50%;border:1px solid var(--border-subtle);background:var(--bg-elevated);color:var(--text-primary);font-size:23px;line-height:1}
+#screen-details .mh-d-more>summary::-webkit-details-marker,#screen-library .mh-lib-more>summary::-webkit-details-marker{display:none}
+#screen-details .mh-d-action-menu{position:absolute;right:0;top:calc(100% + 8px);z-index:48;min-width:190px;max-width:calc(100vw - 32px);background:var(--bg-elevated);border:1px solid var(--border-subtle);padding:6px;border-radius:16px}
+#screen-details .mh-d-action-menu button{display:block;width:100%;border:0;border-radius:10px;text-align:left;white-space:normal;padding:10px}
+#screen-details .mh-d-title-copy p,#screen-details .mh-d-synopsis{font-size:14px}
+#screen-details .hchip,#screen-details .gpill{font-size:12px}
+#screen-details .mh-ep-tools select,#screen-details .mh-ep-range select{min-height:44px;font-size:13px}
+#screen-details .mh-ep-meta{font-size:12px}
+#screen-details .mh-ep-name{font-size:13px}
+#screen-details .mh-ep-next{font-size:11px}
+#screen-details .mh-ep-art-action{width:40px;height:40px;top:4px}
+#screen-details .mh-ep-art-action::after{content:"";position:absolute;inset:-2px}
+#screen-details .mh-ep-art-action svg{width:18px;height:18px}
+#screen-library .mh-lib-heading{margin-bottom:16px}
+#screen-library .mh-lib-more .mh-lib-menu{left:auto;right:0;z-index:50}
+#screen-library .mh-lib-icon{width:44px;height:44px;min-width:44px}
+#screen-library .mh-lib-sources button,#screen-library .mh-lib-pill,#screen-library .mh-lib-menu button,#screen-library .mh-lib-status-chips button{min-height:44px}
+#screen-library .mh-lib-pill,#screen-library .mh-lib-summary,#screen-library .mh-lib-sync{font-size:13px}
+#screen-library .lib-prog{font-size:12px}
+#screen-library .lib-ep-badge{font-size:11px}
+#screen-profile .setting-label,#screen-profile .mh-settings-nav-text b{font-size:15px;line-height:1.4}
+#screen-profile .setting-desc,#screen-profile .mh-settings-nav-text small{font-size:13px;line-height:1.45}
+#screen-profile .setting-value,#screen-profile .setting-select,#screen-profile .slider-value{font-size:13px}
+#screen-profile .setting-select,#screen-profile .settings-panel :is(.btn-white,.btn-secondary,.btn-xs){min-height:44px}
+#screen-profile .settings-panel .btn-xs{font-size:12px}
+#screen-profile .setting-row .switch{position:relative}
+#screen-profile .setting-row .switch::after{content:"";position:absolute;inset:-8px 0}
+#screen-profile .setting-range{min-height:44px}
+#screen-profile .mh-settings-danger{margin-top:8px;min-height:44px}
+#screen-calendar .mh-cal-time small,#screen-calendar .mh-cal-time-cards .cal2-pill{font-size:11px}
+#screen-calendar .mh-cal-time-cards .cal2-title{font-size:14px}
+#screen-calendar .mh-cal-date-label input,#screen-calendar .mh-cal-mobile-date input{min-height:44px;font-size:12px}
+#screen-streams .mh-source-icon{width:44px;height:44px}
+#screen-streams .mh-sources-toolbar{gap:8px;min-width:0}
+#screen-streams .mh-source-wide-tabs{display:flex;min-width:0;flex:1 1 0;overscroll-behavior-inline:contain;touch-action:pan-x pan-y}
+#screen-streams .mh-source-wide-tabs .ftab{min-height:44px;font-size:13px}
+#screen-streams .mh-source-results-head span,#screen-streams .mh-source-titlecopy p{font-size:13px}
+#screen-streams .mh-source-filter-body{gap:12px;padding:18px}
+#screen-streams .mh-source-filter-body .mh-filter-heading h3{font-size:18px}
+#screen-streams .mh-source-filter-body .mh-filter-label{font-size:13px}
+#screen-streams .mh-source-filter-body .ftab{min-height:44px;font-size:13px}
+#screen-streams .mh-source-filter-body .ga-filter-chips .ftab{font-size:12px}
+#screen-streams .mh-source-actions button{min-height:44px}
+#screen-streams #streamList .stream-card.compact-row .sc-play-btn{min-height:44px;min-width:76px;font-size:13px;white-space:nowrap}
+#screen-streams .stream-card.compact-row .mh-source-more .mh-source-icon{width:44px;height:44px}
+#screen-streams .stream-card.compact-row .sc-addon{font-size:15px}
+#screen-streams .stream-card.compact-row .sc-file,#screen-streams .stream-card.compact-row .sc-info{font-size:12px;line-height:1.5}
+#screen-streams .stream-card.compact-row .stream-badge{font-size:11px}
+#screen-streams .mh-source-filter[open]{z-index:60}
+#screen-streams .mh-source-filter-scrim{z-index:61}
+#screen-streams .mh-source-filter-body{z-index:62}
+@media(max-width:767px){
+ #screen-streams .mh-sources-heading .mh-source-icon{width:44px;height:44px}
+ #screen-streams .mh-sources-toolbar{flex-wrap:nowrap;justify-content:flex-start}
+ #screen-streams .mh-sources-toolbar .streams-head-tools{order:-1;flex:none;margin:0}
+ #screen-streams .mh-source-wide-tabs{display:flex;width:auto;max-width:100%;padding:2px 0}
+ #screen-streams .mh-source-filter-body{max-height:min(80dvh,620px);padding:16px}
+ #screen-streams .mh-source-filter-scrim{background:rgba(0,0,0,.45)}
+ #screen-streams .stream-card.compact-row{row-gap:4px;padding:12px;border-radius:18px}
+ #screen-streams .stream-card.compact-row .sc-top{gap:5px}
+ #screen-details .mh-ep-modes{gap:4px}
+ #screen-library .mh-lib-toolbar{gap:8px}
+ #screen-library .mh-lib-views{gap:4px}
+}
+@media(max-width:380px){
+ #screen-library .mh-lib-pill{max-width:120px;padding-inline:8px}
+ #screen-library .mh-lib-toolbar{flex-wrap:wrap}
+ #screen-details .mh-ep-tools{flex-wrap:wrap}
+ #screen-details .mh-ep-tools select{flex:1 1 95px}
+ #screen-profile .setting-select{max-width:48%}
+ #screen-streams .mh-source-filter-body .ga-filter-chips{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(prefers-reduced-motion:reduce){
+ :is(#screen-home,#screen-seeall,#screen-search,#screen-calendar,#screen-details,#screen-library,#screen-profile,#screen-streams) *{scroll-behavior:auto!important}
+}

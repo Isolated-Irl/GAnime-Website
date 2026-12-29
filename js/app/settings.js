@@ -121,9 +121,9 @@ Object.assign(App, {
         const s = Storage.getSettings();
         return `
             <div class="setting-row">
-                <div class="setting-text"><div class="setting-label">${label}</div></div>
+                <div class="setting-text"><div class="setting-label">${label}</div>${desc&&['amoledBlack','liquidGlassTab','spoilerSafe'].includes(key)?`<div class="setting-desc">${this.esc(desc)}</div>`:''}</div>
                 <label class="switch">
-                    <input type="checkbox" ${s[key] ? 'checked' : ''} onchange="App.updateSetting('${key}', this.checked)">
+                    <input type="checkbox" aria-label="${this.esc(label)}" ${s[key] ? 'checked' : ''} onchange="App.updateSetting('${key}', this.checked)">
                     <span class="switch-track"></span>
                 </label>
             </div>`;
@@ -135,7 +135,7 @@ Object.assign(App, {
         return `
             <div class="setting-row">
                 <div class="setting-text"><div class="setting-label">${label}</div></div>
-                <select class="setting-select" onchange="App.updateSetting('${key}', this.value)">${opts}</select>
+                <select class="setting-select" aria-label="${this.esc(label)}" onchange="App.updateSetting('${key}', this.value)">${opts}</select>
             </div>`;
     },
 
@@ -144,7 +144,7 @@ Object.assign(App, {
         return `
             <div class="setting-row">
                 <div class="setting-text"><div class="setting-label">${label}</div></div>
-                <input type="range" class="setting-range" min="${min}" max="${max}" value="${s[key]}"
+                <input type="range" class="setting-range" aria-label="${this.esc(label)}" min="${min}" max="${max}" value="${s[key]}"
                     oninput="App.updateSetting('${key}', parseFloat(this.value)); document.getElementById('sliderVal-${key}').textContent = this.value + '${unit}'">
                 <span class="slider-value" id="sliderVal-${key}">${s[key]}${unit}</span>
             </div>`;

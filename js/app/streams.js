@@ -616,7 +616,7 @@ Object.assign(App, {
         if(box._mhSourceMedia && box._mhSourceResize)box._mhSourceMedia.removeEventListener?.('change',box._mhSourceResize);
         if(typeof window!=='undefined'&&window.matchMedia&&filterTools&&header&&toolbar&&refresh){
             const media=window.matchMedia('(max-width:767px)');
-            const moveFilter=()=>{if(media.matches)header.insertBefore(filterTools,refresh);else toolbar.appendChild(filterTools);};
+            const moveFilter=()=>{if(media.matches)toolbar.prepend(filterTools);else toolbar.appendChild(filterTools);};
             box._mhSourceMedia=media;box._mhSourceResize=moveFilter;
             media.addEventListener?.('change',moveFilter);moveFilter();
         }
