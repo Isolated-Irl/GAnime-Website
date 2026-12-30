@@ -448,18 +448,224 @@ const Storage = {
        Progress AND Home's Continue Watching (the meta snapshot lets
        CW render even before the title is cached this session).
        Legacy v1 entries (plain episode arrays) normalize on read. */
-    resumePositions() {
-        return this._read('ganime_resume_web_' + this.getActiveProfileId(), {});
+    /* --- Continue Watching helpers (Step 3) --- */
+    META_CACHE_KEY: 'ganime_meta_cache_v1',
+    META_CACHE_MAX: 300,
+    META_CACHE_NEG_TTL_MS: 6 * 60 * 60 * 1000,
+    _emitCwDirty(reason) {
+        try {
+            if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+                const ev = (typeof CustomEvent === 'function')
+                    ? new CustomEvent('ganime-cw-dirty', { detail: { reason: reason || '' } })
+                    : { type: 'ganime-cw-dirty', detail: { reason: reason || '' } };
+                window.dispatchEvent(ev);
+            }
+        } catch (e) {}
     },
-    saveResume(title, ep, seconds) {
+    isDemoFixture(title) {
+        return !!(title && (title.demo || title.isDemoFixture || title.id === 'ganime_demo'));
+    },
+    shouldTrackClip(title, seconds, durationSec) {
+        if (this.isDemoFixture(title)) return true;
+        const sec = Number(seconds);
+        if (!isFinite(sec) || sec <= 0) return false;
+        const dur = Number(durationSec != null ? durationSec : (title && (title.durationSec != null ? title.durationSec : title.durationSeconds)));
+        const hasDur = isFinite(dur) && dur > 0;
+        let expectedMin = Number(title && (title.expectedEpMinutes != null ? title.expectedEpMinutes : title.duration));
+        if (!isFinite(expectedMin) || expectedMin <= 0) {
+            expectedMin = hasDur ? dur / 60 : NaN;
+        }
+        if (hasDur && sec < 15) return false;
+        if (isFinite(expectedMin) && expectedMin > 0 && expectedMin <= 5) {
+            return sec >= 15 || !hasDur;
+        }
+        if (!isFinite(expectedMin) || expectedMin >= 10) {
+            return sec >= 121;
+        }
+        return sec >= 15;
+    },
+    getMetaCache() {
+        const raw = this._read(this.META_CACHE_KEY, null);
+        if (!raw || typeof raw !== 'object') return { order: [], entries: {} };
+        return {
+            order: Array.isArray(raw.order) ? raw.order : [],
+            entries: (raw.entries && typeof raw.entries === 'object') ? raw.entries : {}
+        };
+    },
+    getCachedMeta(key) {
+        if (!key) return null;
+        const cache = this.getMetaCache();
+        const e = cache.entries[key];
+        if (!e || typeof e !== 'object') return null;
+        if (e.miss && (Date.now() - (Number(e.at) || 0)) > this.META_CACHE_NEG_TTL_MS) return null;
+        return e;
+    },
+    _upsertMetaEntry(cache, key, data, opts) {
+        if (!key) return;
+        const o = opts || {};
+        cache.order = cache.order.filter(k => k !== key);
+        cache.order.push(key);
+        cache.entries[key] = o.miss
+            ? { miss: true, at: Date.now() }
+            : { data: data || {}, at: Date.now() };
+        while (cache.order.length > this.META_CACHE_MAX) {
+            const evict = cache.order.shift();
+            delete cache.entries[evict];
+        }
+    },
+    putCachedMeta(key, data, opts) {
+        if (!key) return;
+        const cache = this.getMetaCache();
+        this._upsertMetaEntry(cache, key, data, opts);
+        this._write(this.META_CACHE_KEY, cache);
+    },
+    putCachedMetaBatch(items) {
+        if (!Array.isArray(items) || !items.length) return;
+        const cache = this.getMetaCache();
+        items.forEach(it => {
+            if (!it || !it.key) return;
+            this._upsertMetaEntry(cache, it.key, it.data, { miss: !!it.miss });
+        });
+        this._write(this.META_CACHE_KEY, cache);
+    },
+    _toPosInt(v) {
+        const n = Number(v);
+        return (Number.isInteger(n) && n > 0) ? n : 0;
+    },
+    _slimCollectionItem(item, seedList) {
+        if (!item || typeof item !== 'object') return null;
+        const rawId = item.k || item.id || '';
+        let anilistId = this._toPosInt(item.anilistId);
+        let malId = this._toPosInt(item.malId);
+        if (!anilistId) {
+            const ma = String(rawId).match(/^a(\d+)$/i);
+            if (ma) anilistId = this._toPosInt(ma[1]);
+        }
+        if (!malId) {
+            const mm = String(rawId).match(/^mal_(\d+)$/i);
+            if (mm) malId = this._toPosInt(mm[1]);
+        }
+        const k = String(rawId || (anilistId ? 'a' + anilistId : (malId ? 'mal_' + malId : ''))).trim();
+        if (!k) return null;
+        const addedAt = (typeof item.addedAt === 'number' && isFinite(item.addedAt) && item.addedAt > 0) ? item.addedAt : Date.now();
+        // Legacy full title snapshot: seed device-local meta cache once
+        if (seedList && item.title && !('k' in item && Object.keys(item).length <= 4)) {
+            seedList.push({
+                key: k,
+                data: {
+                    id: k,
+                    anilistId: anilistId || null,
+                    malId: malId || null,
+                    title: item.title,
+                    poster: item.poster || '',
+                    cover: item.cover || '',
+                    eps: item.eps || item.total || 0,
+                    duration: item.duration || null,
+                    year: item.year || '',
+                    hue: item.hue || 210,
+                    type: item.type || 'TV',
+                    format: item.format || '',
+                    status: item.status || '',
+                    score: item.score || '',
+                    nextEp: item.nextEp || null,
+                    nextRelease: item.nextRelease || null
+                }
+            });
+        }
+        return {
+            k,
+            anilistId: anilistId || null,
+            malId: malId || null,
+            addedAt
+        };
+    },
+    _slimCollections(folders, opts) {
+        if (!Array.isArray(folders)) return [];
+        const seedCache = !!(opts && opts.seedCache);
+        const seedList = seedCache ? [] : null;
+        const now = Date.now();
+        const out = folders.filter(f => f && typeof f === 'object' && String(f.name || '').trim()).map((f, idx) => {
+            const name = String(f.name).trim();
+            const id = String(f.id || ('col_' + idx + '_' + name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')));
+            const order = (typeof f.order === 'number' && isFinite(f.order)) ? f.order : idx;
+            const updatedAt = (typeof f.updatedAt === 'number' && isFinite(f.updatedAt) && f.updatedAt > 0) ? f.updatedAt : now;
+            const items = (Array.isArray(f.items) ? f.items : [])
+                .map(it => this._slimCollectionItem(it, seedList))
+                .filter(Boolean);
+            return { id, name, order, updatedAt, items };
+        }).sort((a, b) => a.order - b.order);
+        if (seedList && seedList.length) {
+            try { this.putCachedMetaBatch(seedList); } catch (e) {}
+        }
+        return out;
+    },
+    resumePositions(profileId) {
+        return this._read('ganime_resume_web_' + (profileId || this.getActiveProfileId()), {});
+    },
+    saveResume(title, ep, seconds, durationSec) {
+        if (!title || !title.id) return false;
         const pid = this.getActiveProfileId();
-        const entries = this.resumePositions();
-        if (seconds > 0) entries[title.id] = { ep, seconds, at: (typeof Sync !== 'undefined' && Sync._nowTs) ? Sync._nowTs() : Date.now(), meta: App.titleMeta(title) };
-        else if (entries[title.id]?.ep === ep) {
+        const entries = this.resumePositions(pid);
+        if (seconds > 0) {
+            if (!this.shouldTrackClip(title, seconds, durationSec)) return false;
+            const meta = (typeof App !== 'undefined' && typeof App.titleMeta === 'function') ? App.titleMeta(title) : null;
+            const rec = {
+                ep,
+                seconds,
+                at: (typeof Sync !== 'undefined' && Sync._nowTs) ? Sync._nowTs() : Date.now(),
+                meta
+            };
+            const dur = Number(durationSec);
+            if (isFinite(dur) && dur > 0) rec.duration = dur;
+            if (title.anilistId) rec.anilistId = title.anilistId;
+            if (title.malId) rec.malId = title.malId;
+            entries[title.id] = rec;
+        } else if (entries[title.id]?.ep === ep) {
             delete entries[title.id];
             try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('resumes', pid, title.id); } catch (e) {}
-        } else return;
+        } else return false;
         this._write('ganime_resume_web_' + pid, entries);
+        this._emitCwDirty('resume');
+        return true;
+    },
+    clearResume(titleId, profileId) {
+        if (!titleId) return false;
+        const pid = profileId || this.getActiveProfileId();
+        const key = 'ganime_resume_web_' + pid;
+        const entries = this._read(key, {}) || {};
+        if (!(titleId in entries)) return false;
+        delete entries[titleId];
+        try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('resumes', pid, titleId); } catch (e) {}
+        this._write(key, entries);
+        this._emitCwDirty('resume-clear');
+        return true;
+    },
+    removeFromLibraryAndReset(titleId, profileId) {
+        if (!titleId) return;
+        const pid = profileId || this.getActiveProfileId();
+        this.clearResume(titleId, pid);
+        const wMap = this.getWatched(pid);
+        if (wMap[titleId]) {
+            const oldEps = Array.isArray(wMap[titleId].eps) ? wMap[titleId].eps : [];
+            try {
+                if (typeof Sync !== 'undefined' && Sync.recordDeleted) {
+                    oldEps.forEach(ep => Sync.recordDeleted('watched', pid, titleId, ep));
+                }
+            } catch (e) {}
+            delete wMap[titleId];
+            this._write(this._watchedKey(pid), wMap);
+        }
+        const lMap = this.getLocalLibrary(pid);
+        if (lMap[titleId]) {
+            delete lMap[titleId];
+            try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('locallib', pid, titleId); } catch (e) {}
+            this.saveLocalLibrary(lMap, pid);
+        }
+        const uw = this.getUnwatched(pid);
+        if (titleId in uw) {
+            this.setUnwatched(titleId, false, pid);
+        }
+        this._emitCwDirty('library-remove');
     },
     _watchedKey(profileId) {
         return 'ganime_watched_' + (profileId || this.getActiveProfileId());
@@ -507,6 +713,7 @@ const Storage = {
         this._write(this._watchedKey(pid), map);
         // Any fresh watch clears a local unwatch flag for the title.
         if (eps && eps.length) this.setUnwatched(titleId, false, pid);
+        this._emitCwDirty('watched');
         return entry.eps;
     },
     /* Local unwatch flags (2026-10-27; bounded additive sync Step 2):
@@ -532,6 +739,7 @@ const Storage = {
             }
         }
         this._write(this._unwatchedKey(pid), map);
+        this._emitCwDirty('unwatched');
     },
     toggleWatched(titleId, ep, meta, profileId) {
         const pid = profileId || this.getActiveProfileId();
@@ -553,6 +761,7 @@ const Storage = {
         this._write(this._watchedKey(pid), map);
         // Watching an episode again clears a local unwatch flag.
         if (entry.eps.length) this.setUnwatched(titleId, false, pid);
+        this._emitCwDirty('watched');
         return entry.eps;
     },
 

@@ -588,9 +588,10 @@ test('Settings Cloud Sync size readout and SW v72 + bypasses', () => {
     assert(htmlBlock.includes('960 KB / 950 KB'));
     assert(htmlBlock.includes('Over limit'));
 
-    // SW v72 & Step 1 route bypasses intact
+    // SW >= v72 & Step 1 route bypasses intact
     const sw = read('sw.js');
-    assert(sw.includes("const CACHE = 'ganime-shell-v72';"), 'sw.js must be bumped to v72');
+    const swMatch = sw.match(/const CACHE = 'ganime-shell-v(\d+)';/);
+    assert(swMatch && Number(swMatch[1]) >= 72, 'sw.js must be ganime-shell-v72 or newer');
     assert(sw.includes("url.pathname === '/app-oauth'"));
     assert(sw.includes("url.pathname === '/app-oauth.html'"));
     assert(sw.includes("url.pathname.startsWith('/.well-known/')"));

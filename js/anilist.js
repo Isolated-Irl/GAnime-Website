@@ -548,6 +548,37 @@ const AniList = {
         return { byMal, pending };
     },
 
+    /* Batched AniList Media lookup by AniList id_in (reuses _gateway
+       rate-limit spacing, 429 handling, circuit breaker, and mapMedia).
+       Returns { byId, pending }. */
+    async byIds(anilistIds, opts) {
+        const clean = Array.from(new Set((anilistIds || []).map(x => parseInt(x, 10)).filter(n => n > 0)));
+        if (!clean.length) return { byId: {}, pending: [] };
+        const sleep = (opts && opts.sleep) || (ms => new Promise(r => setTimeout(r, ms)));
+        const byId = {};
+        const pending = [];
+        const chunks = [];
+        for (let i = 0; i < clean.length; i += 50) chunks.push(clean.slice(i, i + 50));
+        for (const chunk of chunks) {
+            const query = `query ($ids: [Int]) {
+                Page(page: 1, perPage: 50) {
+                    media(type: ANIME, id_in: $ids) { ${this.FIELDS} }
+                }
+            }`;
+            try {
+                const data = await this._gateway(query, { ids: chunk }, null, { sleep });
+                const list = ((data && data.Page && data.Page.media) || []).map(m => this.mapMedia(m));
+                for (const mapped of list) {
+                    if (!mapped.anilistId) continue;
+                    byId[mapped.anilistId] = mapped;
+                }
+            } catch (e) {
+                pending.push.apply(pending, chunk);
+            }
+        }
+        return { byId, pending };
+    },
+
     /* TrackStore-only lookup: fresh hydrated titles, no network.
        Used for the first render so lists show instantly; stale or
        missing ids come back as gaps for the background fetch. */

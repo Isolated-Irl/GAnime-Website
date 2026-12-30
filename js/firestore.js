@@ -1090,11 +1090,16 @@ const Sync = {
                 } catch (e) { return null; }
             };
             const addonsRaw = raw('ganime_addons_' + pid) || [];
+            const rawSettings = raw('ganime_settings_' + pid) || {};
+            const settings = { ...rawSettings };
+            if (Array.isArray(settings.websiteCollections) && typeof Storage !== 'undefined' && typeof Storage._slimCollections === 'function') {
+                settings.websiteCollections = Storage._slimCollections(settings.websiteCollections, { seedCache: true });
+            }
             /* Tracker logins are PER-DEVICE (2026-10-30): they are
                never collected into the cloud doc. Tokens live only
                in this browser's localStorage. */
             byProfile[pid] = {
-                settings: raw('ganime_settings_' + pid) || {},
+                settings,
                 settingsTs: raw('ganime_settings_ts_' + pid) || {},
                 mylistTs: raw('ganime_mylist_ts_' + pid) || {},
                 addons: (Array.isArray(addonsRaw) ? addonsRaw : []).map(a => this._cleanAddon(a)).filter(Boolean),
@@ -1486,6 +1491,9 @@ const Sync = {
                 const stamp = Math.max(this._clampTs(lSetTs[k] || 0), this._clampTs(cSetTs[k] || 0));
                 if (stamp) mergedSettingsTs[k] = stamp;
             });
+            if (Array.isArray(mergedSettings.websiteCollections) && typeof Storage !== 'undefined' && typeof Storage._slimCollections === 'function') {
+                mergedSettings.websiteCollections = Storage._slimCollections(mergedSettings.websiteCollections, { seedCache: true });
+            }
             ls.settings = mergedSettings;
             ls.settingsTs = mergedSettingsTs;
             /* Addons: union by manifestUrl (or id), newer updatedAt
