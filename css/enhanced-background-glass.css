@@ -6,7 +6,7 @@
     pointer-events: none;
     transition: background 0.65s ease, opacity 0.65s ease;
 }
-body.has-dynamic-bg .ga-bg-layer {
+body.has-dynamic-bg:has(:is(#screen-home,#screen-details).active-screen) .ga-bg-layer {
     background: radial-gradient(ellipse 90% 55% at 50% 0%, color-mix(in srgb, var(--ga-dyn-color, var(--accent)) 36%, transparent) 0%, transparent 72%);
 }
 body.has-custom-bg .ga-bg-layer::before {

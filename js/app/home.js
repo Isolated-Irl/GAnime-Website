@@ -50,22 +50,23 @@ Object.assign(App, {
     posterCardHTML(t, badgeHTML) {
         const s=Storage.getSettings(),landscape=s.globalCatalogOrientation==='landscape';
         const art=landscape&&t.cover?{...t,poster:t.cover}:t;
+        const artClass=landscape&&!t.cover?'mh-landscape-fallback':'';
         const meta=[Number(t.score)>0?'★ '+t.score:'',t.year&&t.year!=='—'?t.year:''].filter(Boolean).join(' · ');
         const entry=s.homeLibraryBadge!==false&&Storage.getLocalEntry(t.id);
         const badge=badgeHTML|| (entry&&entry.status?'<span class="mh-library-badge" aria-label="In library">'+this.npIcon('check')+'</span>':'');
         return `
             <div class="poster-card" data-tid="${this._sid(t.id)}" onclick="App.openDetails('${this._sid(t.id)}')"
-                tabindex="0" role="button" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();App.openDetails('${this._sid(t.id)}');}"
-                onmouseenter="App.hoverIn(this,'${this._sid(t.id)}')" onmouseleave="App.hoverOut()">
-                ${this.posterArt(art, '', badge)}
+                tabindex="0" role="button" onkeydown="if(event.key==='Escape'){App.hoverOut();event.stopPropagation();}else if(event.key==='Enter'||event.key===' '){event.preventDefault();App.hoverOut();App.openDetails('${this._sid(t.id)}');}"
+                onmouseenter="App.hoverIn(this,'${this._sid(t.id)}')" onmouseleave="App.hoverOut()" onfocus="if(this.matches(':focus-visible'))App.hoverIn(this,'${this._sid(t.id)}',true)" onblur="App.hoverOut()">
+                ${this.posterArt(art, artClass, badge)}
                 <div class="poster-title">${this.esc(t.title)}</div>
                 ${meta?`<div class="poster-meta">${this.esc(meta)}</div>`:''}
             </div>`;
     },
 
     /* ---------- Hover info panel (desktop, works everywhere) ---------- */
-    hoverIn(el, id) {
-        if (!window.matchMedia || !window.matchMedia('(pointer: fine)').matches) return;
+    hoverIn(el, id, keyboard=false) {
+        if (!keyboard && (!window.matchMedia || !window.matchMedia('(hover:hover) and (pointer:fine)').matches)) return;
         const t = this.titleById(id);
         const panel = document.getElementById('hoverPanel');
         if (!t || !panel || !el) return;
@@ -93,17 +94,18 @@ Object.assign(App, {
             ${t.studio ? `<div class="hover-studio">${this.esc(t.studio)}</div>` : ''}
             <div class="hover-count">${countLine}</div>
             ${(t.genres && t.genres.length) ? `<div class="hover-genres">${t.genres.map(g => `<span class="hover-pill">${this.esc(String(g).toLowerCase())}</span>`).join('')}</div>` : ''}`;
-        const rect = el.getBoundingClientRect();
-        const pw = 240, ph = 190;
-        let left = rect.right + 12;
-        if (left + pw > window.innerWidth - 8) left = rect.left - pw - 12;
-        if (left < 8) left = 8;
-        let top = rect.top;
-        if (top + ph > window.innerHeight - 8) top = window.innerHeight - ph - 8;
-        if (top < 8) top = 8;
-        panel.style.left = left + 'px';
-        panel.style.top = top + 'px';
+        const rect=el.getBoundingClientRect(),dock=document.getElementById('floatingNav');
+        const nav=dock&&!dock.classList.contains('hidden')?dock.getBoundingClientRect():null;
+        let low=8,high=window.innerHeight-8;
+        if(nav&&nav.height>0){if(dock.classList.contains('pos-top'))low=Math.max(low,nav.bottom+8);else high=Math.min(high,nav.top-8);}
+        panel.style.maxHeight=Math.max(0,high-low)+'px';
         panel.classList.remove('hidden');
+        const {width:pw,height:ph}=panel.getBoundingClientRect();
+        let left=rect.right+12;
+        if(left+pw>window.innerWidth-8)left=rect.left-pw-12;
+        left=Math.max(8,Math.min(left,window.innerWidth-pw-8));
+        const top=Math.max(low,Math.min(rect.top,high-ph));
+        panel.style.left=left+'px';panel.style.top=top+'px';
     },
 
     hoverOut() {
@@ -439,11 +441,23 @@ Object.assign(App, {
         this.navigate('screen-home');
     },
 
+    setSeeAllPresentation(field,value){
+        const entry=this._seeAllEntry;
+        if(!entry||!((field==='view'&&['grid','list'].includes(value))||(field==='sort'&&['default','title','score'].includes(value))))return;
+        entry['_seeAll'+(field==='view'?'View':'Sort')]=value;
+        this._renderSeeAll(this._seeAllKey);
+        document.getElementById(field==='sort'?'mhSeeAllSort':'mhSeeAllView'+value)?.focus({preventScroll:true});
+    },
     _renderSeeAll(key){
         const entry=key===this._seeAllKey?this._seeAllEntry:null;
         const box=document.getElementById('seeAllRoot');
         if(!entry||!box)return;
-        const items=entry.items||[];
+        const view=entry._seeAllView||'grid',sort=entry._seeAllSort||'default';
+        const items=(entry.items||[]).slice();
+        if(sort==='title')items.sort((a,b)=>String(a.title||'').localeCompare(String(b.title||'')));
+        if(sort==='score')items.sort((a,b)=>(Number(b.score)||0)-(Number(a.score)||0));
+        const renderItem=t=>view==='list'?this.resultRowHTML(t):this.posterCardHTML(t);
+        const count=items.length+' title'+(items.length===1?'':'s')+(entry._seeAllDone?'':' loaded');
         const token=entry._seeAllToken;
         const safeKey=this._sid(key);
         let foot='';
@@ -455,17 +469,17 @@ Object.assign(App, {
         const grid=box.querySelector('.mh-seeall-grid');
         const ids=items.map(t=>String(t.id));
         const rendered=entry._renderedIds||[];
-        const append=grid&&box.dataset.catalogToken===String(token)&&rendered.length<=ids.length&&rendered.every((id,i)=>id===ids[i]);
+        const append=grid&&box.dataset.catalogToken===String(token)&&box.dataset.catalogView===view&&box.dataset.catalogSort===sort&&rendered.length<=ids.length&&rendered.every((id,i)=>id===ids[i]);
         if(append){
-            if(items.length>rendered.length)grid.insertAdjacentHTML('beforeend',items.slice(rendered.length).map(t=>this.posterCardHTML(t)).join(''));
-            box.querySelector('.mh-seeall-count').textContent=items.length+' titles loaded';
+            if(items.length>rendered.length)grid.insertAdjacentHTML('beforeend',items.slice(rendered.length).map(renderItem).join(''));
+            box.querySelector('.mh-seeall-count').textContent=count;
             box.querySelector('.mh-seeall-status').innerHTML=foot;
         }else{
-            box.dataset.catalogToken=String(token);
+            box.dataset.catalogToken=String(token);box.dataset.catalogView=view;box.dataset.catalogSort=sort;
             box.innerHTML=`<header class="mh-seeall-heading">
                 <button type="button" class="mh-seeall-back" aria-label="Back to Home" onclick="App.closeSeeAll()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7M5 12h14"/></svg></button>
-                <div class="mh-seeall-label"><h1>${this.esc(entry.title)}</h1><p class="mh-seeall-count" aria-live="polite">${items.length} titles loaded</p></div>
-                </header><div class="search-grid mh-seeall-grid">${items.map(t=>this.posterCardHTML(t)).join('')}</div><div class="mh-seeall-status">${foot}</div>`;
+                <div class="mh-seeall-label"><h1>${this.esc(entry.title)}</h1><p class="mh-seeall-count" aria-live="polite">${count}</p></div>
+                </header><div class="mh-seeall-tools"><select id="mhSeeAllSort" aria-label="Sort loaded titles" onchange="App.setSeeAllPresentation('sort',this.value)"><option value="default" ${sort==='default'?'selected':''}>Default order</option><option value="title" ${sort==='title'?'selected':''}>Loaded titles A–Z</option><option value="score" ${sort==='score'?'selected':''}>Loaded titles by score</option></select><button id="mhSeeAllViewgrid" aria-pressed="${view==='grid'}" onclick="App.setSeeAllPresentation('view','grid')">Grid</button><button id="mhSeeAllViewlist" aria-pressed="${view==='list'}" onclick="App.setSeeAllPresentation('view','list')">List</button></div><div class="search-grid mh-seeall-grid" data-view="${view}">${items.map(renderItem).join('')}</div><div class="mh-seeall-status">${foot}</div>`;
         }
         entry._renderedIds=ids;
         this._observeSeeAllSentinel(key,token);

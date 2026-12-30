@@ -89,18 +89,18 @@
 
 /* Hover info panel (fixed, positioned by JS) */
 .hover-panel {
-    position: fixed; z-index: 400; width: 240px; pointer-events: none;
-    background: #ffffff; color: #26343f; border-radius: 12px;
-    padding: 14px 16px; box-shadow: 0 14px 44px rgba(0, 0, 0, 0.55);
-    font-size: 13px;
+    position: fixed; z-index: 400; width: min(240px, calc(100vw - 16px)); pointer-events: none;
+    background: var(--bg-elevated); color: var(--text-primary); border-radius: var(--radius-card);
+    padding: 14px 16px; border: 1px solid var(--border-subtle);
+    max-height: calc(100dvh - 16px); overflow: hidden; font-size: 13px;
 }
 .hover-season { font-weight: 700; font-size: 14px; }
-.hover-score { color: #3aa655; font-weight: 800; margin-top: 6px; }
-.hover-studio { color: #e2574c; font-weight: 700; margin-top: 4px; }
-.hover-count { color: #5b6b78; margin-top: 4px; font-weight: 600; }
+.hover-score { color: var(--accent-text); font-weight: 650; margin-top: 6px; }
+.hover-studio { color: var(--text-primary); font-weight: 600; margin-top: 4px; }
+.hover-count { color: var(--text-secondary); margin-top: 4px; font-weight: 500; }
 .hover-genres { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .hover-pill {
-    background: #f6e8e6; color: #e2574c; border-radius: var(--radius-pill);
+    background: var(--accent-surface); color: var(--accent-text); border-radius: var(--radius-pill);
     padding: 3px 10px; font-size: 11px; font-weight: 700; text-transform: lowercase;
 }
 

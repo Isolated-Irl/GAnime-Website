@@ -585,9 +585,10 @@ Object.assign(App, {
             }, 60);
         }
         const listHTML = (!st.loading && !st.addons.length) ? `
-            <div class="settings-group" style="margin-top:16px">
-                <div class="setting-label">No supported addon found</div>
-                <button class="btn-primary" onclick="App.openAddonSettings()">Manage Addons</button>
+            <div class="mh-source-empty" role="status">
+                <strong>No supported add-ons found</strong>
+                <p>Available sources will appear when supported add-ons are configured.</p>
+                <button class="btn-primary" onclick="App.openAddonSettings()">Manage add-ons</button>
             </div>`
             : (st.loading && !groups.length)
             ? '<p class="text-secondary" style="margin-top:14px">Fetching streams from your addons…</p>'

@@ -75,7 +75,7 @@ Object.assign(App, {
         const filterLabels=['Genres','Tags','Year','Season','Format','Airing status','Country of origin'];
         const panelIndex=filterKeys.indexOf(s.panel);
         const orderFor=cols=>(Math.floor(panelIndex/cols)+1)*cols*10-1;
-        const panel=s.filtersOpen&&panelIndex>=0?`<section id="filterPanels" data-filter-panel="${s.panel}" aria-label="Choose ${filterLabels[panelIndex]}" style="--panel-order-phone:${orderFor(2)};--panel-order-tablet:${orderFor(4)};--panel-order-desktop:${orderFor(7)}"><div class="mh-filter-panel-head"><h2>Choose ${filterLabels[panelIndex].toLowerCase()}</h2><button type="button" class="mh-filter-done" onclick="App.togglePanel('${s.panel}')">Done</button></div>${this.filterPanelHTML(s.panel)}</section>`:'';
+        const panel=s.filtersOpen&&panelIndex>=0?`<section id="filterPanels" data-filter-panel="${s.panel}" aria-label="Choose ${filterLabels[panelIndex]}" style="--panel-order-phone:${orderFor(2)};--panel-order-portrait:${orderFor(3)};--panel-order-tablet:${orderFor(4)};--panel-order-desktop:${orderFor(7)}"><div class="mh-filter-panel-head"><h2>Choose ${filterLabels[panelIndex].toLowerCase()}</h2><button type="button" class="mh-filter-done" onclick="App.togglePanel('${s.panel}')">Done</button></div>${this.filterPanelHTML(s.panel)}</section>`:'';
         const ctrl = (name, label, summary) => `
             <div class="fctrl" style="order:${filterKeys.indexOf(name)*10}">
                 <div class="fctrl-label">${label}</div>
@@ -198,7 +198,6 @@ Object.assign(App, {
         const chips = [];
         const one = (label, clearFn) => chips.push(`<button class="active-chip" onclick="${clearFn}">${this.esc(label)} ✕</button>`);
         const oneTag = (label, kind, val) => chips.push(`<button class="active-chip" data-kind="${kind}" data-value="${this.esc(val)}" onclick="App.clearFilterChip(this)">${this.esc(label)} ✕</button>`);
-        if (s.q) one('Search: ' + s.q, "App.clearSearch()");
         s.genres.forEach(g => oneTag(g, 'genres', g));
         s.tags.forEach(t => oneTag(t, 'tags', t));
         if (s.year) one('Year: ' + s.year, "App.setSingleFilter('year','')");
@@ -207,7 +206,7 @@ Object.assign(App, {
         if (s.status) one('Status: ' + s.status, "App.setSingleFilter('status','')");
         if (s.country) one('Country: ' + s.country, "App.setSingleFilter('country','')");
         if (!chips.length) return '';
-        return `<div class="active-chips">${chips.join('')}<button class="clear-all" onclick="App.clearAllFilters()">Clear all</button></div>`;
+        return `<div class="active-chips">${chips.join('')}<button class="clear-all" onclick="App.clearAllFilters()">Reset filters</button></div>`;
     },
 
     isFiltering() {
@@ -261,9 +260,8 @@ Object.assign(App, {
     },
 
     clearAllFilters() {
-        this._searchOriginalOnly=null;
-        const q = '';
-        this.searchState = Object.assign(this.defaultSearchState(), { view: this.searchState.view });
+        const {q,view,sort,filtersOpen}=this.searchState;
+        this.searchState = Object.assign(this.defaultSearchState(), { q,view,sort,filtersOpen });
         const bar = document.getElementById('searchBar');
         if (bar) bar.innerHTML = this.renderSearchBarHTML(q);
         this.applyFilters();
@@ -321,8 +319,8 @@ Object.assign(App, {
 
     resultRowHTML(t) {
         return `
-            <div class="result-row" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();App.openDetails('${this._sid(t.id)}')}" onclick="App.openDetails('${this._sid(t.id)}')"
-                onmouseenter="App.hoverIn(this,'${this._sid(t.id)}')" onmouseleave="App.hoverOut()">
+            <div class="result-row" role="button" tabindex="0" onkeydown="if(event.key==='Escape'){App.hoverOut();event.stopPropagation();}else if(event.key==='Enter'||event.key===' '){event.preventDefault();App.hoverOut();App.openDetails('${this._sid(t.id)}')}" onclick="App.openDetails('${this._sid(t.id)}')"
+                onmouseenter="App.hoverIn(this,'${this._sid(t.id)}')" onmouseleave="App.hoverOut()" onfocus="if(this.matches(':focus-visible'))App.hoverIn(this,'${this._sid(t.id)}',true)" onblur="App.hoverOut()">
                 <div class="result-thumb" style="background:linear-gradient(150deg, hsl(${t.hue} 65% 42%), hsl(${t.hue + 40} 70% 26%))">${this._safeImgUrl(t.poster) ? `<img class="cal-poster-img" src="${this._safeImgUrl(t.poster)}" alt="" loading="lazy">` : `<span>${this.esc(String(t.title||'?').charAt(0))}</span>`}</div>
                 <div class="cal2-info">
                     <div class="cal2-title">${this.esc(t.title)}</div>
@@ -382,7 +380,7 @@ Object.assign(App, {
         const s=this.searchState,options=this.searchSortOptions();
         const selected=(!s.q.trim()&&s.sort==='POPULARITY_DESC')?'AUTO':s.sort||'AUTO';
         const label=options.find(p=>p[0]===selected)?.[1]||options[0][1];
-        const countText=count===0?'No exact matches':count+' loaded'+(Number.isFinite(this._browseTotal)?' · '+this._browseTotal.toLocaleString()+' total':'');
+        const countText=count===0?'No exact matches':Number.isFinite(this._browseTotal)&&this._browseTotal>count?count+' loaded · '+this._browseTotal.toLocaleString()+' total':count+' result'+(count===1?'':'s');
         return `<div class="results-toolbar">
             <div class="section-label" style="margin:0">${countText}</div>
             <div class="results-tools">
