@@ -132,9 +132,4 @@ input[type="range"].setting-range { flex: 1; max-width: 300px; accent-color: var
 }
 .avatar-option.active { border-color: #ffffff; }
 
-@media (max-width: 760px) {
-    .settings-layout { flex-direction: column; }
-    .settings-sidebar { width: 100%; position: static; flex-direction: row; align-items: center; }
-    .settings-side-title { padding: 2px 8px; }
-}
 

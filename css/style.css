@@ -42,7 +42,7 @@ body {
     min-height: 100vh;
     overflow-x: hidden;
 }
-body.amoled-black { --bg-surface: #000000; --bg-elevated: #000000; --bg-card: #000000; --focus-bg: #000000; background-color: var(--bg-amoled); }
+body.amoled-black { --bg-surface: #000000; --bg-elevated: #121216; --bg-card: #121216; --focus-bg: #1c1c22; --border-subtle: rgba(255, 255, 255, 0.10); background-color: var(--bg-amoled); }
 
 .hidden { display: none !important; }
 

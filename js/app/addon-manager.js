@@ -76,7 +76,9 @@ Object.assign(App, {
                 <div id="addonStatus" class="setting-desc" style="margin-top:8px"></div>
             </div>
             <div class="section-label">INSTALLED ADDONS — ${addons.length}</div>
-            <div class="addon-list">${rows}</div>`;
+            <div class="addon-list">${rows}</div>
+            <div style="height:12px"></div>
+            <button type="button" class="btn-secondary" onclick="if (typeof GAnimePlus !== 'undefined' && GAnimePlus.testAddons) GAnimePlus.testAddons()">⚡ Test Addon Speed & Health</button>`;
     },
 
     addonStatus(msg) {
