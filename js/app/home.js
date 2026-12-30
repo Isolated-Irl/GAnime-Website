@@ -8,17 +8,20 @@ Object.assign(App, {
     /* Shared artwork: reserved geometry, immediate color/initial, async sharp
        image, optional ambient fill only after a portrait image has loaded.
        Never fetch a second thumbnail solely for the placeholder. */
-    artworkHTML(t, {landscape=false, eager=false, cls='', preferred='', fallback=''}={}) {
+    artworkHTML(t, {landscape=false, eager=false, cls='', preferred='', fallback='', mobilePreferred=''}={}) {
         const poster=this._safeImgUrl(t.poster||t.posterXL), cover=this._safeImgUrl(t.cover);
         const first=this._safeImgUrl(preferred)||(landscape?cover||poster:poster||cover);
         const second=this._safeImgUrl(fallback)||(first===poster?cover:poster);
         const letter=this.esc(String(t.title||'?').charAt(0));
         const hue=Number.isFinite(Number(t.hue))?((Number(t.hue)%360)+360)%360:220;
+        const mobile=this._safeImgUrl(mobilePreferred)||first;
+        const responsive=!!(first&&mobile&&mobile!==first);
+        const image=first?'<img class="ga-art-img poster-img" src="'+this.esc(mobile)+'" data-primary="'+this.esc(first)+'" data-fallback="'+this.esc(second&&second!==first?second:'')+'" alt="" loading="'+(eager?'eager':'lazy')+'" decoding="async" '+(eager?'fetchpriority="high" ':'')+'onload="App.artworkLoaded(this)" onerror="App.artworkFailed(this)">':'';
         return '<span class="ga-artwork '+(landscape?'ga-art-wide ':'')+cls+'" style="--art-hue:'+hue+'" aria-hidden="true"><span class="ga-art-letter">'+letter+'</span>'+
-            (first?'<img class="ga-art-img" src="'+this.esc(first)+'" data-fallback="'+this.esc(second&&second!==first?second:'')+'" alt="" loading="'+(eager?'eager':'lazy')+'" decoding="async" '+(eager?'fetchpriority="high" ':'')+'onload="App.artworkLoaded(this)" onerror="App.artworkFailed(this)">':'')+'</span>';
+            (responsive?'<picture class="ga-art-picture"><source media="(min-width:768px)" srcset="'+this.esc(first)+'">'+image+'</picture>':image)+'</span>';
     },
     artworkLoaded(img) {
-        const slot=img.parentElement;if(!slot||!img.naturalHeight)return;
+        const slot=img.closest('.ga-artwork');if(!slot||!img.naturalHeight)return;
         if(slot.classList.contains('ga-art-wide')){
             const portrait=img.naturalWidth/img.naturalHeight<1.3;
             slot.classList.toggle('ga-art-contain',portrait);
@@ -28,10 +31,13 @@ Object.assign(App, {
         slot.classList.add('ga-art-ready');
     },
     artworkFailed(img) {
-        const slot=img.parentElement;if(!slot)return;
+        const slot=img.closest('.ga-artwork');if(!slot)return;
         slot.classList.remove('ga-art-ready','ga-art-contain');slot.style.removeProperty('--art-fill');
-        const next=this._safeImgUrl(img.dataset.fallback);
-        if(next&&next!==img.src){img.dataset.fallback='';img.src=next;return;}
+        const current=this._safeImgUrl(img.currentSrc||img.src);
+        const next=[this._safeImgUrl(img.dataset.primary),this._safeImgUrl(img.dataset.fallback)].find(url=>url&&url!==current);
+        img.parentElement?.querySelector?.('source')?.remove();
+        img.dataset.primary='';img.dataset.fallback='';
+        if(next){img.src=next;return;}
         img.remove();
     },
     posterArt(t, cls, inner) {
@@ -842,9 +848,7 @@ Object.assign(App, {
         const folders = this._collectionsNormalized({ seedCache: true });
         const folder = folders[index];
         if (!folder) return;
-        const nextName = (typeof prompt === 'function') ? prompt('Rename collection', folder.name) : null;
-        if (nextName == null) return;
-        this.renameCollection(index, nextName, forTitle);
+        this.openModal(`<h3 class="modal-title">Rename collection</h3><form class="ga-collection-rename" onsubmit="event.preventDefault();if(!App.renameCollection(${index},this.elements.folder.value,${!!forTitle}))this.querySelector('.ga-rename-error').hidden=false"><label for="gaRenameFolder">Collection name</label><input class="app-input" id="gaRenameFolder" name="folder" value="${this.esc(folder.name)}" required maxlength="80"><p class="ga-rename-error" role="status" hidden>Choose a unique collection name.</p><button class="btn-primary" type="submit">Save name</button><button type="button" class="btn-secondary" onclick="App.collectionPicker(${!!forTitle})">Cancel</button></form>`);
     },
 
     renameCollection(index, newName, forTitle) {
@@ -1008,6 +1012,10 @@ Object.assign(App, {
         this.navigate('screen-home');
     },
 
+    openSeeAllSort(ev){
+        const anchor=ev?.currentTarget,entry=this._seeAllEntry;if(!anchor||!entry)return;
+        this.openPopover({anchor,id:'seeAllSortPopover',ariaLabel:'Sort loaded titles',role:'listbox',selected:entry._seeAllSort||'default',items:[['default','Default order'],['title','Title A–Z'],['score','Score']].map(([value,label])=>({value,label})),onSelect:v=>this.setSeeAllPresentation('sort',v)});
+    },
     setSeeAllPresentation(field,value){
         const entry=this._seeAllEntry;
         if(!entry||!((field==='view'&&['grid','list'].includes(value))||(field==='sort'&&['default','title','score'].includes(value))))return;
@@ -1046,7 +1054,7 @@ Object.assign(App, {
             box.innerHTML=`<header class="mh-seeall-heading">
                 <button type="button" class="mh-seeall-back" aria-label="Back to Home" onclick="App.closeSeeAll()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7M5 12h14"/></svg></button>
                 <div class="mh-seeall-label"><h1>${this.esc(entry.title)}</h1><p class="mh-seeall-count" aria-live="polite">${count}</p></div>
-                </header><div class="mh-seeall-tools"><select id="mhSeeAllSort" aria-label="Sort loaded titles" onchange="App.setSeeAllPresentation('sort',this.value)"><option value="default" ${sort==='default'?'selected':''}>Default order</option><option value="title" ${sort==='title'?'selected':''}>Loaded titles A–Z</option><option value="score" ${sort==='score'?'selected':''}>Loaded titles by score</option></select><button id="mhSeeAllViewgrid" aria-pressed="${view==='grid'}" onclick="App.setSeeAllPresentation('view','grid')">Grid</button><button id="mhSeeAllViewlist" aria-pressed="${view==='list'}" onclick="App.setSeeAllPresentation('view','list')">List</button></div><div class="search-grid mh-seeall-grid" data-view="${view}">${items.map(renderItem).join('')}</div><div class="mh-seeall-status">${foot}</div>`;
+                </header><div class="mh-seeall-tools"><button type="button" id="mhSeeAllSort" aria-label="Sort loaded titles" aria-haspopup="listbox" aria-expanded="false" onclick="App.openSeeAllSort(event)">${({default:'Default order',title:'Title A–Z',score:'Score'})[sort]||'Default order'} <span aria-hidden="true">⌄</span></button><button id="mhSeeAllViewgrid" aria-pressed="${view==='grid'}" onclick="App.setSeeAllPresentation('view','grid')">Grid</button><button id="mhSeeAllViewlist" aria-pressed="${view==='list'}" onclick="App.setSeeAllPresentation('view','list')">List</button></div><div class="search-grid mh-seeall-grid" data-view="${view}">${items.map(renderItem).join('')}</div><div class="mh-seeall-status">${foot}</div>`;
         }
         entry._renderedIds=ids;
         this._observeSeeAllSentinel(key,token);
@@ -1292,7 +1300,7 @@ Object.assign(App, {
             const mobile = mode === 'banner' ? banner : poster;
             const desktop = mode === 'poster' ? poster : banner;
             const isActive = i === this.heroIndex;
-            return `<div class="mh-hero-slide ${isActive ? 'active' : ''}" aria-hidden="${isActive ? 'false' : 'true'}">${this.artworkHTML(h,{landscape:true,eager:isActive,preferred:mode==='poster'?poster:banner,fallback:poster})}</div>`;
+            return `<div class="mh-hero-slide ${isActive ? 'active' : ''}" aria-hidden="${isActive ? 'false' : 'true'}">${this.artworkHTML(h,{landscape:true,eager:isActive,preferred:desktop,fallback:poster,mobilePreferred:mobile})}</div>`;
         }).join('');
         const dots = heroes.map((h, i) => `<button class="hero-dot ${i === this.heroIndex ? 'active' : ''}" aria-label="Featured anime ${i + 1}" aria-pressed="${i === this.heroIndex ? 'true' : 'false'}" onclick="App.heroGo(${i})"></button>`).join('');
         box.innerHTML = `<div class="hero mh-hero" data-artwork="${mode}"

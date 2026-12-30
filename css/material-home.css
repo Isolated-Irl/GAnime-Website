@@ -1662,3 +1662,43 @@ body.glass-off .ui-popover{backdrop-filter:none;-webkit-backdrop-filter:none}
 .ga-cal-pick-today{min-height:44px;border:var(--ui-border);color:var(--accent-text)}
 .ga-cal-picker button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 @media(max-width:360px){#screen-calendar .mh-cal-heading{gap:5px}#screen-calendar .mh-cal-heading h1{font-size:22px}#screen-calendar .mh-cal-date-trigger{padding-inline:8px;font-size:12px}#screen-calendar .cal2-filter{font-size:11px;gap:2px}}
+
+/* Stage 2: rounded control contract. Explicit screen scope prevents settings/player overrides.
+   Button silhouettes only; exclude poster cards and other content tiles. */
+:is(#screen-home,#screen-seeall,#screen-search,#screen-calendar,#screen-details,#screen-library,#screen-streams) :is(button,select,input[type=search],input[type=text],summary.mh-source-icon):not(.hero-dot):not(.poster-card):not(.result-row):not(.cal2-day):not(.mh-ep-art-open):not(.mh-ep-title):not(.mh-lib-list-card):not(.cal2-row){border-radius:999px!important}
+:is(#screen-home,#screen-seeall,#screen-search,#screen-calendar,#screen-details,#screen-library,#screen-streams) :is(.mh-d-icon,.mh-d-more-btn,.mh-lib-icon,.mh-source-icon,.mh-cal-action,.view-toggle,.fctrl-sliders,.mh-seeall-back,.search-clear,.cw-more,.cw-dismiss,.cw-play){border-radius:50%!important}
+#screen-details .mh-d-tools .mh-d-sec-btn,#screen-details .mh-d-primary-actions .btn-ghost,#screen-details .mh-ep-select-btn,#screen-search .fctrl:not(.fctrl-sliders) .fctrl-btn,#screen-search .mh-sort-trigger,#screen-library .mh-lib-pill{border-radius:999px!important;min-height:44px}
+#screen-details .mh-d-icon,#screen-search .view-toggle,#screen-streams .mh-source-icon{min-width:44px;min-height:44px}
+#screen-search .fctrl-sliders{width:52px;min-width:52px;height:52px}
+#screen-search .search-wrap{border-radius:999px;min-height:52px}
+#screen-search .search-wrap:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+#screen-search #ganimeSearchInput:focus{outline:none!important;box-shadow:none!important}
+#screen-search #filterPanels :is(.fopt,.fchip,.mh-filter-done){min-height:44px}
+#screen-search #filterPanels{border-radius:24px}
+#screen-calendar .cal2-day{border-radius:999px}
+#screen-calendar .mh-cal-action{min-height:44px;min-width:44px}
+#screen-streams .mh-source-filter-body .ftab{min-height:44px;border-radius:999px!important}
+#screen-streams #streamList .sc-play-btn{min-height:44px}
+#screen-details .mh-d-alt summary{border-radius:999px}
+.ui-popover:not(.stage2-settings-popover){border-radius:24px;box-shadow:none}
+.ui-popover:not(.stage2-settings-popover) .ui-popover-item{border-radius:999px;min-height:44px}
+.ga-artwork>.ga-art-picture{position:absolute;inset:0;display:block}
+.ga-artwork>.ga-art-picture>.ga-art-img{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .2s ease;z-index:1}
+.ga-artwork.ga-art-ready>.ga-art-picture>.ga-art-img{opacity:1}
+#homeHero .mh-hero-media .ga-artwork.ga-art-contain>.ga-art-picture>.ga-art-img{object-fit:contain;object-position:center}
+#homeHero .mh-hero-media .ga-artwork>.ga-art-picture>.ga-art-img{object-position:center}
+:is(#screen-home,#screen-seeall,#screen-search,#screen-library) .poster-art{border-radius:clamp(14px,1.5vw,16px)}
+#homeContinueWatching .cw-art :is(.cw-more,.cw-dismiss,.cw-play){border-radius:50%;min-width:44px;min-height:44px;background:rgba(15,15,20,.80);color:#fff;border:1px solid #ffffff22}
+#homeContinueWatching .cw-info{padding:12px 8px;display:grid;gap:5px}
+#homeContinueWatching .cw-info .setting-desc{font-size:12px;line-height:1.45}
+#homeContinueWatching .progress-track{height:5px;border-radius:999px;margin-top:4px}
+.mh-collection-list .mh-collection-row{border-radius:20px;padding:12px;gap:8px}
+.mh-collection-actions{display:flex;flex-wrap:wrap;gap:4px}
+.mh-collection-actions button,.mh-collection-create button,.ga-collection-rename button{min-height:44px;border-radius:999px}
+.mh-collection-create input,.ga-collection-rename input{min-height:48px;border-radius:999px;padding-inline:16px}
+.ga-collection-rename{display:grid;gap:12px}
+.ga-collection-rename .ga-rename-error{font-size:13px;color:#ffb4ab}
+#screen-seeall .mh-seeall-tools #mhSeeAllSort{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+body:has(:is(#screen-home,#screen-search,#screen-seeall,#screen-library,#screen-calendar,#screen-details,#screen-streams).active-screen) #floatingNav{box-shadow:none;border:1px solid #ffffff26}
+@media(max-width:360px){body:has(:is(#screen-home,#screen-search,#screen-seeall,#screen-library,#screen-calendar,#screen-details,#screen-streams).active-screen) #floatingNav .nav-tab.active{padding-inline:11px}}
+@media(prefers-reduced-motion:reduce){.ga-artwork>.ga-art-picture>.ga-art-img{transition:none}}

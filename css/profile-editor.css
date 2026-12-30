@@ -264,3 +264,24 @@
     #addProfileScreen .np-fields {padding:13px}
     #modalRoot .np-delete-card {max-width:calc(100vw - 32px);padding:18px}
 }
+
+/* Rounded entry controls; scoped away from settings and playback. */
+#profilePickerScreen,#addProfileScreen{--np-glass-solid:#191922;--np-glass-tint:rgba(25,25,34,.92);--np-glass-line:#ffffff20;background:radial-gradient(ellipse at 18% 0%,#342940 0,transparent 52%),#08090d}
+:is(#profilePickerScreen,#addProfileScreen) .np-face,:is(#profilePickerScreen,#addProfileScreen) .np-face img{border-radius:50%}
+#profilePickerScreen .np-picker-grid{align-items:start;justify-content:center;gap:clamp(12px,4vw,32px);margin:28px 0 16px}
+#profilePickerScreen .np-profile-choice{width:clamp(76px,27%,154px);gap:8px}
+#profilePickerScreen .np-picker-shell>.np-manage-btn{align-self:flex-end;margin-top:8px;min-height:44px;border:1px solid var(--np-glass-line);padding:10px 16px;background:var(--np-glass-solid)}
+#profilePickerScreen .np-add-choice .np-face{box-shadow:none}
+#profilePickerScreen .np-manage-list,#addProfileScreen .np-fields{border-radius:28px;padding:16px}
+#profilePickerScreen .np-manage-row{padding:12px 0}
+#addProfileScreen .np-input{min-height:50px;border-radius:999px;padding-inline:16px;background:#24242e;border:1px solid var(--np-glass-line)}
+#addProfileScreen .np-input:focus{outline:2px solid var(--np-primary);outline-offset:2px;box-shadow:none}
+#addProfileScreen .np-avatar-scroll .np-grid{grid-template-columns:repeat(auto-fit,minmax(65px,1fr));gap:16px 10px}
+#addProfileScreen .np-avatar-scroll .np-face{max-width:88px}
+#addProfileScreen .np-avatar-tools .np-chip{min-height:44px;border-radius:999px}
+#addProfileScreen .np-custom{border-radius:24px}
+#modalRoot .np-delete-card{background:#191922;box-shadow:none;border-radius:28px;border:1px solid #ffffff20}
+#modalRoot .np-delete-icon{border-radius:50%}
+#modalRoot .np-dialog-actions button{border-radius:999px;min-height:44px}
+body:not(.glass-off) :is(#profilePickerScreen .np-manage-list,#addProfileScreen .np-fields,#addProfileScreen .np-theme-preview,#addProfileScreen .np-custom,#profilePickerScreen .np-add-choice .np-face){box-shadow:none}
+@media(min-width:800px){#addProfileScreen .np-avatar-scroll .np-grid{grid-template-columns:repeat(auto-fit,minmax(85px,1fr))}}
