@@ -1366,7 +1366,7 @@ Object.assign(Player, {
                     clearTimeout(holdTimer); holdTimer = null;
                     if (this._locked) return;
                     const rect = gest.getBoundingClientRect();
-                    if (Math.abs(dx) > Math.abs(dy) * 1.25 && Math.abs(dx) > 24) {
+                    if (this._settings().swipeToSeek !== false && Math.abs(dx) > Math.abs(dy) * 1.25 && Math.abs(dx) > 24) {
                         if (mp._isSeekBlocked?.()) {
                             mode = 'blocked';
                             mp._blockSeekIfUnsupported?.(Math.round((mp.currentTime || 0) * 1000), 'adapter');

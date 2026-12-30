@@ -2332,7 +2332,7 @@ Object.assign(Player, {
            stays the old reached position), so a failed/unseekable
            restore cannot be clobbered by early near-zero saves.
            An explicit user seek cancels the guard (user intent
-           wins); reaching >=85%/ended still clears as before. */
+           wins); reaching >=watchedThreshold/ended still clears. */
         const restoreTarget = restore || 0;
         let resumeVerified = !restoreTarget;
         let resumeSkipped = false;
@@ -2359,9 +2359,17 @@ Object.assign(Player, {
             if (mp._failed || mp._seeking || mp._seekInFlight || mp._seekFlushScheduled) return;
             const seconds = mp.currentTime;
             const verified = verifyResume();
-            if (verified && (ended || (mp.duration > 60 && seconds >= mp.duration * 0.85))) Storage.saveResume(t, episode, 0);
-            else if (verified && seconds >= 1 && (force || Date.now() - lastSave >= 5000)) {
-                Storage.saveResume(t, episode, seconds);
+            const curSettings = this._settings();
+            const threshPct = (typeof Storage !== 'undefined' && typeof Storage.getWatchedThreshold === 'function'
+                ? Storage.getWatchedThreshold(curSettings)
+                : Math.max(50, Math.min(100, Number(curSettings.watchedThreshold) || 85))) / 100;
+            const resumeMetaTitle = (t.expectedEpMinutes != null || t.isDemoFixture != null)
+                ? t
+                : { ...t, expectedEpMinutes: (t.duration != null ? t.duration : undefined) };
+            if (verified && (ended || (mp.duration > 15 && seconds >= mp.duration * threshPct))) {
+                Storage.saveResume(resumeMetaTitle, episode, 0, mp.duration);
+            } else if (verified && seconds >= 1 && (force || Date.now() - lastSave >= 5000)) {
+                Storage.saveResume(resumeMetaTitle, episode, seconds, mp.duration);
                 lastSave = Date.now();
             }
         };
@@ -2416,7 +2424,10 @@ Object.assign(Player, {
                 }
                 restore = 0;
             }
-            if (typeof PlayerPlus !== 'undefined') PlayerPlus.applyAudioSettings();
+            if (typeof PlayerPlus !== 'undefined') {
+                PlayerPlus.applyAudioSettings();
+                PlayerPlus.applySubtitleCSS?.();
+            }
             this._applyFitMode?.(this._FIT_MODES?.[this._savedFitIndex?.() ?? 0], false);
             this._syncGlassControls?.();
             this._fetchAniskipOnce(t, ep, gen);

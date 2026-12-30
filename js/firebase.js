@@ -171,6 +171,18 @@ const FirebaseAuth = {
     _refreshPromise: null,
     _lastRefreshPermanent: false,
 
+    async _withRefreshLock(name, fn) {
+        try {
+            if (typeof navigator !== 'undefined' && navigator && navigator.locks && typeof navigator.locks.request === 'function') {
+                return await navigator.locks.request(name, fn);
+            }
+        } catch (e) {
+            if (!e || e.name === 'SecurityError' || e.name === 'NotSupportedError') return await fn();
+            throw e;
+        }
+        return await fn();
+    },
+
     async getValidIdToken() {
         /* Deduplicate concurrent refreshes: one in-flight promise,
            cleared on settle so a failure is never cached forever. */
@@ -190,19 +202,29 @@ const FirebaseAuth = {
            token — it only produces 401s and a misleading "rules are
            blocking" message. A still-valid token is still returned. */
         if (!auth.refreshToken || !this.isConfigured()) return (auth.expiresAt && auth.expiresAt > Date.now()) ? auth.idToken : null;
-        try {
-            const r = await this._refresh(auth.refreshToken);
-            const next = Object.assign({}, auth, { idToken: r.idToken, refreshToken: r.refreshToken, expiresAt: r.expiresAt });
-            try { Storage.saveAuthState(next); } catch (e) {}
-            return r.idToken;
-        } catch (e) {
-            const code = String(e.code || '');
-            if (code.indexOf('INVALID_REFRESH_TOKEN') !== -1 || code.indexOf('TOKEN_EXPIRED') !== -1 || code.indexOf('USER_DISABLED') !== -1 || code.indexOf('USER_NOT_FOUND') !== -1) {
-                this._lastRefreshPermanent = true;
-                return null;
+        const lockName = 'ganime-refresh-firebase-' + (auth.uid || 'default');
+        return this._withRefreshLock(lockName, async () => {
+            /* Re-read from localStorage inside the lock: another tab may
+               have refreshed while we waited. */
+            let latest = null;
+            try { latest = (typeof Storage !== 'undefined' && Storage.getAuthState()) || null; } catch (e) { latest = null; }
+            if (!latest || !latest.signedIn || latest.isGuest) return null;
+            if (latest.idToken && latest.expiresAt && latest.expiresAt > Date.now() + 60000) return latest.idToken;
+            if (!latest.refreshToken || !this.isConfigured()) return (latest.expiresAt && latest.expiresAt > Date.now()) ? latest.idToken : null;
+            try {
+                const r = await this._refresh(latest.refreshToken);
+                const next = Object.assign({}, latest, { idToken: r.idToken, refreshToken: r.refreshToken, expiresAt: r.expiresAt });
+                try { Storage.saveAuthState(next); } catch (e) {}
+                return r.idToken;
+            } catch (e) {
+                const code = String(e.code || '');
+                if (code.indexOf('INVALID_REFRESH_TOKEN') !== -1 || code.indexOf('TOKEN_EXPIRED') !== -1 || code.indexOf('USER_DISABLED') !== -1 || code.indexOf('USER_NOT_FOUND') !== -1) {
+                    this._lastRefreshPermanent = true;
+                    return null;
+                }
+                return (latest.expiresAt && latest.expiresAt > Date.now()) ? latest.idToken : null;
             }
-            return (auth.expiresAt && auth.expiresAt > Date.now()) ? auth.idToken : null;
-        }
+        });
     }
 };
 if (typeof window !== 'undefined') window.FirebaseAuth = FirebaseAuth;

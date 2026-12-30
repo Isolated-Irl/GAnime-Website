@@ -128,15 +128,12 @@ const Config = {
         // Playback page (real app)
         loadingOverlay: true,
         contentWarnings: true,
-        preferredAudioLanguage: 'Device language',
+        preferredAudioLanguage: 'Japanese',
         secondaryAudioLanguage: 'None',
         preferredSubtitleLanguage: 'English',
-        secondarySubtitleLanguage: 'None',
-        stripSDH: false,
-        useForcedSubtitles: false,
         preferredLanguagesOnly: false,
         subtitleSize: 18,
-        subtitleOffset: 20,
+        subtitleOffset: 0,
         subtitleBold: false,
 
         // AniSkip (anime skipping — api.aniskip.com community timestamps)
@@ -204,18 +201,8 @@ const Config = {
         // Playback
         swipeToSeek: true,
         seekInterval: 5,   // centre seek buttons + ArrowLeft/Right, seconds (5/10/15/30 via slider)
-        miniPlayer: false,
         privateViewing: false,
         autoFullscreen: true,
-        includeWatchedRandom: false,
-        seekBarThumbnails: true,
-        movieRecommendations: true,
-        bufferMin: 15,
-        bufferMax: 50,
-        bufferStart: 2.5,
-        bufferAfterStall: 5,
-        bufferBack: 30,
-        bufferTargetSize: 64,
         subtitleBgTransparency: 50,
 
         // Content & Discovery

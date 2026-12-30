@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <meta name="robots" content="noindex">
+    <title>GAnime OAuth</title>
+    <style>
+        body {
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #0b0b0f;
+            color: #f4f4f6;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            padding: 24px;
+            box-sizing: border-box;
+        }
+        main {
+            width: 100%;
+            max-width: 420px;
+            background: #16161d;
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: 16px;
+            padding: 24px;
+            text-align: center;
+        }
+        h1 { margin: 0 0 8px; font-size: 20px; }
+        p { margin: 0 0 18px; color: #b7b7c4; font-size: 14px; line-height: 1.45; }
+        a.btn {
+            display: inline-block;
+            width: 100%;
+            box-sizing: border-box;
+            padding: 12px 16px;
+            border-radius: 12px;
+            background: #ffffff;
+            color: #0b0b0f;
+            font-weight: 700;
+            text-decoration: none;
+            font-size: 14px;
+        }
+        a.btn-alt {
+            display: inline-block;
+            margin-top: 10px;
+            color: #b7b7c4;
+            font-size: 13px;
+            text-decoration: underline;
+        }
+    </style>
+</head>
+<body>
+    <main>
+        <h1 id="title">Completing sign-in…</h1>
+        <p id="message">Redirecting back to GAnime.</p>
+        <div id="actions"></div>
+    </main>
+    <script>
+    (function () {
+        'use strict';
+        // NOTE: GAnime-App deep-link scheme/host (ganime://oauth) and state=app_
+        // prefix must be verified when the mobile app is updated.
+        var ALLOWED_PROVIDERS = ['anilist', 'mal', 'simkl'];
+        var ANDROID_PACKAGE = 'com.isolated.ganime'; // verified in /.well-known/assetlinks.json
+
+        function resolveAppOAuthRoute(loc, ua) {
+            var search = (loc && typeof loc.search === 'string') ? loc.search : '';
+            var hash = (loc && typeof loc.hash === 'string') ? loc.hash : '';
+            var sp = new URLSearchParams(search);
+            var hp = new URLSearchParams(hash.charAt(0) === '#' ? hash.slice(1) : hash);
+            var provider = String(sp.get('provider') || hp.get('provider') || '').toLowerCase();
+            if (ALLOWED_PROVIDERS.indexOf(provider) === -1) {
+                return { mode: 'invalid', provider: '', error: 'Invalid or missing tracker provider.' };
+            }
+            var state = String(sp.get('state') || hp.get('state') || '');
+            var normalizedSearch = search ? (search.charAt(0) === '?' ? search : '?' + search) : ('?provider=' + encodeURIComponent(provider));
+            if (normalizedSearch.indexOf('provider=') === -1) {
+                normalizedSearch += (normalizedSearch.length > 1 ? '&' : '') + 'provider=' + encodeURIComponent(provider);
+            }
+            var normalizedHash = hash ? (hash.charAt(0) === '#' ? hash : '#' + hash) : '';
+
+            if (state.indexOf('app_') === 0) {
+                var customUrl = 'ganime://oauth' + normalizedSearch + normalizedHash;
+                var isAndroid = /Android/i.test(String(ua || ''));
+                var targetUrl = isAndroid
+                    ? 'intent://oauth' + normalizedSearch + normalizedHash + '#Intent;scheme=ganime;package=' + ANDROID_PACKAGE + ';end'
+                    : customUrl;
+                return {
+                    mode: 'app',
+                    provider: provider,
+                    isAndroid: isAndroid,
+                    targetUrl: targetUrl,
+                    fallbackUrl: customUrl
+                };
+            }
+            return {
+                mode: 'web',
+                provider: provider,
+                targetUrl: '/' + normalizedSearch + normalizedHash
+            };
+        }
+
+        window.__resolveAppOAuthRoute = resolveAppOAuthRoute;
+
+        if (typeof document === 'undefined' || typeof window === 'undefined' || !window.location) return;
+        var titleEl = document.getElementById('title');
+        var msgEl = document.getElementById('message');
+        var actionsEl = document.getElementById('actions');
+        var route = resolveAppOAuthRoute(window.location, typeof navigator !== 'undefined' ? navigator.userAgent : '');
+
+        if (route.mode === 'invalid') {
+            titleEl.textContent = 'Sign-in could not continue';
+            msgEl.textContent = route.error;
+            return;
+        }
+        if (route.mode === 'web') {
+            window.location.replace(route.targetUrl);
+            return;
+        }
+        var label = route.provider === 'mal' ? 'MyAnimeList' : (route.provider === 'simkl' ? 'Simkl' : 'AniList');
+        titleEl.textContent = 'Return to GAnime App';
+        msgEl.textContent = 'Tap below to finish connecting ' + label + ' in the GAnime app.';
+        var openBtn = document.createElement('a');
+        openBtn.className = 'btn';
+        openBtn.setAttribute('href', route.targetUrl);
+        openBtn.textContent = 'Open in GAnime App';
+        actionsEl.appendChild(openBtn);
+        if (route.isAndroid && route.fallbackUrl && route.fallbackUrl !== route.targetUrl) {
+            var alt = document.createElement('a');
+            alt.className = 'btn-alt';
+            alt.setAttribute('href', route.fallbackUrl);
+            alt.textContent = 'Use direct app link';
+            actionsEl.appendChild(alt);
+        }
+    })();
+    </script>
+</body>
+</html>

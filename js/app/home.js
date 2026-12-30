@@ -173,183 +173,733 @@ Object.assign(App, {
        first — no watched titles, no section. Data comes from the
        watched store's meta snapshots, so cards render even before
        AniList rails land. */
+    _cwToPosInt(v) {
+        const n = Number(v);
+        return (Number.isInteger(n) && n > 0) ? n : 0;
+    },
+    _cwIsEmptyTitle(s) {
+        const t = String(s || '').trim();
+        return !t || t === 'Unknown title' || t === 'Loading…';
+    },
+    _cwAliases(id, meta) {
+        const out = [];
+        const add = a => { if (a && !out.includes(a)) out.push(a); };
+        const m = meta || {};
+        const aId = this._cwToPosInt(m.anilistId);
+        const mId = this._cwToPosInt(m.malId);
+        if (aId) add('a:' + aId);
+        if (mId) add('m:' + mId);
+        const raw = String(id || '').trim();
+        if (raw) {
+            const ma = raw.match(/^a(\d+)$/i);
+            const mm = raw.match(/^mal_(\d+)$/i);
+            if (ma) { const n = this._cwToPosInt(ma[1]); if (n) add('a:' + n); }
+            else if (mm) { const n = this._cwToPosInt(mm[1]); if (n) add('m:' + n); }
+            add('id:' + raw.toLowerCase());
+        }
+        return out;
+    },
+    _cwParseBackfillId(id) {
+        const raw = String(id || '').trim();
+        const ma = raw.match(/^a(\d+)$/i);
+        if (ma) { const n = this._cwToPosInt(ma[1]); if (n) return { kind: 'anilist', num: n, key: raw }; }
+        const mm = raw.match(/^mal_(\d+)$/i);
+        if (mm) { const n = this._cwToPosInt(mm[1]); if (n) return { kind: 'mal', num: n, key: raw }; }
+        // local_<digits> and other ambiguous IDs must NEVER be guessed for live API lookup.
+        return null;
+    },
+    _cwPickRichestMeta(...sources) {
+        const out = {};
+        const pickStr = field => {
+            for (const src of sources) {
+                if (!src) continue;
+                const v = src[field];
+                if (field === 'title') {
+                    if (!this._cwIsEmptyTitle(v)) return String(v).trim();
+                } else if (v != null && String(v).trim() !== '') {
+                    return v;
+                }
+            }
+            return '';
+        };
+        const pickMaxNum = (...fields) => {
+            let best = 0;
+            for (const src of sources) {
+                if (!src) continue;
+                for (const f of fields) {
+                    const n = Number(src[f]);
+                    if (isFinite(n) && n > best) best = n;
+                }
+            }
+            return best;
+        };
+        const title = pickStr('title');
+        if (title) out.title = title;
+        const poster = pickStr('poster');
+        if (poster) out.poster = poster;
+        const cover = pickStr('cover');
+        if (cover) out.cover = cover;
+        const year = pickStr('year');
+        if (year) out.year = year;
+        const type = pickStr('type');
+        if (type) out.type = type;
+        const format = pickStr('format');
+        if (format) out.format = format;
+        const status = pickStr('status');
+        if (status) out.status = status;
+        const nextRelease = pickStr('nextRelease');
+        if (nextRelease) out.nextRelease = nextRelease;
+        const anilistId = pickMaxNum('anilistId');
+        if (anilistId) out.anilistId = anilistId;
+        const malId = pickMaxNum('malId');
+        if (malId) out.malId = malId;
+        const total = pickMaxNum('total', 'eps');
+        if (total) out.total = total;
+        const duration = pickMaxNum('duration');
+        if (duration) out.duration = duration;
+        const nextEp = pickMaxNum('nextEp');
+        if (nextEp) out.nextEp = nextEp;
+        const airingAt = pickMaxNum('airingAt');
+        if (airingAt) out.airingAt = airingAt;
+        for (const src of sources) {
+            if (src && src.hue != null && isFinite(Number(src.hue))) { out.hue = Number(src.hue); break; }
+        }
+        return out;
+    },
+    _cwLookupCachedMeta(ids, meta) {
+        if (typeof Storage === 'undefined' || typeof Storage.getCachedMeta !== 'function') return null;
+        const candidates = new Set(ids || []);
+        const m = meta || {};
+        if (this._cwToPosInt(m.anilistId)) candidates.add('a' + this._cwToPosInt(m.anilistId));
+        if (this._cwToPosInt(m.malId)) candidates.add('mal_' + this._cwToPosInt(m.malId));
+        for (const k of candidates) {
+            const hit = Storage.getCachedMeta(k);
+            if (hit && !hit.miss && hit.data && !this._cwIsEmptyTitle(hit.data.title)) return hit.data;
+        }
+        return null;
+    },
+    _cwUnwatchedSuppressed(keys, unwatched, trackerUpdatedAtMs, hasLocalActivity) {
+        if (!unwatched || typeof unwatched !== 'object') return false;
+        let maxTs = 0;
+        let hasLegacyOne = false;
+        for (const k of keys) {
+            if (!k || !(k in unwatched)) continue;
+            const v = unwatched[k];
+            if (v === 1 || v === true) hasLegacyOne = true;
+            else if (typeof v === 'number' && isFinite(v) && v > maxTs) maxTs = v;
+        }
+        if (hasLegacyOne && !hasLocalActivity) return true;
+        if (maxTs > 1) return !(trackerUpdatedAtMs > maxTs);
+        return false;
+    },
+    _cwAiringAtMs(meta, cached) {
+        const m = meta || {}, c = cached || {};
+        const rawNum = Number(c.airingAt || m.airingAt || 0);
+        if (isFinite(rawNum) && rawNum > 0) return rawNum < 1e12 ? rawNum * 1000 : rawNum;
+        const rel = c.nextRelease || m.nextRelease || '';
+        if (rel) {
+            const parsed = Date.parse(rel);
+            if (isFinite(parsed) && parsed > 0) return parsed;
+        }
+        return 0;
+    },
+    _bindCwLiveRefresh() {
+        if (this._cwLiveBound) return;
+        this._cwLiveBound = true;
+        try {
+            if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+                const refresh = () => {
+                    if (this.currentScreen === 'screen-home' || (typeof document !== 'undefined' && document.getElementById && document.getElementById('homeContinueWatching'))) {
+                        this.renderContinueWatching();
+                    }
+                };
+                window.addEventListener('ganime-cw-dirty', refresh);
+                window.addEventListener('focus', refresh);
+            }
+        } catch (e) {}
+    },
+    _buildCwEntries() {
+        const resumes = Storage.resumePositions() || {};
+        const watched = Storage.getWatched() || {};
+        const localLib = (typeof Storage.getLocalLibrary === 'function') ? (Storage.getLocalLibrary() || {}) : {};
+        const unwatched = (typeof Storage.getUnwatched === 'function') ? (Storage.getUnwatched() || {}) : {};
+        const normStatus = s => (typeof this._normalizeLibStatus === 'function') ? this._normalizeLibStatus(s) : (s ? String(s).toUpperCase() : null);
+        const aliasMap = new Map();
+        const records = [];
+
+        const registerAliases = (rec, id, meta) => {
+            const aliases = this._cwAliases(id, meta);
+            aliases.forEach(a => { if (!aliasMap.has(a)) aliasMap.set(a, rec); });
+            if (id && !rec.ids.includes(id)) rec.ids.push(id);
+        };
+        const findByAliases = (id, meta) => {
+            const aliases = this._cwAliases(id, meta);
+            for (const a of aliases) {
+                if (aliasMap.has(a)) return aliasMap.get(a);
+            }
+            return null;
+        };
+        const mergeResume = (prev, next, preferLocal) => {
+            if (!next) return prev;
+            if (!prev) return next;
+            const prevAt = Number(prev.at) || 0;
+            const nextAt = Number(next.at) || 0;
+            if (Math.abs(prevAt - nextAt) <= 1000 && preferLocal) return prev;
+            return nextAt > prevAt ? next : prev;
+        };
+        const upsertLocal = id => {
+            const w = watched[id];
+            const rawR = resumes[id];
+            const l = localLib[id];
+            const tc = (this.titleCache && this.titleCache[id]) || {};
+            const baseMeta = this._cwPickRichestMeta(rawR && rawR.meta, w && w.meta, l && l.meta, tc);
+            const cachedMeta = this._cwLookupCachedMeta([id], baseMeta);
+            const meta = this._cwPickRichestMeta(baseMeta, cachedMeta);
+            // Short-clip guard when surfacing local resumes (demo fixtures exempted)
+            let validR = null;
+            if (rawR && rawR.seconds > 0) {
+                const clipTitle = { id, demo: !!(meta.demo || tc.demo), isDemoFixture: !!(tc.isDemoFixture), duration: rawR.duration ? rawR.duration / 60 : (meta.duration || tc.duration), expectedEpMinutes: tc.expectedEpMinutes || meta.expectedEpMinutes };
+                const canTrack = (typeof Storage.shouldTrackClip === 'function')
+                    ? Storage.shouldTrackClip(clipTitle, rawR.seconds, rawR.duration)
+                    : true;
+                if (canTrack) validR = rawR;
+            }
+            const eps = (w && Array.isArray(w.eps)) ? w.eps.filter(n => Number.isFinite(Number(n)) && Number(n) > 0).map(Number) : [];
+            if (!eps.length && !validR) return;
+            const updatedAt = Math.max((w && w.updatedAt) || 0, (validR && validR.at) || 0);
+            const status = normStatus(l && l.status);
+            let rec = findByAliases(id, meta);
+            if (!rec) {
+                rec = {
+                    id,
+                    ids: [id],
+                    eps: [...new Set(eps)].sort((a, b) => a - b),
+                    resume: validR,
+                    trackerProgress: 0,
+                    meta,
+                    status,
+                    updatedAt,
+                    hasLocalActivity: eps.length > 0 || !!validR
+                };
+                records.push(rec);
+            } else {
+                rec.eps = [...new Set(rec.eps.concat(eps))].sort((a, b) => a - b);
+                rec.resume = mergeResume(rec.resume, validR, true);
+                rec.meta = this._cwPickRichestMeta(rec.meta, meta);
+                rec.updatedAt = Math.max(rec.updatedAt, updatedAt);
+                rec.hasLocalActivity = rec.hasLocalActivity || eps.length > 0 || !!validR;
+                if (!rec.status && status) rec.status = status;
+                if (status === 'REPEATING') rec.status = 'REPEATING';
+                if (!rec.id.startsWith('a') && id.startsWith('a')) rec.id = id;
+            }
+            registerAliases(rec, id, rec.meta);
+        };
+
+        const localIds = [...new Set([...Object.keys(watched), ...Object.keys(resumes)])];
+        localIds.forEach(upsertLocal);
+
+        // Apply _pendingProgress overlay to local records
+        try {
+            if (typeof Tracker !== 'undefined' && typeof Tracker._pending === 'function') {
+                const pending = Tracker._pending() || {};
+                Object.values(pending).forEach(p => {
+                    if (!p) return;
+                    const rec = findByAliases(p.titleId, { anilistId: p.anilistId, malId: p.malId });
+                    if (!rec) return;
+                    if (p.lowered) rec.eps = rec.eps.filter(n => n <= p.progress);
+                    else if (p.progress > 0) {
+                        const set = new Set(rec.eps);
+                        const curMax = rec.eps.length ? Math.max(...rec.eps) : 0;
+                        for (let n = curMax + 1; n <= p.progress; n++) set.add(n);
+                        rec.eps = [...set].sort((a, b) => a - b);
+                    }
+                    if (p.status) rec.status = normStatus(p.status) || rec.status;
+                });
+            }
+        } catch (e) {}
+
+        // Merge active tracker CURRENT & REPEATING entries using canonical alias index
+        if ((Storage.getSettings().continueWatchingSource || 'tracked') === 'tracked' && this.activeTrackerName && this.activeTrackerName() !== 'Local') {
+            if ((!this.trackingLists || this.trackingListsProvider !== this.activeTrackerName() || Date.now() - this.trackingListsAt > 60000) && !this.trackingFetch && typeof this.fetchTrackingLists === 'function') {
+                this.fetchTrackingLists().then(lists => { if (lists && this.currentScreen === 'screen-home' && this.trackingListsProvider === this.activeTrackerName() && Date.now() - this.trackingListsAt < 60000) this.renderContinueWatching(); });
+            }
+            if (this.trackingLists && this.trackingListsProvider === this.activeTrackerName()) {
+                ['CURRENT', 'REPEATING'].forEach(key => {
+                    const g = this.trackingLists[key];
+                    if (!g) return;
+                    (g.entries || []).forEach(le => {
+                        if (!le || !le.progress || !le.media) return;
+                        const m = le.media;
+                        const id = m.id;
+                        const trackerMeta = this._cwPickRichestMeta({
+                            title: m.title,
+                            poster: m.poster,
+                            cover: m.cover,
+                            total: (typeof this.episodeTotal === 'function') ? this.episodeTotal(m) : (m.eps || 0),
+                            anilistId: m.anilistId,
+                            malId: m.malId,
+                            year: m.year,
+                            hue: m.hue,
+                            duration: m.duration,
+                            nextEp: m.nextEp,
+                            nextRelease: m.nextRelease,
+                            airingAt: m.airingAt
+                        });
+                        const trackerUpdatedAtMs = le.updatedAt ? (Number(le.updatedAt) > 1e12 ? Number(le.updatedAt) : Number(le.updatedAt) * 1000) : 0;
+                        const matched = findByAliases(id, trackerMeta);
+                        const unwatchedKeys = matched ? [...new Set([...matched.ids, id, ...(trackerMeta.anilistId ? ['a' + trackerMeta.anilistId] : []), ...(trackerMeta.malId ? ['mal_' + trackerMeta.malId] : [])])] : [id, ...(trackerMeta.anilistId ? ['a' + trackerMeta.anilistId] : []), ...(trackerMeta.malId ? ['mal_' + trackerMeta.malId] : [])];
+                        const suppressed = this._cwUnwatchedSuppressed(unwatchedKeys, unwatched, trackerUpdatedAtMs, !!(matched && matched.hasLocalActivity));
+                        if (matched) {
+                            const cachedMeta = this._cwLookupCachedMeta(unwatchedKeys, trackerMeta);
+                            matched.meta = this._cwPickRichestMeta(matched.meta, trackerMeta, cachedMeta);
+                            if (key === 'REPEATING' || normStatus(le.status) === 'REPEATING') matched.status = 'REPEATING';
+                            else if (!matched.status) matched.status = normStatus(le.status || key);
+                            if (!suppressed) {
+                                matched.trackerProgress = Math.max(matched.trackerProgress || 0, le.progress);
+                                if (trackerUpdatedAtMs) matched.updatedAt = Math.max(matched.updatedAt || 0, trackerUpdatedAtMs);
+                            }
+                            registerAliases(matched, id, matched.meta);
+                        } else if (!suppressed) {
+                            const cachedMeta = this._cwLookupCachedMeta(unwatchedKeys, trackerMeta);
+                            const mergedMeta = this._cwPickRichestMeta(trackerMeta, cachedMeta);
+                            const rec = {
+                                id,
+                                ids: [id],
+                                eps: [],
+                                resume: null,
+                                trackerProgress: le.progress,
+                                meta: mergedMeta,
+                                status: normStatus(le.status || key),
+                                updatedAt: trackerUpdatedAtMs || 1,
+                                hasLocalActivity: false
+                            };
+                            records.push(rec);
+                            registerAliases(rec, id, mergedMeta);
+                        }
+                    });
+                });
+            }
+        }
+
+        const now = Date.now();
+        const filtered = records.filter(e => {
+            const meta = e.meta || {};
+            const t = (this.titleCache && this.titleCache[e.id]) || {};
+            const total = Math.max(meta.total || 0, (typeof this.episodeTotal === 'function' ? this.episodeTotal(t) : (t.eps || 0)), t.nextEp || 0, meta.nextEp || 0);
+            const watchedCount = Math.max(e.eps.length, e.trackerProgress || 0);
+            const isRewatch = e.status === 'REPEATING';
+            // Rewatch keeps active mid-episode resume (and REPEATING items) visible even when watchedCount >= total
+            if (!isRewatch && !e.resume && total && watchedCount >= total) return false;
+            // Compute next episode for unaired gate
+            let next = (e.trackerProgress || 0) + 1;
+            while (e.eps.includes(next)) next++;
+            if (e.resume) next = e.resume.ep || 1;
+            e._next = next;
+            e._total = total;
+            e._watchedCount = watchedCount;
+            // Unaired next-episode gate (fail open if airing metadata missing or stale)
+            if (!e.resume) {
+                const airingAtMs = this._cwAiringAtMs(meta, t);
+                const nextAirEp = Number(t.nextEp || meta.nextEp) || 0;
+                if (airingAtMs > now && nextAirEp > 0 && nextAirEp <= next) return false;
+            }
+            return true;
+        });
+        filtered.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+        return filtered;
+    },
+    async _cwBackfillMissing(entries, opts) {
+        if (this._cwBackfillInFlight) return this._cwBackfillInFlight;
+        if (typeof AniList === 'undefined') return;
+        const force = !!(opts && opts.force);
+        const anilistIds = [];
+        const malIds = [];
+        const idMap = new Map();
+        (entries || []).forEach(e => {
+            const parsed = this._cwParseBackfillId(e.id);
+            if (!parsed) return; // local_<digits> & ambiguous IDs skipped safely
+            if (!force && typeof Storage.getCachedMeta === 'function') {
+                const hit = Storage.getCachedMeta(parsed.key);
+                if (hit) return;
+            }
+            if (parsed.kind === 'anilist' && typeof AniList.byIds === 'function') {
+                anilistIds.push(parsed.num);
+                idMap.set('a:' + parsed.num, parsed.key);
+            } else if (parsed.kind === 'mal' && typeof AniList.byMalIds === 'function') {
+                malIds.push(parsed.num);
+                idMap.set('m:' + parsed.num, parsed.key);
+            }
+        });
+        if (!anilistIds.length && !malIds.length) return;
+        this._cwBackfillInFlight = (async () => {
+            try {
+                const batchCache = [];
+                const cacheTitlesArr = [];
+                if (anilistIds.length) {
+                    const res = await AniList.byIds(anilistIds);
+                    const byId = (res && res.byId) || {};
+                    const pending = new Set((res && res.pending) || []);
+                    for (const num of new Set(anilistIds)) {
+                        const key = idMap.get('a:' + num);
+                        if (byId[num]) {
+                            batchCache.push({ key, data: { ...byId[num], id: key } });
+                            cacheTitlesArr.push({ ...byId[num], id: key });
+                        } else if (!pending.has(num)) {
+                            batchCache.push({ key, miss: true });
+                        }
+                    }
+                }
+                if (malIds.length) {
+                    const res = await AniList.byMalIds(malIds);
+                    const byMal = (res && res.byMal) || {};
+                    const pending = new Set((res && res.pending) || []);
+                    for (const num of new Set(malIds)) {
+                        const key = idMap.get('m:' + num);
+                        if (byMal[num]) {
+                            batchCache.push({ key, data: { ...byMal[num], id: key } });
+                            cacheTitlesArr.push({ ...byMal[num], id: key });
+                        } else if (!pending.has(num)) {
+                            batchCache.push({ key, miss: true });
+                        }
+                    }
+                }
+                if (batchCache.length && typeof Storage.putCachedMetaBatch === 'function') {
+                    Storage.putCachedMetaBatch(batchCache);
+                }
+                if (cacheTitlesArr.length && typeof this.cacheTitles === 'function') {
+                    this.cacheTitles(cacheTitlesArr, { fetchedAt: Date.now() });
+                }
+                if (cacheTitlesArr.length && this.currentScreen === 'screen-home') {
+                    this.renderContinueWatching();
+                }
+            } finally {
+                this._cwBackfillInFlight = null;
+            }
+        })();
+        return this._cwBackfillInFlight;
+    },
     renderContinueWatching() {
+        this._bindCwLiveRefresh();
         const cw = document.getElementById('homeContinueWatching');
         if (!cw) return;
         const prefs = Storage.getSettings();
         if (prefs.showContinueWatching === false) { cw.innerHTML = ''; return; }
         cw.dataset.style = prefs.continueWatchingStyle || 'wide';
-        const resumes = Storage.resumePositions();
-        const map = Storage.getWatched();
-        let entries = [...new Set([...Object.keys(map), ...Object.keys(resumes)])]
-            .map(id => ({ id, eps: map[id]?.eps || [], resume: resumes[id], meta: resumes[id]?.meta || map[id]?.meta, updatedAt: Math.max(map[id]?.updatedAt || 0, resumes[id]?.at || 0) }))
-            .filter(e => e.eps.length || e.resume)
-            .sort((a, b) => b.updatedAt - a.updatedAt);
-        /* Tracking merge: with AniList connected, its Watching and
-           Rewatching progress joins in — the shown count is the
-           further-along of local marks and tracker progress.
-           The Tracking page's Data Source selector (Fix 8b) gates
-           this: 'tracked' merges as below; 'cloud' shows only the
-           app's own store (the future GAnime Cloud source). */
-        if ((Storage.getSettings().continueWatchingSource || 'tracked') === 'tracked' && this.activeTrackerName() !== 'Local') {
-            if ((!this.trackingLists || this.trackingListsProvider !== this.activeTrackerName() || Date.now() - this.trackingListsAt > 60000) && !this.trackingFetch) {
-                this.fetchTrackingLists().then(lists => { if (lists && this.currentScreen === 'screen-home' && this.trackingListsProvider === this.activeTrackerName() && Date.now() - this.trackingListsAt < 60000) this.renderContinueWatching(); });
-            }
-            if (this.trackingLists && this.trackingListsProvider === this.activeTrackerName()) {
-                const byId = {};
-                entries.forEach(e => { byId[e.id] = e; });
-                ['CURRENT', 'REPEATING'].forEach(key => {
-                    const g = this.trackingLists[key];
-                    if (!g) return;
-                    (g.entries || []).forEach(le => {
-                        if (!le.progress || !le.media) return;
-                        const id = le.media.id;
-                        const meta = { title: le.media.title, poster: le.media.poster, cover: le.media.cover, total: this.episodeTotal(le.media), anilistId: le.media.anilistId, year: le.media.year, hue: le.media.hue };
-                        if (byId[id]) {
-                            byId[id].trackerProgress = Math.max(byId[id].trackerProgress || 0, le.progress);
-                            if (le.updatedAt) byId[id].updatedAt = Math.max(byId[id].updatedAt || 0, le.updatedAt * 1000);
-                            if (!byId[id].meta) byId[id].meta = meta;
-                        } else {
-                            const ne = { id, eps: [], trackerProgress: le.progress, updatedAt: le.updatedAt ? le.updatedAt * 1000 : 1, meta };
-                            entries.push(ne); byId[id] = ne;
-                        }
-                    });
-                });
-                entries.sort((a, b) => b.updatedAt - a.updatedAt);
-            }
-        }
-        /* Completed titles leave Continue Watching (2026-10-28):
-           a finished series is not something to continue. The
-           math matches the card's own done rule (total known +
-           watched >= total); unknown totals never count as done,
-           so those titles stay. Runs after the tracker merge, so
-           a tracker push that completes a title hides it too. */
-        entries = entries.filter(e => {
-            const meta = e.meta || {};
-            const t = this.titleCache[e.id] || {};
-            const total = Math.max(meta.total || 0, this.episodeTotal(t), t.nextEp || 0, meta.nextEp || 0);
-            const watchedCount = Math.max(e.eps.length, e.trackerProgress || 0);
-            return e.resume || !(total && watchedCount >= total);
-        });
-        /* P2 CW dismiss: hide-until-update, local per profile.
-           A card hidden at time T reappears when its watched/
-           resume/tracker updatedAt moves past T. Restore via
-           the Show hidden toggle. Not synced (no cloud field). */
+        let entries = this._buildCwEntries();
+        /* P2 CW dismiss: hide-until-update, synced via Step 2 cwDismissed. */
         const dismissed = this._cwDismissed();
-        const isHidden = e => dismissed[e.id] && (e.updatedAt || 0) <= dismissed[e.id];
+        const dismissedTs = e => {
+            let max = 0;
+            (e.ids || [e.id]).forEach(k => { if (dismissed[k] && dismissed[k] > max) max = dismissed[k]; });
+            return max;
+        };
+        const isHidden = e => { const ts = dismissedTs(e); return ts > 0 && (e.updatedAt || 0) <= ts; };
         const hiddenCount = entries.filter(isHidden).length;
         if (!this._cwShowHidden) entries = entries.filter(e => !isHidden(e));
-        if (!entries.length && !hiddenCount) { cw.innerHTML = ''; return; }
+        const resolved = [];
+        const unresolved = [];
+        entries.forEach(e => {
+            const cached = (this.titleCache && this.titleCache[e.id]) || {};
+            const meta = e.meta || {};
+            const name = !this._cwIsEmptyTitle(meta.title) ? meta.title : (!this._cwIsEmptyTitle(cached.title) ? cached.title : '');
+            if (name) resolved.push(e);
+            else unresolved.push(e);
+        });
+        if (unresolved.length) {
+            this._cwUnresolvedList = unresolved;
+            this._cwBackfillMissing(unresolved).catch(() => {});
+        } else {
+            this._cwUnresolvedList = [];
+        }
+        this._cwResolvedList = resolved;
+        if (!resolved.length && !unresolved.length && !hiddenCount) { cw.innerHTML = ''; return; }
+        const escFn = s => (typeof this._escEp === 'function') ? this._escEp(s) : this.esc(s);
+        const sidFn = s => (typeof this._sid === 'function') ? this._sid(s) : String(s).replace(/'/g, "\\'");
+        const cleanupBtn = unresolved.length
+            ? ` <button class="btn-mini cw-cleanup-toggle" aria-expanded="${!!this._cwCleanupOpen}" onclick="App.toggleCwCleanup()">Needs cleanup (${unresolved.length})</button>`
+            : '';
+        const cleanupDrawer = (unresolved.length && this._cwCleanupOpen)
+            ? `<div class="cw-cleanup-drawer">
+                <div class="cw-cleanup-head">
+                    <span class="setting-desc">Unresolved entries (${unresolved.length}) — nothing is deleted automatically.</span>
+                    <button class="btn-mini" onclick="App.cwRetryBackfill()">Retry lookup</button>
+                </div>
+                ${unresolved.map(e => {
+                    const isLocal = /^local_\d+$/i.test(String(e.id || ''));
+                    const detail = e.resume ? ('Resume EP ' + (e.resume.ep || 1)) : (e.eps.length + ' watched');
+                    return `<div class="cw-cleanup-row">
+                        <span class="setting-desc">${escFn(e.id)} · ${escFn(detail)}${isLocal ? ' · ID type unconfirmed' : ''}</span>
+                        <span class="cw-cleanup-actions">
+                            ${isLocal ? '' : `<button class="btn-mini" onclick="App.cwRetryBackfill('${sidFn(e.id)}')">Retry</button>`}
+                            <button class="btn-mini cw-danger" onclick="App.cwRemoveTitle('${sidFn(e.id)}')">Remove</button>
+                        </span>
+                    </div>`;
+                }).join('')}
+            </div>`
+            : '';
         cw.innerHTML = `
             <div class="home-section">
-                <div class="section-label">Continue watching${hiddenCount ? ` <button class="btn-mini cw-hidden-toggle" onclick="App.toggleCwHidden()">${this._cwShowHidden ? 'Hide hidden' : 'Show hidden (' + hiddenCount + ')'}</button>` : ''}</div>
+                <div class="section-label cw-heading"><span>Continue watching</span><div class="cw-heading-actions">${hiddenCount ? ` <button class="btn-mini cw-hidden-toggle" aria-expanded="${!!this._cwShowHidden}" onclick="App.toggleCwHidden()">${this._cwShowHidden ? 'Hide hidden' : 'Show hidden (' + hiddenCount + ')'}</button>` : ''}${cleanupBtn}</div></div>
                 <div class="rail-row">
-                    ${entries.map(e => {
-                        const cached = this.titleCache[e.id];
+                    ${resolved.map(e => {
+                        const cached = this.titleCache && this.titleCache[e.id];
                         const meta = e.meta || {};
-                        if (!cached && meta.title) {
-                            /* Seed a minimal title so Details/streams
-                               can open this card in a fresh session.
-                               Thin + stale: it fills gaps only and
-                               ensureTitle() will hydrate it. */
+                        if (!cached && !this._cwIsEmptyTitle(meta.title) && typeof this.cacheTitles === 'function') {
                             this.cacheTitles([{
                                 id: e.id, title: meta.title, poster: meta.poster || '', cover: meta.cover || '',
-                                eps: meta.total || 0, anilistId: meta.anilistId || null, year: meta.year || '',
-                                hue: meta.hue || 210, type: 'TV', score: '', synopsis: '', genres: [], studio: '', duration: 24
+                                eps: meta.total || 0, anilistId: meta.anilistId || null, malId: meta.malId || null, year: meta.year || '',
+                                hue: meta.hue || 210, type: meta.type || 'TV', score: '', synopsis: '', genres: [], studio: '', duration: meta.duration || 24
                             }], { fetchedAt: 0 });
                         }
-                        const t = this.titleCache[e.id] || {};
-                        const name = meta.title || t.title || 'Unknown title';
-                        const total = Math.max(meta.total || 0, this.episodeTotal(t), t.nextEp || 0, meta.nextEp || 0);
-                        const watchedCount = Math.max(e.eps.length, e.trackerProgress || 0);
-                        let next = (e.trackerProgress || 0) + 1;
-                        while (e.eps.includes(next)) next++;
-                        if (e.resume) next = e.resume.ep || 1;
+                        const t = (this.titleCache && this.titleCache[e.id]) || {};
+                        const name = !this._cwIsEmptyTitle(meta.title) ? meta.title : t.title;
+                        const total = e._total || Math.max(meta.total || 0, (typeof this.episodeTotal === 'function' ? this.episodeTotal(t) : 0), t.nextEp || 0, meta.nextEp || 0);
+                        const watchedCount = e._watchedCount || Math.max(e.eps.length, e.trackerProgress || 0);
+                        const next = e._next || 1;
                         const epData = (meta.anilistId || t.anilistId) ? Storage.getEpisodeData(meta.anilistId || t.anilistId) : null;
                         const nextEp = epData && epData.eps ? epData.eps.find(x => x.n === next) : null;
                         const resumeTime = e.resume ? Math.floor(e.resume.seconds / 60) + ':' + String(Math.floor(e.resume.seconds % 60)).padStart(2, '0') : '';
                         const sub = e.resume
                             ? (t.type === 'Movie' ? 'Resume' : 'Resume EP ' + next) + ' at ' + resumeTime
-                            : 'EP ' + next + (nextEp && nextEp.title ? ' · ' + this._escEp(nextEp.title) : '') + (total ? ' · ' + watchedCount + '/' + total + ' watched' : '');
+                            : 'EP ' + next + (nextEp && nextEp.title ? ' · ' + escFn(nextEp.title) : '') + (total ? ' · ' + watchedCount + '/' + total + ' watched' : '');
                         const pct = total ? Math.max(0, Math.min(100, Math.round(watchedCount / total * 100))) : 0;
-                        const artwork=prefs.continueWatchingStyle==='poster'?(meta.poster||t.poster||meta.cover||t.cover):(meta.cover||t.cover||meta.poster||t.poster);
-                        const art = this._safeImgUrl(artwork)
-                            ? `background-image:url('${this._safeImgUrl(artwork)}'); background-size:cover; background-position:center 30%`
+                        const artwork = prefs.continueWatchingStyle === 'poster' ? (meta.poster || t.poster || meta.cover || t.cover) : (meta.cover || t.cover || meta.poster || t.poster);
+                        const safeArt = (typeof this._safeImgUrl === 'function') ? this._safeImgUrl(artwork) : artwork;
+                        const art = safeArt
+                            ? `background-image:url('${safeArt}'); background-size:cover; background-position:center 30%`
                             : `background:linear-gradient(150deg, hsl(${meta.hue || t.hue || 210} 60% 38%), hsl(${(meta.hue || t.hue || 210) + 45} 65% 20%))`;
                         const hidden = isHidden(e);
+                        const menuOpen = this._cwMenuId === e.id;
+                        const sid = sidFn(e.id);
                         return `
-                        <div class="cw-card${hidden ? ' cw-card-hidden' : ''}" onclick="App.openStreams('${this._sid(e.id)}', ${e.resume ? e.resume.ep : next})"
-                            ${cached ? `onmouseenter="App.hoverIn(this,'${this._sid(e.id)}')" onmouseleave="App.hoverOut()"` : ''}>
-                            <div class="cw-art" style="${art}"><span>▶</span><button class="cw-dismiss" title="${hidden ? 'Restore to Continue Watching' : 'Hide from Continue Watching'}" aria-label="${hidden ? 'Restore' : 'Hide'} ${this._escEp(name)}" onclick="event.stopPropagation(); App.${hidden ? 'restoreCw' : 'dismissCw'}('${this._sid(e.id)}')">${hidden ? '↩' : '✕'}</button></div>
+                        <div class="cw-card${hidden ? ' cw-card-hidden' : ''}" onclick="App.openStreams('${sid}', ${e.resume ? e.resume.ep : next})"
+                            ${cached ? `onmouseenter="App.hoverIn(this,'${sid}')" onmouseleave="App.hoverOut()"` : ''}>
+                            <div class="cw-art" style="${art}"><button type="button" class="cw-play" aria-label="Open sources for ${escFn(name)}" onclick="event.stopPropagation(); App.openStreams('${sid}', ${e.resume ? e.resume.ep : next})">▶</button><button class="cw-dismiss" title="${hidden ? 'Restore to Continue Watching' : 'Hide from Continue Watching'}" aria-label="${hidden ? 'Restore' : 'Hide'} ${escFn(name)}" onclick="event.stopPropagation(); App.${hidden ? 'restoreCw' : 'dismissCw'}('${sid}')">${hidden ? '↩' : '✕'}</button><button class="cw-more" title="More actions" aria-label="More actions for ${escFn(name)}" aria-expanded="${menuOpen}" onclick="event.stopPropagation(); App.toggleCwMenu('${sid}')">⋯</button></div>
                             <div class="cw-info">
-                                <div class="cw-title">${this._escEp(name)}</div>
+                                <div class="cw-title">${escFn(name)}</div>
                                 <div class="setting-desc">${sub}</div>
-                                <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+                                <div class="progress-track" role="progressbar" aria-label="Watching progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><div class="progress-fill" style="width:${pct}%"></div></div>
                             </div>
+                            ${menuOpen ? `<div class="cw-menu" onclick="event.stopPropagation()">${e.resume ? `<button class="btn-mini" onclick="App.cwClearResume('${sid}')">Clear resume</button>` : ''}<button class="btn-mini cw-danger" onclick="App.cwRemoveTitle('${sid}')">Remove from Library &amp; reset</button></div>` : ''}
                         </div>`;
                     }).join('')}
                 </div>
+                ${cleanupDrawer}
             </div>`;
     },
 
     _cwDismissedKey() { return 'ganime_cw_dismissed_' + (Storage.getActiveProfileId() || 'guest'); },
     _cwDismissed() {
-        try { return JSON.parse(localStorage.getItem(this._cwDismissedKey()) || '{}') || {}; } catch (e) { return {}; }
+        return Storage._read(this._cwDismissedKey(), {}) || {};
     },
     dismissCw(id) {
         const d = this._cwDismissed();
-        d[id] = Date.now();
-        try { localStorage.setItem(this._cwDismissedKey(), JSON.stringify(d)); } catch (e) {}
+        d[id] = (typeof Sync !== 'undefined' && Sync._nowTs) ? Sync._nowTs() : Date.now();
+        Storage._write(this._cwDismissedKey(), d);
+        this._cwMenuId = null;
         this.renderContinueWatching();
+        try {
+            if (typeof UI !== 'undefined' && typeof UI.toast === 'function') {
+                UI.toast('Hidden from Continue Watching', 'info', {
+                    duration: 4000,
+                    actionLabel: 'Undo',
+                    onAction: () => this.restoreCw(id)
+                });
+            }
+        } catch (e) {}
     },
     restoreCw(id) {
+        const pid = Storage.getActiveProfileId() || 'guest';
         const d = this._cwDismissed();
         delete d[id];
-        try { localStorage.setItem(this._cwDismissedKey(), JSON.stringify(d)); } catch (e) {}
+        Storage._write(this._cwDismissedKey(), d);
+        try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('cwDismissed', pid, id); } catch (e) {}
         this.renderContinueWatching();
     },
     toggleCwHidden() { this._cwShowHidden = !this._cwShowHidden; this.renderContinueWatching(); },
+    toggleCwCleanup() { this._cwCleanupOpen = !this._cwCleanupOpen; this.renderContinueWatching(); },
+    toggleCwMenu(id) { this._cwMenuId = (this._cwMenuId === id) ? null : id; this.renderContinueWatching(); },
+    cwRetryBackfill(singleId) {
+        const list = singleId ? [{ id: singleId }] : (this._cwUnresolvedList || []);
+        return this._cwBackfillMissing(list, { force: true });
+    },
+    cwClearResume(id) {
+        this._cwMenuId = null;
+        if (typeof Storage.clearResume === 'function') Storage.clearResume(id);
+        this.renderContinueWatching();
+    },
+    async cwRemoveTitle(id) {
+        this._cwMenuId = null;
+        let ok = true;
+        try {
+            if (typeof UI !== 'undefined' && typeof UI.confirm === 'function') {
+                ok = await UI.confirm({
+                    title: 'Remove from Library & reset?',
+                    message: 'This clears resume progress, local watched episodes, and the Library entry for this title.',
+                    confirmText: 'Remove',
+                    cancelText: 'Cancel',
+                    danger: true
+                });
+            } else if (typeof confirm === 'function') {
+                ok = confirm('Remove this title from Library and reset its progress?');
+            }
+        } catch (e) { ok = false; }
+        if (!ok) return;
+        const targets = new Set([id]);
+        const match = [...(this._cwResolvedList || []), ...(this._cwUnresolvedList || [])].find(e => e.id === id);
+        if (match && Array.isArray(match.ids)) match.ids.forEach(k => targets.add(k));
+        targets.forEach(k => {
+            if (typeof Storage.removeFromLibraryAndReset === 'function') Storage.removeFromLibraryAndReset(k);
+        });
+        this.renderContinueWatching();
+        if (this.currentScreen === 'screen-library' && typeof this.renderLibrary === 'function') this.renderLibrary();
+    },
 
+    _collectionsNormalized(opts) {
+        const raw = Storage.getSettings().websiteCollections || [];
+        return (typeof Storage._slimCollections === 'function')
+            ? Storage._slimCollections(raw, { seedCache: !!(opts ? opts.seedCache !== false : true) })
+            : [];
+    },
+    _collectionResolveItem(item) {
+        const k = item && (item.k || item.id);
+        if (!k) return null;
+        if (this.titleCache && this.titleCache[k]) return this.titleCache[k];
+        if (typeof Storage.getCachedMeta === 'function') {
+            const hit = Storage.getCachedMeta(k);
+            if (hit && !hit.miss && hit.data) {
+                if (typeof this.cacheTitles === 'function') this.cacheTitles([{ ...hit.data, id: k }], { fetchedAt: 0 });
+                return { ...hit.data, id: k };
+            }
+        }
+        return (typeof this.titleById === 'function') ? this.titleById(k) : { id: k, title: 'Unknown title', isPlaceholder: true };
+    },
     renderCollections() {
         const root = document.getElementById('homeCollections');
         if (!root) return;
-        const folders = Storage.getSettings().websiteCollections || [];
+        const folders = this._collectionsNormalized({ seedCache: true });
         root.innerHTML = folders.filter(folder => folder.items.length).map(folder => {
-            folder.items.forEach(title => { if (!this.titleCache[title.id]) this.cacheTitles([title], { fetchedAt: 0 }); });
+            const cards = folder.items.map(it => this._collectionResolveItem(it)).filter(Boolean);
             return `<section class="home-section"><h3 class="section-label">${this.esc(folder.name)}</h3>
-                <div class="rail-row">${folder.items.map(title => this.posterCardHTML(this.titleById(title.id))).join('')}</div></section>`;
+                <div class="rail-row">${cards.map(t => this.posterCardHTML(t)).join('')}</div></section>`;
         }).join('');
     },
 
     collectionPicker(forTitle = false) {
-        const folders = Storage.getSettings().websiteCollections || [];
+        const folders = this._collectionsNormalized({ seedCache: true });
         const rows = folders.map((folder, i) => {
-            if (!forTitle) return `<p>${this.esc(folder.name)} · ${folder.items.length} titles</p>`;
-            const included = folder.items.some(t => t.id === this.currentTitleId);
-            return `<button class="btn-secondary" onclick="App.toggleCollectionTitle(${i})">${included ? '✓ ' : ''}${this.esc(folder.name)}</button>`;
+            const controls = `<span class="mh-collection-actions">
+                <button type="button" class="btn-mini" aria-label="Move ${this.esc(folder.name)} up" ${i === 0 ? 'disabled' : ''} onclick="App.moveCollection(${i}, -1, ${!!forTitle})">↑</button>
+                <button type="button" class="btn-mini" aria-label="Move ${this.esc(folder.name)} down" ${i === folders.length - 1 ? 'disabled' : ''} onclick="App.moveCollection(${i}, 1, ${!!forTitle})">↓</button>
+                <button type="button" class="btn-mini" onclick="App.renameCollectionPrompt(${i}, ${!!forTitle})">Rename</button>
+                <button type="button" class="btn-mini cw-danger" onclick="App.deleteCollection(${i}, ${!!forTitle})">Delete</button>
+            </span>`;
+            if (!forTitle) return `<div class="mh-collection-row"><span class="mh-collection-name">${this.esc(folder.name)}<small>${folder.items.length} titles</small></span>${controls}</div>`;
+            const included = folder.items.some(t => (t.k || t.id) === this.currentTitleId);
+            return `<div class="mh-collection-row"><button class="btn-secondary mh-collection-name" onclick="App.toggleCollectionTitle(${i})">${included ? '✓ ' : ''}${this.esc(folder.name)}</button>${controls}</div>`;
         });
-        this.openModal(`<h3 class="modal-title">Collections</h3>${rows.join('')}
-            <form onsubmit="event.preventDefault(); App.createCollection(this.elements.folder.value, ${forTitle})">
+        this.openModal(`<h3 class="modal-title">Collections</h3><div class="mh-collection-list">${rows.join('')}</div>
+            <form class="mh-collection-create" onsubmit="event.preventDefault(); App.createCollection(this.elements.folder.value, ${forTitle})">
                 <input class="app-input" name="folder" required maxlength="80" placeholder="Collection name" aria-label="Collection name">
                 <button class="btn-secondary">Create collection</button></form>
             <button class="btn-primary" onclick="App.closeModal()">Done</button>`);
     },
 
     createCollection(name, forTitle) {
-        const folders = Storage.getSettings().websiteCollections || [];
-        name = name.trim();
+        const folders = this._collectionsNormalized({ seedCache: true });
+        name = String(name || '').trim();
         if (!name || folders.some(f => f.name === name)) return;
-        Storage.updateSetting('websiteCollections', [...folders, { name, items: [] }]);
+        const now = Date.now();
+        const next = [...folders, {
+            id: 'col_' + now.toString(36),
+            name,
+            order: folders.length,
+            updatedAt: now,
+            items: []
+        }];
+        Storage.updateSetting('websiteCollections', next);
         this.collectionPicker(forTitle);
     },
 
+    renameCollectionPrompt(index, forTitle) {
+        const folders = this._collectionsNormalized({ seedCache: true });
+        const folder = folders[index];
+        if (!folder) return;
+        const nextName = (typeof prompt === 'function') ? prompt('Rename collection', folder.name) : null;
+        if (nextName == null) return;
+        this.renameCollection(index, nextName, forTitle);
+    },
+
+    renameCollection(index, newName, forTitle) {
+        const folders = this._collectionsNormalized({ seedCache: true });
+        const folder = folders[index];
+        const name = String(newName || '').trim();
+        if (!folder || !name || folders.some((f, i) => i !== index && f.name === name)) return false;
+        folder.name = name;
+        folder.updatedAt = Date.now();
+        Storage.updateSetting('websiteCollections', folders);
+        this.renderCollections();
+        if (typeof this.collectionPicker === 'function' && forTitle !== null) this.collectionPicker(!!forTitle);
+        return true;
+    },
+
+    async deleteCollection(index, forTitle) {
+        const folders = this._collectionsNormalized({ seedCache: true });
+        const folder = folders[index];
+        if (!folder) return false;
+        let ok = true;
+        try {
+            if (typeof UI !== 'undefined' && typeof UI.confirm === 'function') {
+                ok = await UI.confirm({
+                    title: 'Delete collection?',
+                    message: `Delete "${folder.name}"? Titles remain in your Library.`,
+                    confirmText: 'Delete',
+                    cancelText: 'Cancel',
+                    danger: true
+                });
+            } else if (typeof confirm === 'function') {
+                ok = confirm(`Delete "${folder.name}"?`);
+            }
+        } catch (e) { ok = false; }
+        if (!ok) return false;
+        const next = folders.filter((_, i) => i !== index).map((f, i) => ({ ...f, order: i }));
+        Storage.updateSetting('websiteCollections', next);
+        this.renderCollections();
+        if (typeof this.collectionPicker === 'function' && forTitle !== null) this.collectionPicker(!!forTitle);
+        return true;
+    },
+
+    moveCollection(index, delta, forTitle) {
+        const folders = this._collectionsNormalized({ seedCache: true });
+        const target = index + delta;
+        if (index < 0 || index >= folders.length || target < 0 || target >= folders.length) return false;
+        const next = folders.slice();
+        const tmp = next[index];
+        next[index] = next[target];
+        next[target] = tmp;
+        const now = Date.now();
+        next.forEach((f, i) => { f.order = i; if (i === index || i === target) f.updatedAt = now; });
+        Storage.updateSetting('websiteCollections', next);
+        this.renderCollections();
+        if (typeof this.collectionPicker === 'function' && forTitle !== null) this.collectionPicker(!!forTitle);
+        return true;
+    },
+
     toggleCollectionTitle(index) {
-        const folders = Storage.getSettings().websiteCollections || [];
+        const folders = this._collectionsNormalized({ seedCache: true });
         const folder = folders[index];
         const title = this.titleById(this.currentTitleId);
         if (!folder || !title || title.isPlaceholder) return;
-        folder.items = folder.items.some(t => t.id === title.id)
-            ? folder.items.filter(t => t.id !== title.id) : [...folder.items, title];
+        const slim = Storage._slimCollectionItem(title, []);
+        if (!slim) return;
+        const exists = folder.items.some(t => (t.k || t.id) === slim.k);
+        folder.items = exists
+            ? folder.items.filter(t => (t.k || t.id) !== slim.k)
+            : [...folder.items, slim];
+        if (!exists && typeof Storage.putCachedMeta === 'function') {
+            Storage.putCachedMeta(slim.k, title);
+        }
+        folder.updatedAt = Date.now();
         Storage.updateSetting('websiteCollections', folders);
         this.renderCollections();
         this.collectionPicker(true);

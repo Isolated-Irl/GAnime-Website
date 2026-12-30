@@ -5,7 +5,7 @@
    so deploys land immediately, cache as offline fallback.
    Cross-origin requests (AniList, Firebase, addons, images,
    video) pass through untouched. */
-const CACHE = 'ganime-shell-v71';
+const CACHE = 'ganime-shell-v74';
 const SHELL = [
     './', './index.html', './manifest.webmanifest',
     './css/style.css', './css/auth.css', './css/profile-editor.css', './css/material-home.css',
@@ -92,6 +92,8 @@ self.addEventListener('fetch', event => {
     if (url.origin !== self.location.origin) return;
     // Decoder chunks must never be substituted with cached app HTML.
     if (url.pathname.includes('/vendor/libmedia-')) return;
+    // OAuth bounce page and Digital Asset Links must always hit the network directly.
+    if (url.pathname === '/app-oauth' || url.pathname === '/app-oauth.html' || url.pathname.startsWith('/.well-known/')) return;
     if (req.headers.has('Range')) return;
     const isShell = /\.(?:html|js|css|webmanifest|png|woff2)$/.test(url.pathname) || url.pathname.endsWith('/');
     if (!isShell) return;

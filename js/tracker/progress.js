@@ -78,7 +78,8 @@ Object.assign(Tracker, {
             return { action: 'skip', progress: entry.progress, status: entry.status };
         }
         let status;
-        if (completes) status = 'COMPLETED';
+        if (completes && entry.status !== 'REPEATING') status = 'COMPLETED';
+        else if (entry.status === 'PLANNING' && progress > 0) status = 'CURRENT';
         else if (entry.status && entry.status !== 'CURRENT') status = entry.status;
         else status = 'CURRENT';
         return { action: 'push', progress: progress, status: status };
@@ -113,7 +114,8 @@ Object.assign(Tracker, {
                     if (progress > (e.progress || 0)) {
                         e.progress = progress;
                         const total = title.eps || 0;
-                        if (total > 0 && progress >= total) e.status = 'COMPLETED';
+                        if (total > 0 && progress >= total && e.status !== 'REPEATING') e.status = 'COMPLETED';
+                        else if (e.status === 'PLANNING' && progress > 0) e.status = 'CURRENT';
                         else if (!e.status || e.status === 'CURRENT') e.status = status || e.status;
                     }
                 } else {
@@ -161,6 +163,10 @@ Object.assign(Tracker, {
     setProgress(title, progress, status, opts) {
         if (!title || !title.id) return;
         opts = opts || {};
+        if (opts.seconds != null && typeof Storage !== 'undefined' && typeof Storage.shouldTrackClip === 'function'
+            && !Storage.shouldTrackClip(title, opts.seconds, opts.durationSec)) {
+            return;
+        }
         const pushing = opts.push !== false;
         progress = Math.max(0, Math.floor(progress) || 0);
         this._prunePending();
@@ -172,13 +178,39 @@ Object.assign(Tracker, {
         // (1) Local first: the device is the truth.
         const epsSet = opts.epsSet ? opts.epsSet.slice().sort((a, b) => a - b)
             : (progress > 0 ? Array.from({ length: progress }, (_, i) => i + 1) : []);
-        Storage.setWatchedEps(title.id, epsSet, App.titleMeta(title));
+        const meta = (typeof App.titleMeta === 'function') ? App.titleMeta(title) : null;
+        Storage.setWatchedEps(title.id, epsSet, meta);
         try { Storage.setUnwatched(title.id, !epsSet.length); } catch (e) {}
+        // Auto-promote local PLANNING -> CURRENT on first episode watched;
+        // keep DROPPED / PAUSED untouched and preserve REPEATING on completion.
+        let localStatusCanon = null;
+        try {
+            const localEntry = Storage.getLocalEntry ? Storage.getLocalEntry(title.id) : null;
+            if (localEntry && localEntry.status) {
+                localStatusCanon = (typeof App._normalizeLibStatus === 'function')
+                    ? App._normalizeLibStatus(localEntry.status)
+                    : String(localEntry.status).toUpperCase();
+                if (epsSet.length > 0) {
+                    const completesLocal = !!(title.eps && progress >= title.eps);
+                    if (localStatusCanon === 'PLANNING') {
+                        const nextDisplay = completesLocal ? 'Completed' : 'Watching';
+                        Storage.setLocalStatus(title.id, nextDisplay, meta);
+                        localStatusCanon = completesLocal ? 'COMPLETED' : 'CURRENT';
+                    } else if (completesLocal && localStatusCanon !== 'REPEATING' && localStatusCanon !== 'DROPPED' && localStatusCanon !== 'PAUSED' && localStatusCanon !== 'COMPLETED') {
+                        Storage.setLocalStatus(title.id, 'Completed', meta);
+                        localStatusCanon = 'COMPLETED';
+                    }
+                }
+            }
+        } catch (e) {}
         // (2) Optimistic cache update + (3) pending intent — only
         // for changes that will be pushed. A revert leaves tracker
         // data alone: the tracker tab keeps showing tracker truth
         // while Details shows local truth via the unwatch flag.
-        const effStatus = status || ((title.eps && progress >= title.eps) ? 'COMPLETED' : 'CURRENT');
+        const completes = !!(title.eps && progress >= title.eps);
+        const effStatus = status || (localStatusCanon === 'REPEATING' ? 'REPEATING'
+            : (completes ? 'COMPLETED'
+                : (localStatusCanon === 'DROPPED' || localStatusCanon === 'PAUSED' ? localStatusCanon : 'CURRENT')));
         const markScope = this._scope();
         /* Explicit intent: eye-unmark passes it; any local
            lowering is explicit by construction (auto-mark only
@@ -197,6 +229,8 @@ Object.assign(Tracker, {
         // (4) Re-render immediately: the bar moves in this frame.
         if (App.currentScreen === 'screen-library') App.renderLibrary();
         if (App.currentScreen === 'screen-details') App.renderDetails();
+        if (App.currentScreen === 'screen-home' && typeof App.renderContinueWatching === 'function') App.renderContinueWatching();
+        try { if (typeof Storage !== 'undefined' && Storage._emitCwDirty) Storage._emitCwDirty('progress'); } catch (e) {}
         // (5) Push; on confirmation clear the intent and schedule
         // the debounced post-mark refresh (800ms, cooldown-free:
         // _libBgAt is reset so the refresh actually runs instead
@@ -213,7 +247,7 @@ Object.assign(Tracker, {
             if (res && res.results) {
                 for (const provider of ['AniList', 'Simkl', 'MyAnimeList']) {
                     if (res.results[provider] === false) {
-                        try { await this.enqueueOutbox(title, progress, effStatus, provider, res.reasons && res.reasons[provider], { scope: markScope, explicit: explicit }); } catch (e) {}
+                        try { await this.enqueueOutbox(title, progress, effStatus, provider, res.reasons && res.reasons[provider], { scope: markScope, explicit: explicit, error: res.errors && res.errors[provider] }); } catch (e) {}
                     }
                 }
             }

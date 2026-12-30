@@ -206,7 +206,8 @@ const PlayerPlus = {
             tag.id = 'gaSubPlusCSS';
             document.head.appendChild(tag);
         }
-        const size = Math.max(12, Number(s.subtitleSize) || 18);
+        const size = Math.max(10, Math.min(36, Number(s.subtitleSize) || 18));
+        const offset = Math.max(0, Math.min(120, Number(s.subtitleOffset) || 0));
         const alpha = (Number(s.subtitleBgTransparency != null ? s.subtitleBgTransparency : 50)) / 100;
         const bold = s.subtitleBold ? '700' : '500';
         const shadow = s.subtitleShadow
@@ -215,12 +216,21 @@ const PlayerPlus = {
         const bg = s.subtitleBgPerLine !== false ? `rgba(0,0,0,${alpha.toFixed(2)})` : 'transparent';
         const fontFam = this._customFontUrl ? `'GAnimeCustomSub', sans-serif` : 'inherit';
         tag.textContent = `
+            #playerOverlay {
+                --ga-sub-offset: ${offset}px;
+            }
             #playerOverlay video::cue {
                 font-size: ${size}px !important;
                 font-weight: ${bold} !important;
                 text-shadow: ${shadow} !important;
                 background-color: ${bg} !important;
                 font-family: ${fontFam} !important;
+            }
+            #playerOverlay .ASS-box {
+                padding-bottom: ${offset}px !important;
+            }
+            #playerOverlay .avplayer-ui-subtitle {
+                margin-bottom: ${offset}px !important;
             }
             #playerOverlay .ASS-box .ASS-dialogue span {
                 font-size: ${size}px !important;

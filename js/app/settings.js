@@ -223,8 +223,27 @@ Object.assign(App, {
                     + new Date(last.at).toLocaleString() + (last.detail ? ' · ' + last.detail : '');
                 else if (Sync && Sync.lastError) syncText = 'Error: ' + Sync.lastError;
             } catch (e) {}
+            let sizeLine = '';
+            try {
+                if (typeof Sync !== 'undefined' && typeof Sync.getPayloadSizeBytes === 'function') {
+                    const bytes = Sync.getPayloadSizeBytes();
+                    const kb = Math.round(bytes / 1000);
+                    const limitKb = 950;
+                    let note = '';
+                    let style = '';
+                    if (bytes >= 950000) {
+                        note = ' · Over limit (sync blocked)';
+                        style = 'color:#f87171';
+                    } else if (bytes >= 750000) {
+                        note = ' · Approaching limit';
+                        style = 'color:#fbbf24';
+                    }
+                    sizeLine = this.sInfo('Sync size', `<span${style ? ` style="${style}"` : ''}>${this.esc(kb + ' KB / ' + limitKb + ' KB' + note)}</span>`);
+                }
+            } catch (e) {}
             syncBlock = `<div class="settings-group">
                 ${this.sInfo('Cloud Sync', this.esc(syncText))}
+                ${sizeLine}
                 <div style="height:10px"></div>
                 <button class="btn-white" onclick="App.syncNowManual()">Sync Now</button>
             </div><div style="height:14px"></div>`;
@@ -278,6 +297,8 @@ Object.assign(App, {
                 Tracker._outboxIds.clear();
                 Tracker._outboxCount = 0;
                 Tracker._outboxReasons = {};
+                Tracker._outboxSnapshot = [];
+                Tracker._memProviderState = {};
                 Tracker._memPending.clear();
                 Tracker._openScope = null;
                 Tracker._scopeGen = (Tracker._scopeGen || 0) + 1;
@@ -345,6 +366,34 @@ Object.assign(App, {
         this.renderContinueWatching();
     },
 
+    _trackerStatusHTML(providerName, inModal) {
+        if (typeof Tracker === 'undefined' || !Tracker.getProviderSummary) return '';
+        const sum = Tracker.getProviderSummary(providerName);
+        if (!sum) return '';
+        const parts = [];
+        const now = Date.now();
+        const refreshJs = inModal ? 'App.closeModal(); App.renderSettings();' : 'App.renderSettings();';
+        if (sum.needsAuth > 0) {
+            parts.push(`<div class="text-secondary" style="font-size:12px; margin-top:4px">${sum.needsAuth} change${sum.needsAuth === 1 ? '' : 's'} waiting — reconnect to send</div>`);
+        } else if (sum.providerNeedsAuth && sum.authReason) {
+            parts.push(`<div class="text-secondary" style="font-size:12px; margin-top:4px">${this.esc(sum.authReason)}</div>`);
+        }
+        if (sum.pausedUntil && sum.pausedUntil > now) {
+            const mins = Math.max(1, Math.ceil((sum.pausedUntil - now) / 60000));
+            parts.push(`<div class="text-secondary" style="font-size:12px; margin-top:4px">Paused (${mins}m)${sum.pauseReason ? ' — ' + this.esc(sum.pauseReason.slice(0, 90)) : ''}</div>`);
+        }
+        if (sum.failedPermanent > 0) {
+            (sum.failedItems || []).forEach(x => {
+                const label = (x.payload && x.payload.title) || x.titleId;
+                parts.push(`<div class="text-secondary" style="font-size:12px; margin-top:4px">Failed: ${this.esc(label)} — ${this.esc((x.lastError || 'Rejected').slice(0, 80))} <button class="btn-mini" onclick="Tracker.dismissOutboxItem(${this.esc(JSON.stringify(x.id))}).then(() => { ${refreshJs} })">Dismiss</button></div>`);
+            });
+        }
+        if (sum.heldMismatch > 0) {
+            parts.push(`<div class="text-secondary" style="font-size:12px; margin-top:4px">${sum.heldMismatch} change${sum.heldMismatch === 1 ? '' : 's'} held from previous account <button class="btn-mini" onclick="Tracker.discardHeldOutbox(${this.esc(JSON.stringify(providerName))}).then(() => { ${refreshJs} })">Discard</button></div>`);
+        }
+        return parts.join('');
+    },
+
     pageTracking() {
         const s = Storage.getSettings();
         const al = Storage.getAnilistConn();
@@ -354,6 +403,7 @@ Object.assign(App, {
             <div class="tracker-stat-card">
                 <div class="tsc-top"><span class="tsc-name">${name}</span><span class="tsc-dot ${ok ? 'on' : ''}"></span></div>
                 <div class="tsc-state">${ok ? this.esc(who || 'Connected') : 'Not configured'}</div>
+                ${this._trackerStatusHTML(name, false)}
                 <button class="btn-mini" onclick="${onclick}">${ok ? 'Manage' : 'Connect'}</button>
             </div>`;
         const cw = s.continueWatchingSource || 'tracked';
@@ -396,9 +446,11 @@ Object.assign(App, {
         /* Simkl Phase 2: a dead refresh leaves the flag behind,
            so the Settings card says so instead of "sync is live". */
         const syncLine = (provider === 'simkl' && p.conn.needsReconnect) ? 'login expired — reconnect to keep syncing.' : 'sync is live.';
+        const statusHtml = this._trackerStatusHTML(p.name, true);
         this.openModal(`
             <h3 class="modal-title">${this.esc(p.name)}</h3>
             <p class="text-secondary">Connected as <b>${who}</b> — ${syncLine}</p>
+            ${statusHtml ? `<div style="margin-top:8px">${statusHtml}</div>` : ''}
             <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:14px">
                 ${provider === 'mal' ? `<button class="btn-secondary" onclick="App.closeModal(); App.openMalConnect()">Sync / Update</button>` : ''}
                 <button class="btn-secondary" onclick="App.closeModal(); ${p.recon}">Reconnect</button>
