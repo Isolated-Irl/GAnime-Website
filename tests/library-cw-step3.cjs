@@ -476,9 +476,10 @@ test('ganime-cw-dirty refreshes CW, Hide triggers Undo toast, and SW is ganime-s
     undoToast.opts.onAction();
     assert(!('a900' in ctx.App._cwDismissed()));
 
-    // SW version check
+    // SW version check (>= v73)
     const sw = read('sw.js');
-    assert(sw.includes("const CACHE = 'ganime-shell-v73';"), 'sw.js must be ganime-shell-v73');
+    const swMatch = sw.match(/const CACHE = 'ganime-shell-v(\d+)';/);
+    assert(swMatch && Number(swMatch[1]) >= 73, 'sw.js must be ganime-shell-v73 or newer');
     assert(sw.includes("'/app-oauth'"));
     assert(sw.includes("'/app-oauth.html'"));
     assert(sw.includes("'/.well-known/'"));

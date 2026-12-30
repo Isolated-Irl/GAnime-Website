@@ -182,7 +182,10 @@ Object.assign(Player, {
     _autoSelectTracks(tr) {
         const s = this._settings();
         const reFor = { English: /^(en|eng)(-|$)|english/i, Japanese: /^(ja|jpn)(-|$)|japanese/i, Hindi: /^(hi|hin)(-|$)|hindi/i };
-        const audioRes = [reFor[s.preferredAudioLanguage], reFor[s.secondaryAudioLanguage], reFor.Japanese].filter(Boolean);
+        const deviceLang = (typeof navigator !== 'undefined' && navigator && navigator.language) ? String(navigator.language).toLowerCase() : '';
+        const deviceRe = deviceLang.startsWith('ja') ? reFor.Japanese : deviceLang.startsWith('hi') ? reFor.Hindi : deviceLang.startsWith('en') ? reFor.English : null;
+        const prefAudioRe = s.preferredAudioLanguage === 'Device language' ? deviceRe : reFor[s.preferredAudioLanguage];
+        const audioRes = [prefAudioRe, reFor[s.secondaryAudioLanguage], reFor.Japanese].filter(Boolean);
         const aHit = this._pickTrack(tr.audio || [], audioRes) || ((tr.audio || [])[0] || null);
         if (aHit && !aHit.active && !this._audioManual) this._applyAudioTrack(aHit);
         if (this._subManual || this._subtitleOff || this.movi?._subtitleOff) return;

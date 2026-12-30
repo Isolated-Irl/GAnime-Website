@@ -38,7 +38,9 @@ Object.assign(Player, {
         this._lastTickCur = cur;
         const btn = document.getElementById('aniskipBtn');
         if (btn) {
-            const activeSkip = (this._skipIntervals || []).find(sk => cur >= sk.start && cur < sk.end - 1);
+            const activeSkip = settings.aniskipEnabled === false
+                ? null
+                : (this._skipIntervals || []).find(sk => cur >= sk.start && cur < sk.end - 1);
             if (activeSkip) {
                 const auto = (activeSkip.kind === 'op' && settings.aniskipAutoOp) ||
                     (activeSkip.kind === 'ed' && settings.aniskipAutoEd) ||
@@ -69,15 +71,16 @@ Object.assign(Player, {
            Viewing, never un-marking. Movies open with episode 0
            from the hero Play button, so they mark episode 1
            (same as the movie card's eye). Requires the position
-           to be REACHED: at/after 85% (or a credible ended at
-           >=80%) AND played credit — resume base + seconds
-           actually played this session — of at least 50% of the
-           duration, so seeking straight to the end marks
-           nothing. If credit is short at 85% we keep checking:
-           seeking back and actually watching still marks. */
-        const threshPct = Math.max(80, Math.min(99, Number(settings.watchedThreshold) || 85)) / 100;
+           to be REACHED: at/after watchedThreshold (or a credible
+           ended just below it) AND played credit — resume base +
+           seconds actually played this session — of at least 50%
+           of the duration, so seeking straight to the end marks
+           nothing. */
+        const threshPct = (typeof Storage !== 'undefined' && typeof Storage.getWatchedThreshold === 'function'
+            ? Storage.getWatchedThreshold(settings)
+            : Math.max(50, Math.min(100, Number(settings.watchedThreshold) || 85))) / 100;
         const markEp = ep >= 1 ? ep : (t && t.type === 'Movie' ? 1 : 0);
-        const reached = dur > 60 && ((cur / dur) >= threshPct || (ended && (cur / dur) >= Math.max(0.78, threshPct - 0.05)));
+        const reached = dur > 60 && ((cur / dur) >= threshPct || (ended && (cur / dur) >= Math.max(0.45, threshPct - 0.05)));
         const credit = Math.min(this._playedBase || 0, dur * threshPct) + (this._playedSecs || 0);
         if (!this._autoMarked && !settings.privateViewing && t && !t.demo && markEp >= 1 && reached && credit >= dur * 0.5) {
             this._autoMarked = true;

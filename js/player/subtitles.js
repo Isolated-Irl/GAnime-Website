@@ -99,7 +99,10 @@ Object.assign(Player, {
         this._mergeSubs(found);
         // The adapter observes new track children and emits trackschange.
         if (this.movi) {
-            for (const sub of found) this.movi.appendChild(this._makeTrackEl(sub));
+            const s = this._settings();
+            const allowedUrls = s.preferredLanguagesOnly ? new Set((this._streamSubs || []).map(x => x.url)) : null;
+            const toAppend = allowedUrls ? found.filter(sub => allowedUrls.has(sub.url)) : found;
+            for (const sub of toAppend) this.movi.appendChild(this._makeTrackEl(sub));
         }
     },
 

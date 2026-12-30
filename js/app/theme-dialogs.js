@@ -60,6 +60,8 @@ Object.assign(App, {
         }
         if(['globalCatalogOrientation','homeLibraryBadge'].includes(key)){this.renderCollections();this.renderRails();}
         if(key==='homeLibraryBadge'||key==='globalCatalogOrientation')this.searchReady=false;
+        if(['subtitleSize','subtitleOffset','subtitleBgTransparency','subtitleBold','subtitleShadow','subtitleOutlineBlur','subtitleBgPerLine'].includes(key)&&typeof PlayerPlus!=='undefined'&&PlayerPlus.applySubtitleCSS)PlayerPlus.applySubtitleCSS();
+        if(['nightMode','volumeBoost'].includes(key)&&typeof PlayerPlus!=='undefined'&&PlayerPlus.applyAudioSettings)PlayerPlus.applyAudioSettings();
     },
 
     setAccent(accentId) {

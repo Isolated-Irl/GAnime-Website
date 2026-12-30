@@ -465,6 +465,12 @@ const Storage = {
     isDemoFixture(title) {
         return !!(title && (title.demo || title.isDemoFixture || title.id === 'ganime_demo'));
     },
+    getWatchedThreshold(settings) {
+        const s = settings || this.getSettings();
+        const raw = Number(s && s.watchedThreshold);
+        if (!isFinite(raw) || raw <= 0) return 85;
+        return Math.max(50, Math.min(100, raw));
+    },
     shouldTrackClip(title, seconds, durationSec) {
         if (this.isDemoFixture(title)) return true;
         const sec = Number(seconds);
