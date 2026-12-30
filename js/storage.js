@@ -46,6 +46,10 @@ const Storage = {
         if (m) return { kind: 'deleted', owner: m[1], key };
         m = key.match(/^ganime_resume_web_(.+)$/);
         if (m) return { kind: 'resume', pid: m[1], key };
+        m = key.match(/^ganime_tracking_(.+)$/);
+        if (m) return { kind: 'tracking', pid: m[1], key };
+        m = key.match(/^ganime_cw_dismissed_(.+)$/);
+        if (m) return { kind: 'cwDismissed', pid: m[1], key };
         m = key.match(/^ganime_(settings|addons|watched|locallib|mylist|unwatched)_(.+)$/);
         if (m && !/^ts_/.test(m[2])) return { kind: m[1], pid: m[2], key };
         return null;
@@ -164,7 +168,7 @@ const Storage = {
         try {
             if (typeof Sync !== 'undefined' && Sync.markDirty
                 && (key.startsWith('ganime_profiles_')
-                    || /^ganime_(settings|addons|watched|locallib|mylist)_/.test(key))
+                    || /^ganime_(settings|addons|watched|locallib|mylist|resume_web|cw_dismissed|unwatched)_/.test(key))
                 && !/^ganime_(settings|mylist)_ts_/.test(key)) {
                 Sync.markDirty(key);
             }
@@ -448,11 +452,14 @@ const Storage = {
         return this._read('ganime_resume_web_' + this.getActiveProfileId(), {});
     },
     saveResume(title, ep, seconds) {
+        const pid = this.getActiveProfileId();
         const entries = this.resumePositions();
-        if (seconds > 0) entries[title.id] = { ep, seconds, at: Date.now(), meta: App.titleMeta(title) };
-        else if (entries[title.id]?.ep === ep) delete entries[title.id];
-        else return;
-        this._write('ganime_resume_web_' + this.getActiveProfileId(), entries);
+        if (seconds > 0) entries[title.id] = { ep, seconds, at: (typeof Sync !== 'undefined' && Sync._nowTs) ? Sync._nowTs() : Date.now(), meta: App.titleMeta(title) };
+        else if (entries[title.id]?.ep === ep) {
+            delete entries[title.id];
+            try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('resumes', pid, title.id); } catch (e) {}
+        } else return;
+        this._write('ganime_resume_web_' + pid, entries);
     },
     _watchedKey(profileId) {
         return 'ganime_watched_' + (profileId || this.getActiveProfileId());
@@ -502,10 +509,10 @@ const Storage = {
         if (eps && eps.length) this.setUnwatched(titleId, false, pid);
         return entry.eps;
     },
-    /* Local unwatch flags (2026-10-27): a title the user explicitly
-       unwatched here. Local-only by design — collectLocal reads
-       explicit keys, so this key never syncs, and tracker progress
-       must not resurrect the title on refresh. */
+    /* Local unwatch flags (2026-10-27; bounded additive sync Step 2):
+       a title the user explicitly unwatched so tracker progress does
+       not resurrect it on refresh. Values are ms timestamps (legacy
+       `1` stays truthy and is tolerated during sync merge). */
     _unwatchedKey(profileId) {
         return 'ganime_unwatched_' + (profileId || this.getActiveProfileId());
     },
@@ -515,8 +522,15 @@ const Storage = {
     setUnwatched(titleId, on, profileId) {
         const pid = profileId || this.getActiveProfileId();
         const map = this.getUnwatched(pid);
-        if (on) map[titleId] = 1;
-        else delete map[titleId];
+        if (on) map[titleId] = (typeof Sync !== 'undefined' && Sync._nowTs) ? Sync._nowTs() : Date.now();
+        else {
+            if (titleId in map) {
+                delete map[titleId];
+                try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('unwatched', pid, titleId); } catch (e) {}
+            } else {
+                delete map[titleId];
+            }
+        }
         this._write(this._unwatchedKey(pid), map);
     },
     toggleWatched(titleId, ep, meta, profileId) {

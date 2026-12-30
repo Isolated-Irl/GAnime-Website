@@ -430,9 +430,10 @@ async function test(name, fn) {
     });
 
     // 9. SW cache bump and bypass check
-    await test('sw.js bumped to ganime-shell-v71 and bypasses /app-oauth & /.well-known/', async () => {
+    await test('sw.js is >= ganime-shell-v71 and bypasses /app-oauth & /.well-known/', async () => {
         const sw = read('sw.js');
-        assert.ok(sw.includes("const CACHE = 'ganime-shell-v71'"));
+        const m = sw.match(/const CACHE = 'ganime-shell-v(\d+)';/);
+        assert.ok(m && Number(m[1]) >= 71, 'expected ganime-shell-v71 or newer');
         assert.ok(sw.includes("'/app-oauth'"));
         assert.ok(sw.includes("'/app-oauth.html'"));
         assert.ok(sw.includes("'/.well-known/'"));

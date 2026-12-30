@@ -292,18 +292,20 @@ Object.assign(App, {
 
     _cwDismissedKey() { return 'ganime_cw_dismissed_' + (Storage.getActiveProfileId() || 'guest'); },
     _cwDismissed() {
-        try { return JSON.parse(localStorage.getItem(this._cwDismissedKey()) || '{}') || {}; } catch (e) { return {}; }
+        return Storage._read(this._cwDismissedKey(), {}) || {};
     },
     dismissCw(id) {
         const d = this._cwDismissed();
-        d[id] = Date.now();
-        try { localStorage.setItem(this._cwDismissedKey(), JSON.stringify(d)); } catch (e) {}
+        d[id] = (typeof Sync !== 'undefined' && Sync._nowTs) ? Sync._nowTs() : Date.now();
+        Storage._write(this._cwDismissedKey(), d);
         this.renderContinueWatching();
     },
     restoreCw(id) {
+        const pid = Storage.getActiveProfileId() || 'guest';
         const d = this._cwDismissed();
         delete d[id];
-        try { localStorage.setItem(this._cwDismissedKey(), JSON.stringify(d)); } catch (e) {}
+        Storage._write(this._cwDismissedKey(), d);
+        try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('cwDismissed', pid, id); } catch (e) {}
         this.renderContinueWatching();
     },
     toggleCwHidden() { this._cwShowHidden = !this._cwShowHidden; this.renderContinueWatching(); },

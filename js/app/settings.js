@@ -223,8 +223,27 @@ Object.assign(App, {
                     + new Date(last.at).toLocaleString() + (last.detail ? ' · ' + last.detail : '');
                 else if (Sync && Sync.lastError) syncText = 'Error: ' + Sync.lastError;
             } catch (e) {}
+            let sizeLine = '';
+            try {
+                if (typeof Sync !== 'undefined' && typeof Sync.getPayloadSizeBytes === 'function') {
+                    const bytes = Sync.getPayloadSizeBytes();
+                    const kb = Math.round(bytes / 1000);
+                    const limitKb = 950;
+                    let note = '';
+                    let style = '';
+                    if (bytes >= 950000) {
+                        note = ' · Over limit (sync blocked)';
+                        style = 'color:#f87171';
+                    } else if (bytes >= 750000) {
+                        note = ' · Approaching limit';
+                        style = 'color:#fbbf24';
+                    }
+                    sizeLine = this.sInfo('Sync size', `<span${style ? ` style="${style}"` : ''}>${this.esc(kb + ' KB / ' + limitKb + ' KB' + note)}</span>`);
+                }
+            } catch (e) {}
             syncBlock = `<div class="settings-group">
                 ${this.sInfo('Cloud Sync', this.esc(syncText))}
+                ${sizeLine}
                 <div style="height:10px"></div>
                 <button class="btn-white" onclick="App.syncNowManual()">Sync Now</button>
             </div><div style="height:14px"></div>`;

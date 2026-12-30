@@ -83,6 +83,18 @@ Object.assign(App, {
         } catch (e) { return { ok: false, status: 0, data: {}, retryAfter: null, rateLimitRemaining: null }; }
     },
 
+    async _withTrackerRefreshLock(name, fn) {
+        try {
+            if (typeof navigator !== 'undefined' && navigator && navigator.locks && typeof navigator.locks.request === 'function') {
+                return await navigator.locks.request(name, fn);
+            }
+        } catch (e) {
+            if (!e || e.name === 'SecurityError' || e.name === 'NotSupportedError') return await fn();
+            throw e;
+        }
+        return await fn();
+    },
+
     /* MAL token refresh via the relay (secret stays in the worker).
        Saves the new tokens and returns the new access token, or null. */
     async _malRefreshAccess(mal, pid) {
@@ -95,12 +107,20 @@ Object.assign(App, {
         if (this._malRefreshing[key]) return this._malRefreshing[key];
         const run = (async () => {
             try {
-                const ref = await this._malRelayPost('/mal/refresh', { refresh_token: mal.refreshToken });
-                if (!ref.ok || !ref.data.access_token) return null;
-                const token = ref.data.access_token;
-                const fresh = Storage.getMalConn(pid) || mal;
-                Storage.saveMalConn({ ...fresh, accessToken: token, refreshToken: ref.data.refresh_token || fresh.refreshToken, expiresAt: ref.data.expires_in ? Date.now() + ref.data.expires_in * 1000 : 0 }, pid);
-                return token;
+                return await this._withTrackerRefreshLock('ganime-refresh-mal-' + key, async () => {
+                    /* Re-read stored token inside the lock: reuse if another tab already refreshed. */
+                    const latest = Storage.getMalConn(pid);
+                    if (!latest || !latest.refreshToken) return null;
+                    const rotated = !!(latest.accessToken && latest.accessToken !== mal.accessToken);
+                    const renewed = !!(latest.accessToken && latest.expiresAt && latest.expiresAt > Date.now() + 60000 && (!mal.expiresAt || latest.expiresAt > mal.expiresAt));
+                    if (rotated || renewed) return latest.accessToken;
+                    const ref = await this._malRelayPost('/mal/refresh', { refresh_token: latest.refreshToken });
+                    if (!ref.ok || !ref.data.access_token) return null;
+                    const token = ref.data.access_token;
+                    const fresh = Storage.getMalConn(pid) || latest;
+                    Storage.saveMalConn({ ...fresh, accessToken: token, refreshToken: ref.data.refresh_token || fresh.refreshToken, expiresAt: ref.data.expires_in ? Date.now() + ref.data.expires_in * 1000 : 0 }, pid);
+                    return token;
+                });
             } finally { delete this._malRefreshing[key]; }
         })();
         this._malRefreshing[key] = run;
@@ -121,18 +141,31 @@ Object.assign(App, {
         const relay = (Config.OAUTH && Config.OAUTH.RELAY_URL) || '';
         const run = (async () => {
             try {
-                const res = await fetch(relay + '/simkl/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: sk.refreshToken }), signal: this._trackerTimeoutSignal(12000) });
-                const data = await res.json().catch(() => ({}));
-                if (res.status === 404) return false;
-                if (!res.ok || !data.access_token) throw new Error((data && (data.error_description || data.error)) || 'Simkl refresh failed');
-                const fresh = Storage.getSimklConn(pid) || sk;
-                Storage.saveSimklConn({ ...fresh, accessToken: data.access_token, refreshToken: data.refresh_token || fresh.refreshToken, expiresAt: data.expires_in ? Date.now() + data.expires_in * 1000 : fresh.expiresAt || 0, scope: (data.scope != null && data.scope !== '') ? String(data.scope) : (fresh.scope || ''), needsReconnect: false }, pid);
-                return data.access_token;
-            } catch (e) {
-                const cur = Storage.getSimklConn(pid) || sk;
-                Storage.saveSimklConn({ ...cur, needsReconnect: true }, pid);
-                this._simklReconnectPrompt();
-                return null;
+                return await this._withTrackerRefreshLock('ganime-refresh-simkl-' + key, async () => {
+                    /* Re-read stored token inside the lock: critical for Simkl AUTH V2
+                       rotating refresh tokens when multiple tabs wake up together. */
+                    const latest = Storage.getSimklConn(pid);
+                    if (!latest || !latest.refreshToken) return null;
+                    const stillValid = !latest.expiresAt || (latest.expiresAt - Date.now() >= 3600 * 1000);
+                    const rotated = !!(latest.accessToken && latest.accessToken !== sk.accessToken && stillValid);
+                    const renewed = !!(latest.accessToken && latest.expiresAt && (latest.expiresAt - Date.now() >= 3600 * 1000) && (!sk.expiresAt || latest.expiresAt > sk.expiresAt));
+                    const rfRotated = !!(latest.refreshToken !== sk.refreshToken && latest.accessToken && !latest.needsReconnect);
+                    if (rotated || renewed || rfRotated) return latest.accessToken;
+                    try {
+                        const res = await fetch(relay + '/simkl/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: latest.refreshToken }), signal: this._trackerTimeoutSignal(12000) });
+                        const data = await res.json().catch(() => ({}));
+                        if (res.status === 404) return false;
+                        if (!res.ok || !data.access_token) throw new Error((data && (data.error_description || data.error)) || 'Simkl refresh failed');
+                        const fresh = Storage.getSimklConn(pid) || latest;
+                        Storage.saveSimklConn({ ...fresh, accessToken: data.access_token, refreshToken: data.refresh_token || fresh.refreshToken, expiresAt: data.expires_in ? Date.now() + data.expires_in * 1000 : fresh.expiresAt || 0, scope: (data.scope != null && data.scope !== '') ? String(data.scope) : (fresh.scope || ''), needsReconnect: false }, pid);
+                        return data.access_token;
+                    } catch (e) {
+                        const cur = Storage.getSimklConn(pid) || latest;
+                        Storage.saveSimklConn({ ...cur, needsReconnect: true }, pid);
+                        this._simklReconnectPrompt();
+                        return null;
+                    }
+                });
             } finally {
                 if (this._simklRefreshing instanceof Map && this._simklRefreshing.get(key) === run) {
                     this._simklRefreshing.delete(key);
