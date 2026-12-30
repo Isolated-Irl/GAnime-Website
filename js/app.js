@@ -241,39 +241,41 @@ const App = {
        counterpart of the desktop hover panel — a small action
        sheet instead of navigation. */
     bindTouchLongPress() {
-        if (this._lpBound) return;
-        this._lpBound = true;
-        let timer = null;
-        let startEl = null;
-        const clear = () => { if (timer) clearTimeout(timer); timer = null; startEl = null; };
-        document.addEventListener('touchstart', e => {
-            const card = e.target && e.target.closest ? e.target.closest('.poster-card') : null;
-            if (!card || !card.dataset.tid) return;
-            startEl = card;
-            const id = card.dataset.tid;
-            timer = setTimeout(() => {
-                timer = null;
-                this.openPosterActions(id);
-            }, 550);
-        }, { passive: true });
-        document.addEventListener('touchmove', clear, { passive: true });
-        document.addEventListener('touchend', e => {
-            /* A fired long-press must not also trigger the tap. */
-            if (!timer && startEl && e.target && startEl.contains(e.target)) e.preventDefault();
-            clear();
-        }, { passive: false });
+        if(this._lpBound)return;this._lpBound=true;
+        let timer=null,start=null,point=null,fired=false,suppress=null;
+        const cardFor=target=>target?.closest?.('.poster-card[data-tid],.result-row[data-tid],.mh-lib-list-card[data-lib-tid]');
+        const clear=()=>{if(timer)clearTimeout(timer);timer=null;start=null;point=null;fired=false;};
+        document.addEventListener('touchstart',ev=>{
+            clear();if(ev.touches.length!==1)return;
+            const card=cardFor(ev.target);
+            if(!card||card.classList.contains('mh-lib-legacy')||ev.target.closest('button,input,a,summary'))return;
+            const id=card.dataset.tid||card.dataset.libTid,t=this.titleById(id);
+            if(!t||t.isPlaceholder||/^local_/.test(id))return;
+            start=card;point={x:ev.touches[0].clientX,y:ev.touches[0].clientY};
+            timer=setTimeout(()=>{timer=null;if(!start?.isConnected)return;fired=!!this.openPosterActions(id,start);if(fired)suppress={card:start,until:Date.now()+900};},550);
+        },{passive:true});
+        document.addEventListener('touchmove',ev=>{if(!start)return;if(ev.touches.length!==1||Math.hypot(ev.touches[0].clientX-point.x,ev.touches[0].clientY-point.y)>8)clear();},{passive:true});
+        document.addEventListener('touchcancel',clear,{passive:true});
+        document.addEventListener('touchend',ev=>{if(fired&&ev.cancelable)ev.preventDefault();clear();},{passive:false});
+        document.addEventListener('contextmenu',ev=>{if(start&&cardFor(ev.target)===start)ev.preventDefault();});
+        document.addEventListener('click',ev=>{if(suppress&&Date.now()<suppress.until&&suppress.card.contains(ev.target)){ev.preventDefault();ev.stopImmediatePropagation();suppress=null;}},true);
     },
 
-    openPosterActions(id) {
-        const t = this.titleById(id);
-        if (!t) return;
-        const entry = Storage.getLocalEntry(id);
-        this.openModal(`
-            <h3 class="modal-title">${this._escEp(t.title)}</h3>
-            <button class="btn-primary" onclick="App.closeModal(); App.openDetails('${this._sid(id)}')">Open Details</button>
-            ${['Watching', 'Plan to Watch', 'Completed'].map(s => `<button class="btn-secondary" onclick="App.closeModal(); Storage.setLocalStatus('${this._sid(id)}', '${s}', App.titleMeta(App.titleById('${this._sid(id)}'))); if (App.currentScreen === 'screen-library') App.renderLibrary();">${entry && entry.status === s ? '✓ ' : ''}${s}</button>`).join('')}
-            <button class="btn-secondary" onclick="App.closeModal()">Close</button>
-        `);
+    openPosterActions(id,anchor) {
+        const t=this.titleById(id);
+        if(!anchor?.isConnected||!t||t.isPlaceholder||/^local_/.test(id)||anchor.classList.contains('mh-lib-legacy'))return null;
+        const status=Storage.getLocalEntry(id)?.status||null;
+        const statuses=['Watching','Plan to Watch','Completed','On Hold','Dropped','Rewatching'];
+        return this.openPopover({anchor,id:'posterActionsPopover',ariaLabel:t.title+' actions',selected:status,items:[
+            {label:'Open details',onClick:()=>this.openDetails(id)},
+            {divider:true},
+            ...statuses.map(value=>({value,label:value,onClick:()=>{
+                const latest=this.titleById(id);if(!latest||latest.isPlaceholder)return;
+                Storage.setLocalStatus(id,value,this.titleMeta(latest));
+                if(this.currentScreen==='screen-library')this.renderLibrary();
+                else if(this.currentScreen==='screen-home')this.renderContinueWatching();
+            }}))
+        ]});
     },
 
     /* Universal origin-anchored popover controller (Audit 03 UI consistency).
@@ -395,7 +397,8 @@ const App = {
         state.outside=ev=>{if(!el.contains(ev.target)&&!anchor.contains(ev.target))this.closePopover(false);};
         state.keydown=ev=>{
             if(ev.key==='Escape'){ev.preventDefault();ev.stopPropagation();this.closePopover(true);return;}
-            if(ev.key==='Tab'){this.closePopover(false);return;}
+            if(ev.key==='Tab'){if(role!=='dialog')this.closePopover(false);return;}
+            if(role==='dialog'||/^(INPUT|TEXTAREA|SELECT)$/.test(ev.target?.tagName||''))return;
             if(!['ArrowDown','ArrowUp','Home','End'].includes(ev.key))return;
             if(!el.contains(document.activeElement)&&document.activeElement!==anchor)return;
             const buttons=[...el.querySelectorAll('button:not([disabled])')];if(!buttons.length)return;

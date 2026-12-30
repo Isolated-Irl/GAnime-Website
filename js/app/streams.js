@@ -550,6 +550,8 @@ Object.assign(App, {
         const t = this.titleById(st.titleId);
         if(!t)return;
         const filtersOpen=!!box.querySelector?.('.mh-source-filter[open]');
+        const previousSourceAnchor=this._activePopover?.id==='sourceActionsPopover'?this._activePopover.anchor:null;
+        const previousSourceKey=previousSourceAnchor?.closest('.stream-card')?.dataset.streamKey||'';
         const rawGroups = st.groups.slice().sort((a, b) => a.idx - b.idx);
         /* Cross-addon dedupe: identical stream (same URL, or same
            infoHash+fileIdx) shows once, under the earliest addon
@@ -568,22 +570,7 @@ Object.assign(App, {
         const supportedTotal = groups.reduce((n, g) => n + g.streams.filter(s => this.isStreamSupported(s)).length, 0);
         st.flat = [];
         const visible = st.tab === 'all' ? groups : groups.filter(g => g.idx === st.tab);
-        /* No streaming addons at all → the compact popup (Fix
-           6b), worded DMCA-safe (Fix 6c): no "streaming", no
-           brand names — just "No supported addon found". */
-        if (!st.loading && !st.addons.length && !st._noAddonPopupShown) {
-            st._noAddonPopupShown = true;
-            setTimeout(() => {
-                if (this.currentScreen === 'screen-streams') {
-                    this.openModal(`
-                        <h3 class="modal-title">No supported addon found</h3>
-                        <p class="text-secondary">You have not installed any addons yet. Install an addon to discover community anime links.</p>
-                        <button class="btn-primary" onclick="App.closeModal(); App.openAddonSettings()">Manage Addons</button>
-                        <button class="btn-secondary" onclick="App.closeModal()">Close</button>
-                    `);
-                }
-            }, 60);
-        }
+        // The inline empty state is the only no-addons notice.
         const buildGroupInnerHTML = (g, shownStreams) => `
                 <div class="stream-group-head">
                     ${(g.addon.logo && /^https?:\/\//i.test(g.addon.logo)) ? `<img class="stream-group-logo" src="${this.esc(g.addon.logo)}" alt="" loading="lazy" decoding="async">` : ''}
@@ -668,6 +655,7 @@ Object.assign(App, {
                 }
             });
             if (st.query && Storage.getSettings().streamsSearchBar) this.filterStreamCards(st.query);
+            if(previousSourceAnchor&&!previousSourceAnchor.isConnected){this.closePopover(false,true);const card=previousSourceKey&&[...existingList.querySelectorAll('.stream-card[data-stream-key]')].find(c=>c.dataset.streamKey===previousSourceKey);const trigger=card?.querySelector('.ga-source-more-trigger');if(trigger?.getClientRects().length)this.openSourceActions({currentTarget:trigger});}
             return;
         }
         const listHTML = (!st.loading && !st.addons.length) ? `
@@ -686,6 +674,7 @@ Object.assign(App, {
         const tabScroll=box.querySelector?.('.mh-source-wide-tabs')?.scrollLeft||0;
         const choiceButtons=choices.map(c=>`<button type="button" class="ftab ${c.key===st.tab?'active':''}" aria-pressed="${c.key===st.tab}" onclick="App.setStreamTab(${c.key==='all'?"'all'":c.key})">${this.esc(c.name)}${c.count===null?' <span class="chip-spin"></span>':' · '+c.count}</button>`).join('');
         if (box.dataset) box.dataset.renderKey = renderKey;
+        if(previousSourceAnchor)this.closePopover(false,true);
         box.innerHTML = `
         <div class="screen-pad mh-sources-pad">
           <header class="mh-sources-heading"><button class="mh-source-icon" aria-label="Back to details" onclick="App.backToDetails()">${this._mhSourceIcon('back')}</button><h1>Sources</h1><button class="mh-source-icon mh-source-refresh" aria-label="Refresh sources" onclick="App.refreshStreams()" ${st.loading?'disabled':''}>${st.loading?'<span class="chip-spin"></span>':this._mhSourceIcon('refresh')}</button></header>
@@ -804,8 +793,8 @@ Object.assign(App, {
                         <span class="sc-addon">${this._escEp(addonName)}</span>
                         ${quality && !addonName.toLowerCase().includes(quality.toLowerCase()) ? `<span class="sc-quality ${qClass}">${this._escEp(quality)}</span>` : ''}
                         ${d.source ? `<span class="sc-source">${this._escEp(d.source)}</span>` : ''}
-                        ${d.seeders ? `<span class="sc-stat"><span class="sc-stat-ic">👤</span>${d.seeders}</span>` : ''}
-                        ${d.size ? `<span class="sc-stat"><span class="sc-stat-ic">💾</span>${d.size}</span>` : ''}
+                        ${d.seeders ? `<span class="sc-stat"><span class="sc-stat-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="3"/><path d="M5 20v-2a7 7 0 0 1 14 0v2"/></svg></span>${d.seeders}</span>` : ''}
+                        ${d.size ? `<span class="sc-stat"><span class="sc-stat-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="5" width="16" height="14" rx="3"/><path d="M4 14h16M8 17h2"/></svg></span>${d.size}</span>` : ''}
                     </div>
                     ${d.file ? `<div class="sc-file">${this._escEp(d.file)}</div>` : ''}
                     ${d.info.length ? `<div class="sc-info">${d.info.map(x => this._escEp(x)).join(' · ')}</div>` : ''}
@@ -820,12 +809,26 @@ Object.assign(App, {
                 </div>
                 <div class="sc-side-actions">
                     ${playable ? `<button class="btn-primary sc-play-btn" onclick="event.stopPropagation(); App.playStreamAt(${flatIndex})" title="Play stream">▶ ${st.titleId==='ganime_demo'?'Preview':'Play'}</button>` : ''}
-                    ${playable||s.infoHash||s.externalUrl?`<details class="mh-source-more" onclick="event.stopPropagation()"><summary class="mh-source-icon" aria-label="Source actions">${this._mhSourceIcon('more')}</summary><div class="mh-source-actions">
-                    ${playable?`<button class="btn-mini sc-copy-btn" onclick="App.copyStreamLinkAt(${flatIndex}, event);this.closest('details').open=false">Copy link</button>`:''}
-                    ${s.infoHash?`<button class="btn-mini sc-copy-btn" onclick="App.copyMagnetAt(${flatIndex}, event);this.closest('details').open=false">Copy magnet</button>`:''}
-                    ${s.externalUrl?`<button class="btn-mini sc-copy-btn" onclick="App.openExternalAt(${flatIndex});this.closest('details').open=false">Open external</button>`:''}</div></details>`:''}
+                    ${playable||s.infoHash||s.externalUrl?`<div class="mh-source-more"><button type="button" class="mh-source-icon ga-source-more-trigger" aria-label="Source actions" aria-haspopup="menu" aria-expanded="false" onclick="App.openSourceActions(event)">${this._mhSourceIcon('more')}</button></div>`:''}
                 </div>
             </div>`;
+    },
+
+    openSourceActions(ev) {
+        ev?.stopPropagation?.();
+        const anchor=ev?.currentTarget,card=anchor?.closest('.stream-card'),st=this.streamsState;
+        const index=Number(card?.dataset.sourceIndex),entry=st?.flat?.[index];if(!anchor||!entry)return;
+        const key=card.dataset.streamKey;
+        const currentIndex=()=>{
+            if(this.streamsState!==st||!card.isConnected)return -1;
+            const i=Number(card.dataset.sourceIndex),current=st.flat[i];
+            return current&&(!key||this._streamKey(current.stream)===key)?i:-1;
+        };
+        const items=[];
+        if(entry.stream.url)items.push({label:'Copy link',onClick:e=>{const i=currentIndex();if(i>=0)this.copyStreamLinkAt(i,e);}});
+        if(entry.stream.infoHash)items.push({label:'Copy magnet',onClick:e=>{const i=currentIndex();if(i>=0)this.copyMagnetAt(i,e);}});
+        if(entry.stream.externalUrl)items.push({label:'Open external',onClick:()=>{const i=currentIndex();if(i>=0)this.openExternalAt(i);}});
+        if(items.length)this.openPopover({anchor,id:'sourceActionsPopover',ariaLabel:'Source actions',align:'end',items});
     },
 
     playStreamAt(i) {

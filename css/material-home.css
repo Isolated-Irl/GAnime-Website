@@ -1724,3 +1724,18 @@ body:has(:is(#screen-home,#screen-search,#screen-seeall,#screen-library,#screen-
 #screen-library .lib-ep-badge{border-radius:999px;padding:4px 8px}
 #screen-library .lib-prog .wavy-track{height:5px}
 #screen-library .mh-lib-summary{margin:16px 0}
+
+/* Sources: keep the tested narrow-phone grid and existing incremental rendering. */
+#screen-streams .stream-card.compact-row{border-radius:20px;padding:14px}
+#screen-streams .stream-card.compact-row .sc-stat-ic svg{width:14px;height:14px;vertical-align:middle}
+#screen-streams .stream-card.compact-row .sc-info{font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+#screen-streams .stream-card.compact-row .sc-file{line-height:1.5}
+#screen-streams .stream-card.compact-row .stream-badge{border-radius:999px;font-size:11px;line-height:1.35}
+#screen-streams .stream-card.compact-row .mh-source-more .ga-source-more-trigger{width:44px;height:44px;border-radius:50%;display:grid;place-items:center}
+#screen-streams .mh-source-filter-body{border-radius:28px}
+#screen-streams .mh-source-filter-body .ftab{min-height:44px;border-radius:999px}
+#screen-streams .mh-source-search{min-height:48px;border-radius:999px}
+#screen-streams .mh-source-empty{border-radius:24px;padding:24px 16px}
+@media(max-width:767px){#screen-streams #streamList .stream-card.compact-row .sc-play-btn{justify-self:stretch;width:100%;min-height:44px}}
+:is(#screen-home,#screen-search,#screen-seeall,#screen-library) :is(.poster-card[data-tid],.result-row[data-tid],.mh-lib-list-card[data-lib-tid]):not(.mh-lib-legacy){-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+@media(prefers-reduced-motion:no-preference){:is(#screen-home,#screen-search,#screen-seeall,#screen-library,#screen-calendar,#screen-details,#screen-streams) :is(.mh-d-icon,.mh-lib-icon,.mh-source-icon,.mh-cal-action,.view-toggle,.fctrl-sliders,.mh-ep-art-action,.ga-source-more-trigger,.btn-play,.sc-play-btn):active{transform:scale(.96)}}
