@@ -13,17 +13,19 @@ Object.assign(Player, {
                 overscroll-behavior: none !important;
                 overscroll-behavior-x: none !important;
                 touch-action: none;
-                --gp-panel-bg: linear-gradient(180deg, rgba(24,27,36,0.88) 0%, rgba(12,14,19,0.93) 100%);
+                --gp-panel-bg: var(--ui-surface, #121216);
                 --gp-pop-bg: #0e1016;
-                --gp-pill-bg: rgba(20,23,30,0.78);
-                --gp-border: 1px solid rgba(255,255,255,0.12);
-                --gp-shadow: inset 0 1px 0 rgba(255,255,255,0.13), 0 8px 24px rgba(0,0,0,0.48);
+                --gp-pop-bg: var(--ui-surface, #121216);
+                --gp-pill-bg: rgba(18,18,22,0.84);
+                --gp-border: var(--ui-border, 1px solid rgba(255,255,255,0.10));
+                --gp-shadow: inset 0 1px 0 rgba(255,255,255,0.08), 0 8px 24px rgba(0,0,0,0.48);
                 --gp-active-bg: rgba(255,255,255,0.12);
-                --gp-active-border: rgba(255,255,255,0.32);
+                --gp-active-border: rgba(255,255,255,0.30);
                 --gp-pad-x: calc(max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)) + 12px);
                 --gp-pad-top: max(env(safe-area-inset-top, 0px), 10px);
                 --gp-pad-bot: max(env(safe-area-inset-bottom, 0px), 10px);
                 --gp-bottom-ctrl-h: calc(var(--gp-pad-bot) + 78px);
+                --gp-bottom-ctrl-h: calc(var(--gp-pad-bot) + 84px);
                 --gp-sub-lift: min(var(--gp-bottom-ctrl-h), 24vh);
                 --gp-sub-lift: min(var(--gp-bottom-ctrl-h), 24dvh);
                 --gp-in-ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -108,7 +110,7 @@ Object.assign(Player, {
             }
             .gp-circle[hidden], .gp-pill[hidden] { display: none !important; }
             .gp-pill {
-                padding: 8px 14px; min-height: 36px; border-radius: 999px;
+                padding: 8px 14px; min-height: 38px; border-radius: var(--r-pill, 999px);
                 font: 700 12px/1.1 system-ui, -apple-system, sans-serif;
                 white-space: nowrap;
             }
@@ -133,7 +135,7 @@ Object.assign(Player, {
             }
             .gp-title-pill {
                 pointer-events: auto; flex: 0 1 auto; min-width: 0; max-width: min(56vw, 480px);
-                border-radius: 14px; padding: 7px 14px; overflow: hidden; box-sizing: border-box;
+                border-radius: var(--r-control, 12px); padding: 7px 14px; overflow: hidden; box-sizing: border-box;
             }
             .gp-title-main {
                 font: 800 14px/1.25 system-ui, -apple-system, sans-serif;
@@ -223,7 +225,7 @@ Object.assign(Player, {
             .gp-buf-spin svg { display: block; width: 100%; height: 100%; }
             .gp-buf-speed {
                 display: none; position: absolute; top: calc(100% + 10px); left: 50%; transform: translateX(-50%);
-                padding: 4px 10px; border-radius: 999px; white-space: nowrap; pointer-events: none;
+                padding: 4px 10px; border-radius: var(--r-pill, 999px); white-space: nowrap; pointer-events: none;
                 background: rgba(16, 19, 26, 0.86); border: var(--gp-border); box-shadow: var(--gp-shadow);
                 color: rgba(255,255,255,0.92); font: 700 11px/1.2 system-ui, -apple-system, sans-serif;
                 font-variant-numeric: tabular-nums;
@@ -260,7 +262,7 @@ Object.assign(Player, {
             #playerOverlay.gp-controls-idle .gp-bottom *, #playerOverlay.gp-locked .gp-bottom * { pointer-events: none !important; }
 
             .gp-seek-row {
-                display: flex; align-items: center; gap: 10px; height: 28px; pointer-events: auto;
+                display: flex; align-items: center; gap: 10px; height: 40px; pointer-events: auto;
             }
             .gp-time {
                 color: rgba(255,255,255,0.92); font: 700 12px/1 system-ui, -apple-system, sans-serif;
@@ -269,7 +271,7 @@ Object.assign(Player, {
             #gpTimeCur { width: 52px; text-align: left; }
             #gpTimeDur { width: 56px; text-align: right; cursor: pointer; }
             .gp-seek-wrap {
-                flex: 1; height: 28px; display: flex; align-items: center; position: relative;
+                flex: 1; height: 40px; display: flex; align-items: center; position: relative;
                 cursor: pointer; touch-action: none; pointer-events: auto;
             }
             .gp-seek-rail {
@@ -334,12 +336,12 @@ Object.assign(Player, {
             #playerOverlay:not(:has(.gp-bottom)) .gp-track-bar { display: flex; }
             #playerOverlay .gp-track-trigger, #playerOverlay .gp-track-row {
                 pointer-events: auto; touch-action: manipulation; cursor: pointer; min-height: 44px;
-                color: #fff; font: inherit; border: 1px solid rgba(255,255,255,0.12);
-                border-radius: 10px; background: var(--gp-pill-bg); padding: 8px 12px;
+                color: #fff; font: inherit; border: var(--gp-border);
+                border-radius: var(--r-control, 12px); background: var(--gp-pill-bg); padding: 8px 12px;
             }
             #playerOverlay .gp-track-panel {
                 pointer-events: auto; background: #0e1016; background: var(--gp-pop-bg); border: var(--gp-border);
-                border-radius: 14px; padding: 10px; margin-top: 6px; box-shadow: var(--gp-shadow);
+                border-radius: var(--r-panel, 16px); padding: 12px; margin-top: 6px; box-shadow: var(--gp-shadow);
             }
             #playerOverlay .gp-track-heading { padding: 4px 4px 8px; font-weight: 800; font-size: 13px; }
             #playerOverlay .gp-track-list {
@@ -354,7 +356,7 @@ Object.assign(Player, {
             #playerOverlay .gp-track-row:hover { background: rgba(255,255,255,0.08); }
             #playerOverlay .gp-track-row.active { background: var(--gp-active-bg); border-color: var(--gp-active-border); }
             #playerOverlay .gp-track-row:disabled { opacity: .55; cursor: default; }
-            #playerOverlay .gp-track-status { margin-top: 6px; background: var(--gp-pill-bg); border: var(--gp-border); padding: 8px 10px; border-radius: 10px; }
+            #playerOverlay .gp-track-status { margin-top: 6px; background: var(--gp-pill-bg); border: var(--gp-border); padding: 8px 10px; border-radius: var(--r-control, 12px); }
             @media (max-height: 460px) {
                 #playerOverlay .gp-track-controls { top: calc(var(--gp-pad-top) + 44px); }
                 #playerOverlay .gp-track-list { max-height: 34vh; }
@@ -374,7 +376,7 @@ Object.assign(Player, {
             #playerOverlay.gp-ios-el-fs #gpPipBtn { display: none !important; }
             #playerOverlay.gp-ios-el-fs #gpFsBtn,
             #playerOverlay.gp-pseudo-fs.gp-ios-device #gpFsBtn { display: none !important; }
-            #gpFsBtn { min-width: 36px; padding: 8px 10px; }
+            #gpFsBtn { min-width: 38px; padding: 8px 10px; }
             @media (hover: none) and (pointer: coarse) {
                 #gpHelpBtn, #gpToolsPop [data-tool="shortcuts"] { display: none !important; }
             }
@@ -383,9 +385,10 @@ Object.assign(Player, {
 
             /* AniSkip & Toasts */
             #aniskipBtn {
-                position: absolute; bottom: calc(var(--gp-pad-bot) + 88px); right: calc(max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)) + 20px); z-index: 60;
-                background: var(--gp-pill-bg); color: #fff; border: var(--gp-border);
-                font-weight: 800; padding: 10px 18px; border-radius: 12px; cursor: pointer;
+                position: absolute; bottom: calc(var(--gp-pad-bot) + 88px); right: calc(max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)) + 16px); z-index: 60;
+                min-height: 40px;
+                background: var(--ui-surface, #121216); color: #fff; border: var(--gp-border);
+                font-weight: 800; padding: 10px 18px; border-radius: var(--r-control, 12px); cursor: pointer;
                 font-size: 13px; box-shadow: var(--gp-shadow); display: none;
                 transition: opacity 170ms var(--gp-out-ease), transform 170ms var(--gp-out-ease);
             }
@@ -394,7 +397,7 @@ Object.assign(Player, {
             #playerMsg {
                 position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--gp-pad-bot) + 104px); z-index: 72;
                 max-width: min(92vw, 440px); background: var(--gp-panel-bg); border: var(--gp-border);
-                border-radius: 14px; padding: 12px 16px; color: #fff; font-size: 13px; line-height: 1.45;
+                border-radius: var(--r-panel, 16px); padding: 12px 16px; color: #fff; font-size: 13px; line-height: 1.45;
                 box-shadow: var(--gp-shadow);
             }
             #playerOverlay #playerMsg.gp-failure {
@@ -413,7 +416,7 @@ Object.assign(Player, {
                 font: 700 11px/1.2 system-ui; background: rgba(248,113,113,0.16); border: 1px solid rgba(248,113,113,0.38); color: #fecaca;
             }
             .gp-err-details {
-                margin-top: 10px; border: var(--gp-border); border-radius: 10px;
+                margin-top: 10px; border: var(--gp-border); border-radius: var(--r-control, 12px);
                 background: rgba(255,255,255,0.04); padding: 8px 10px; font-size: 12px;
             }
             .gp-err-details summary { cursor: pointer; font-weight: 700; color: rgba(255,255,255,0.88); user-select: none; }
@@ -428,7 +431,7 @@ Object.assign(Player, {
                 position: absolute; left: 50%; bottom: calc(var(--gp-pad-bot) + 88px); z-index: 70;
                 width: 360px; max-width: 92vw; max-height: 62vh; overflow-y: auto;
                 background: #0e1016; background: var(--gp-pop-bg); border: var(--gp-border);
-                border-radius: 14px; padding: 12px; box-shadow: var(--gp-shadow);
+                border-radius: var(--r-panel, 16px); padding: 12px; box-shadow: var(--gp-shadow);
                 display: block; visibility: hidden; opacity: 0; pointer-events: none;
                 transform: translateX(-50%) translateY(10px) scale(0.98); transform-origin: 50% 100%;
                 transition: opacity 210ms var(--gp-in-ease), transform 210ms var(--gp-in-ease), visibility 0s linear 210ms;
@@ -444,26 +447,31 @@ Object.assign(Player, {
             }
             .gp-sheet-right.open { transform: translateY(0) scale(1); }
             .gp-movi-head {
-                display: flex; align-items: center; justify-content: space-between;
-                margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid rgba(255,255,255,0.12);
+                display: flex; align-items: center; justify-content: space-between; gap: 10px;
+                margin-bottom: 10px; padding-bottom: 8px; border-bottom: var(--gp-border);
             }
             .gp-movi-title { font-size: 13.5px; font-weight: 800; color: #fff; }
             .gp-movi-close {
-                background: rgba(255,255,255,0.1); border: none; color: #fff; width: 26px; height: 26px;
-                border-radius: 50%; cursor: pointer; font-size: 12px; font-weight: 800;
+                display: inline-flex; align-items: center; justify-content: center; flex: none;
+                background: var(--ui-surface-2, #1c1c22); border: var(--gp-border); color: #fff;
+                width: 36px; height: 36px; min-width: 36px; min-height: 36px;
+                border-radius: var(--r-pill, 999px); cursor: pointer; font-size: 18px; line-height: 1; font-weight: 600;
             }
+            .gp-movi-close:hover { background: rgba(255,255,255,0.12); }
             .gp-movi-row {
                 display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+                min-height: 40px;
                 background: transparent; border: 1px solid transparent; color: #fff;
-                padding: 8px 10px; border-radius: 9px; font-size: 13px; font-weight: 600; cursor: pointer;
+                padding: 8px 10px; border-radius: var(--r-control, 12px); font-size: 13px; font-weight: 600; cursor: pointer;
             }
             .gp-movi-row:hover { background: rgba(255,255,255,0.08); }
             .gp-movi-row.active { border-color: var(--gp-active-border); background: var(--gp-active-bg); }
             .gp-movi-row .gp-tag { margin-left: auto; font-size: 11px; color: #4ade80; font-weight: 700; white-space: nowrap; }
             .gp-movi-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
             .gp-movi-chip {
-                background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #fff;
-                font-size: 11.5px; font-weight: 700; padding: 5px 10px; border-radius: 8px; cursor: pointer;
+                min-height: 34px;
+                background: var(--ui-surface-2, #1c1c22); border: var(--gp-border); color: #fff;
+                font-size: 11.5px; font-weight: 700; padding: 5px 10px; border-radius: var(--r-control, 12px); cursor: pointer;
             }
             .gp-movi-chip.active { background: var(--accent, #fff); color: var(--on-accent, #101418); border-color: var(--accent, #fff); }
             .gp-movi-sec { font-size: 11px; font-weight: 800; letter-spacing: 1.2px; color: rgba(255,255,255,0.62); margin: 8px 2px 6px; }
@@ -479,19 +487,19 @@ Object.assign(Player, {
             .gp-src {
                 position: relative; z-index: 1;
                 width: min(520px, 94vw); max-height: 78vh; padding: 12px; display: flex; flex-direction: column;
-                background: #0e1016; background: var(--gp-pop-bg); border: var(--gp-border); border-radius: 14px; box-shadow: var(--gp-shadow);
+                background: #0e1016; background: var(--gp-pop-bg); border: var(--gp-border); border-radius: var(--r-panel, 16px); box-shadow: var(--gp-shadow);
                 transform: translateY(12px) scale(0.98); transition: transform 210ms var(--gp-in-ease);
             }
             .gp-src-back.open .gp-src { transform: none; }
-            .gp-src-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid rgba(255,255,255,0.12); }
+            .gp-src-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; padding-bottom: 8px; border-bottom: var(--gp-border); }
             .gp-src-title { font-size: 13.5px; font-weight: 800; flex: 1; color: #fff; }
-            .gp-src-btn { background: rgba(255,255,255,0.1); border: none; color: #fff; font-weight: 700; font-size: 12px; padding: 6px 12px; border-radius: 9px; cursor: pointer; }
-            .gp-src-btn:hover { background: rgba(255,255,255,0.18); }
+            .gp-src-btn { min-height: 36px; background: var(--ui-surface-2, #1c1c22); border: var(--gp-border); color: #fff; font-weight: 700; font-size: 12px; padding: 6px 12px; border-radius: var(--r-control, 12px); cursor: pointer; }
+            .gp-src-btn:hover { background: rgba(255,255,255,0.12); }
             .gp-src-chips { display: flex; gap: 6px; flex-wrap: wrap; overflow: visible; padding-bottom: 10px; flex-shrink: 0; }
-            .gp-src-chip { white-space: nowrap; font-size: 11.5px; font-weight: 700; padding: 5px 10px; border-radius: 8px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #fff; cursor: pointer; }
+            .gp-src-chip { min-height: 34px; white-space: nowrap; font-size: 11.5px; font-weight: 700; padding: 5px 10px; border-radius: var(--r-control, 12px); background: var(--ui-surface-2, #1c1c22); border: var(--gp-border); color: #fff; cursor: pointer; }
             .gp-src-chip.active { background: var(--accent, #fff); color: var(--on-accent, #101418); border-color: var(--accent, #fff); }
             .gp-src-list { overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
-            .gp-src-card { text-align: left; background: transparent; border: 1px solid transparent; border-radius: 9px; padding: 8px 10px; color: #fff; cursor: pointer; }
+            .gp-src-card { text-align: left; background: transparent; border: 1px solid transparent; border-radius: var(--r-control, 12px); padding: 9px 10px; color: #fff; cursor: pointer; }
             .gp-src-card:hover { background: rgba(255,255,255,0.08); }
             .gp-src-card.current { border-color: var(--gp-active-border); background: var(--gp-active-bg); }
             .gp-src-name { font-size: 13px; font-weight: 700; white-space: pre-line; }
@@ -1014,7 +1022,8 @@ Object.assign(Player, {
     _FIT_MODES: [
         { key: 'contain', label: 'Fit' },
         { key: 'fill', label: 'Stretch' },
-        { key: 'cover', label: 'Fill' }
+        { key: 'cover', label: 'Fill' },
+        { key: 'zoom', label: 'Zoom' }
     ],
     _savedFitIndex() {
         try {
@@ -1030,8 +1039,8 @@ Object.assign(Player, {
             try { mp.engine?.setRenderMode?.(m.key === 'cover' || m.key === 'fill' ? 1 : 0); } catch (_) {}
             try {
                 mp.querySelectorAll('canvas, video').forEach(el => {
-                    el.style.objectFit = m.key;
-                    el.style.transform = '';
+                    el.style.objectFit = m.key === 'zoom' ? 'contain' : m.key;
+                    el.style.transform = m.key === 'zoom' ? 'scale(1.15)' : '';
                 });
             } catch (_) {}
         }
@@ -1086,7 +1095,7 @@ Object.assign(Player, {
         const cur = this.movi?.currentTime || 0;
         let activeIdx = 0;
         chapters.forEach((c, i) => { if (cur >= c.start) activeIdx = i; });
-        pop.innerHTML = `<div class="gp-movi-head"><span class="gp-movi-title">Chapters (${chapters.length})</span><button class="gp-movi-close" onclick="Player._closeChapters()">✕</button></div>` +
+        pop.innerHTML = `<div class="gp-movi-head"><span class="gp-movi-title">Chapters (${chapters.length})</span><button type="button" class="gp-movi-close" aria-label="Close" onclick="Player._closeChapters()">×</button></div>` +
             chapters.map((c, i) => `<button type="button" class="gp-movi-row ${i === activeIdx ? 'active' : ''}" data-chap-start="${c.start}"><span>${this._escLabel(c.title)}</span><span class="gp-tag">${this._formatClock(c.start)}</span></button>`).join('');
         pop.querySelectorAll('[data-chap-start]').forEach(btn => {
             btn.addEventListener('click', () => {
@@ -1117,7 +1126,7 @@ Object.assign(Player, {
         const pop = document.getElementById('gpToolsPop');
         if (!pop) return;
         pop.innerHTML = `
-            <div class="gp-movi-head"><span class="gp-movi-title">Player Tools</span><button class="gp-movi-close" onclick="Player._closeToolsSheet()">✕</button></div>
+            <div class="gp-movi-head"><span class="gp-movi-title">Player Tools</span><button type="button" class="gp-movi-close" aria-label="Close" onclick="Player._closeToolsSheet()">×</button></div>
             <button type="button" class="gp-movi-row" data-tool="subtools"><span>Subtitle Sync & Local Subs</span></button>
             <button type="button" class="gp-movi-row" data-tool="info"><span>Playback Info</span></button>
             <button type="button" class="gp-movi-row" data-tool="shortcuts"><span>Keyboard Shortcuts</span></button>`;

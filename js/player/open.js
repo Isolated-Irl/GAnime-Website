@@ -2153,6 +2153,8 @@ Object.assign(Player, {
                     ev.preventDefault();
                     this.close();
                 }
+            } else if (this._sourcesOpen || document.getElementById('gpSrcBack')?.classList?.contains?.('open')) {
+                return;
             } else if (k === ' ' || k === 'k' || k === 'K') { ev.preventDefault(); this.togglePlay();
             } else if (k === 'ArrowLeft') { ev.preventDefault(); this.seekBy(-this._seekInterval());
             } else if (k === 'ArrowRight') { ev.preventDefault(); this.seekBy(this._seekInterval());

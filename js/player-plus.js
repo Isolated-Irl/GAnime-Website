@@ -99,11 +99,11 @@ const PlayerPlus = {
             bind('play', () => { if (typeof Player !== 'undefined' && Player.movi) Player.movi.play(); });
             bind('pause', () => { if (typeof Player !== 'undefined' && Player.movi) Player.movi.pause(); });
             bind('seekbackward', (d) => {
-                const s = (d && d.seekOffset) || (typeof Player !== 'undefined' ? Player._seekInterval() : 10);
+                const s = (d && d.seekOffset) || (typeof Player !== 'undefined' ? Player._seekInterval() : 5);
                 if (typeof Player !== 'undefined') Player.seekBy(-s);
             });
             bind('seekforward', (d) => {
-                const s = (d && d.seekOffset) || (typeof Player !== 'undefined' ? Player._seekInterval() : 10);
+                const s = (d && d.seekOffset) || (typeof Player !== 'undefined' ? Player._seekInterval() : 5);
                 if (typeof Player !== 'undefined') Player.seekBy(s);
             });
             bind('nexttrack', () => {
@@ -335,7 +335,7 @@ const PlayerPlus = {
         let heardAt = null;
         let sawAt = null;
         const { wrap, close } = UI._customModal(`
-            <h3 class="modal-title">Sync Subtitles by Ear</h3>
+            <div class="gp-movi-head"><h3 class="modal-title" style="margin:0">Sync Subtitles by Ear</h3><button type="button" class="gp-movi-close ga-dlg-x" aria-label="Close">×</button></div>
             <p class="text-secondary ga-dialog-msg">Tap <strong>Heard</strong> when you hear a line, and <strong>Saw</strong> when the matching subtitle appears (in either order).</p>
             <div class="ga-ear-row">
                 <button type="button" class="btn-secondary" id="gaEarHeard">👂 Heard line</button>
@@ -352,6 +352,7 @@ const PlayerPlus = {
             <div class="ga-dialog-actions">
                 <button type="button" class="btn-primary ga-dlg-done">Done</button>
             </div>`);
+        wrap.querySelector('.ga-dlg-x')?.addEventListener('click', () => close());
         const out = wrap.querySelector('#gaEarOut');
         const applyDelta = (sec) => {
             this._subDelaySec = sec;
@@ -458,12 +459,13 @@ const PlayerPlus = {
             ['Stream Host', (() => { try { return new URL(url).hostname; } catch (e) { return '—'; } })()]
         ];
         const { wrap, close } = UI._customModal(`
-            <h3 class="modal-title">Playback Info</h3>
+            <div class="gp-movi-head"><h3 class="modal-title" style="margin:0">Playback Info</h3><button type="button" class="gp-movi-close ga-dlg-x" aria-label="Close">×</button></div>
             <div class="ga-info-grid">${rows.map(([k, v]) => `<div class="ga-info-row"><span>${UI.esc(k)}</span><strong>${UI.esc(v)}</strong></div>`).join('')}</div>
             <div class="ga-dialog-actions">
                 <button type="button" class="btn-secondary ga-dlg-copy">Copy URL</button>
                 <button type="button" class="btn-primary ga-dlg-close">Close</button>
             </div>`);
+        wrap.querySelector('.ga-dlg-x')?.addEventListener('click', () => close());
         wrap.querySelector('.ga-dlg-copy').addEventListener('click', () => UI.copyText(url, 'Stream link copied'));
         wrap.querySelector('.ga-dlg-close').addEventListener('click', () => close());
     },
@@ -483,7 +485,7 @@ const PlayerPlus = {
             { name: 'Copy Link', tag: 'Paste anywhere', action: 'copy' }
         ];
         const { wrap, close } = UI._customModal(`
-            <h3 class="modal-title">Open in External Player</h3>
+            <div class="gp-movi-head"><h3 class="modal-title" style="margin:0">Open in External Player</h3><button type="button" class="gp-movi-close ga-dlg-x" aria-label="Close">×</button></div>
             <p class="text-secondary ga-dialog-msg">Best for heavy MKV, HEVC, or surround-audio anime files on iPad, iPhone, Android, or laptop.</p>
             <div class="ga-ext-grid">
                 ${players.map(p => p.action
@@ -493,6 +495,7 @@ const PlayerPlus = {
             <div class="ga-dialog-actions">
                 <button type="button" class="btn-secondary ga-dlg-close">Close</button>
             </div>`);
+        wrap.querySelector('.ga-dlg-x')?.addEventListener('click', () => close());
         wrap.querySelectorAll('[data-act]').forEach(btn => {
             btn.addEventListener('click', () => {
                 if (btn.dataset.act === 'copy') UI.copyText(url, 'Stream link copied');
@@ -520,7 +523,7 @@ const PlayerPlus = {
             ['/ or Ctrl+K', 'Quick search (outside player)']
         ];
         const { wrap, close } = UI._customModal(`
-            <div class="gp-movi-head"><h3 class="modal-title" style="margin:0">Keyboard Shortcuts</h3><button type="button" class="gp-movi-close ga-dlg-x" aria-label="Close">✕</button></div>
+            <div class="gp-movi-head"><h3 class="modal-title" style="margin:0">Keyboard Shortcuts</h3><button type="button" class="gp-movi-close ga-dlg-x" aria-label="Close">×</button></div>
             <div class="ga-info-grid">${rows.map(([k, v]) => `<div class="ga-info-row"><kbd class="ga-kbd">${k}</kbd><span>${v}</span></div>`).join('')}</div>
             <div class="ga-dialog-actions"><button type="button" class="btn-primary ga-dlg-close">Got it</button></div>`);
         wrap.querySelector('.ga-dlg-x')?.addEventListener('click', () => close());
@@ -649,7 +652,7 @@ const PlayerPlus = {
                 if (side === 'mid') return;
                 const now = Date.now();
                 if (this._lastTapSide === side && now - this._lastTapTime < 290) {
-                    const sec = (typeof Player !== 'undefined' && Player._seekInterval) ? Player._seekInterval() : 10;
+                    const sec = (typeof Player !== 'undefined' && Player._seekInterval) ? Player._seekInterval() : 5;
                     if (typeof Player !== 'undefined' && Player.seekBy) {
                         Player.seekBy(side === 'left' ? -sec : sec, { silentHud: true });
                         this.showHud(side === 'left' ? `⟲ -${sec}s` : `+${sec}s ⟳`, side);
@@ -669,7 +672,7 @@ const PlayerPlus = {
     openSubMenu() {
         const s = Storage.getSettings();
         const { wrap, close } = UI._customModal(`
-            <h3 class="modal-title">Subtitle & Audio Tools</h3>
+            <div class="gp-movi-head"><h3 class="modal-title" style="margin:0">Subtitle & Audio Tools</h3><button type="button" class="gp-movi-close ga-dlg-x" aria-label="Close">×</button></div>
             <div class="ga-ext-grid">
                 <button type="button" class="ga-ext-btn" id="gaSubEar"><strong>Sync by Ear</strong><span>Heard / Saw offset</span></button>
                 <button type="button" class="ga-ext-btn" id="gaSubFile"><strong>Load Local Sub</strong><span>SRT, WebVTT, ASS or SSA</span></button>
@@ -677,6 +680,7 @@ const PlayerPlus = {
                 <button type="button" class="ga-ext-btn" id="gaNightCycle"><strong>Night Mode: ${UI.esc(s.nightMode || 'Off')}</strong><span>Tap to cycle boost</span></button>
             </div>
             <div class="ga-dialog-actions"><button type="button" class="btn-secondary ga-dlg-close">Close</button></div>`);
+        wrap.querySelector('.ga-dlg-x')?.addEventListener('click', () => close());
         wrap.querySelector('#gaSubEar').addEventListener('click', () => { close(); this.openSyncByEar(); });
         wrap.querySelector('#gaSubFile').addEventListener('click', () => { close(); this.loadLocalSubtitle(); });
         wrap.querySelector('#gaSubFont').addEventListener('click', () => { close(); this.importCustomFont('sub'); });
@@ -710,17 +714,7 @@ const PlayerPlus = {
 
     init() {
         this.loadStoredFonts();
-        // Extra player keyboard shortcuts (P = PiP, I = Info, ? = Cheat sheet)
-        document.addEventListener('keydown', (ev) => {
-            const ov = document.getElementById('playerOverlay');
-            if (!ov || ov.classList.contains('hidden')) return;
-            if (document.getElementById('gaDialogBackdrop')) return;
-            if (ev.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ev.target.tagName)) return;
-            if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.isComposing) return;
-            if (ev.key === 'p' || ev.key === 'P') { ev.preventDefault(); this.togglePiP(); }
-            else if (ev.key === 'i' || ev.key === 'I') { ev.preventDefault(); this.showPlaybackInfo(); }
-            else if (ev.key === '?') { ev.preventDefault(); this.openShortcuts(); }
-        });
+        // P / I / ? shortcuts are owned solely by Player.open() keydown handler (js/player/open.js).
     }
 };
 window.PlayerPlus = PlayerPlus;

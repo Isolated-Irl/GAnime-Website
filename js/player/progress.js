@@ -59,7 +59,11 @@ Object.assign(Player, {
                 } else if (settings.aniskipShowButton !== false) {
                     btn.style.display = 'block';
                     btn.textContent = activeSkip.type + ' ⏭';
-                    btn.onclick = () => { try { mp.currentTime = activeSkip.end; } catch (e) {} };
+                    btn.onclick = () => {
+                        if (mp._blockSeekIfUnsupported?.(Math.round(activeSkip.end * 1000), 'aniskip')) return;
+                        mp._diagEvent?.('seek-request', { initiator: 'aniskip', targetMs: Math.round(activeSkip.end * 1000) });
+                        try { mp.currentTime = activeSkip.end; } catch (e) {}
+                    };
                 } else {
                     btn.style.display = 'none';
                 }

@@ -132,7 +132,7 @@ Object.assign(Player, {
         pop.innerHTML = `
             <div class="gp-movi-head">
                 <span class="gp-movi-title">Episodes (${total})</span>
-                <button class="gp-movi-close" onclick="Player.closeEpisodes()">✕</button>
+                <button type="button" class="gp-movi-close" aria-label="Close" onclick="Player.closeEpisodes()">×</button>
             </div>
             <div class="gp-movi-chips">
                 ${ranges.map(r => `<button class="gp-movi-chip ${r.from === range.from ? 'active' : ''}" onclick="Player.setEpRange(${r.from})">${r.from} - ${r.to}</button>`).join('')}
@@ -250,8 +250,8 @@ Object.assign(Player, {
             <div class="gp-src" onclick="event.stopPropagation()">
                 <div class="gp-src-head">
                     <div class="gp-src-title">${this._escLabel(srcHeading)}</div>
-                    <button class="gp-src-btn" onclick="Player.reloadSources()">↻ Reload</button>
-                    <button class="gp-src-btn" onclick="Player.closeSources()">Close</button>
+                    <button type="button" class="gp-src-btn" onclick="Player.reloadSources()">↻ Reload</button>
+                    <button type="button" class="gp-movi-close" aria-label="Close" onclick="Player.closeSources()">×</button>
                 </div>
                 <div class="gp-src-chips">${chips}</div>
                 <div class="gp-src-list">${cards}${status}</div>
