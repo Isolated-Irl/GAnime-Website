@@ -243,13 +243,15 @@ test('canonical defaults & live wiring: preferredAudioLanguage, subtitleOffset, 
     ctx.App.updateSetting('volumeBoost', 150);
     assert.strictEqual(audioApplied, 2);
 
-    // aniskipEnabled live toggle off hides button & blocks auto-skip
+    // aniskipEnabled live toggle off immediately hides #aniskipBtn (even while paused) & blocks auto-skip
     ctx.Player._skipIntervals = [{ kind: 'op', type: 'Skip Intro', start: 10, end: 90 }];
     ctx.Player.movi = { currentTime: 20, duration: 1400, playbackRate: 1 };
     ctx.Storage.updateSetting('aniskipEnabled', true);
     ctx.Storage.updateSetting('aniskipAutoOp', true);
     ctx.Player._autoSkippedKeys = new Set();
-    ctx.Storage.updateSetting('aniskipEnabled', false);
+    aniskipBtn.style.display = 'block';
+    ctx.App.updateSetting('aniskipEnabled', false);
+    assert.strictEqual(aniskipBtn.style.display, 'none', 'toggling aniskipEnabled off must hide button immediately even while paused');
     ctx.Player._onTimeUpdate({ id: 'a1', type: 'TV' }, 1, ctx.Storage.getSettings(), false, 1);
     assert.strictEqual(aniskipBtn.style.display, 'none');
     assert.strictEqual(ctx.Player.movi.currentTime, 20, 'disabled aniskipEnabled must not auto-skip');
