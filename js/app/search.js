@@ -106,39 +106,156 @@ Object.assign(App, {
             <div id="activeChips">${this.activeChipsHTML()}</div>`;
     },
 
-    _replaceSearchBar({focusKey=null,keepPanelScroll=false}={}){
-        const bar=document.getElementById('searchBar');
-        if(!bar)return;
-        const input=document.getElementById('ganimeSearchInput'),active=document.activeElement;
-        const fieldFocused=active===input,tagFocused=active?.classList.contains('tag-filter-input');
-        const start=active?.selectionStart,end=active?.selectionEnd;
-        const scroll=keepPanelScroll?(bar.querySelector('#filterPanels .fpanel')?.scrollTop||0):0;
-        const focusedTag=active?.dataset?.tag;
-        bar.innerHTML=this.renderSearchBarHTML(input?.value??this.searchState.q);
-        const newPanel=bar.querySelector('#filterPanels .fpanel');
-        if(newPanel)newPanel.scrollTop=scroll;
-        let target=null;
-        if(focusKey)target=[...bar.querySelectorAll('[data-filter-key]')].find(el=>el.dataset.filterKey===focusKey);
-        else if(fieldFocused)target=document.getElementById('ganimeSearchInput');
-        else if(tagFocused)target=bar.querySelector('.tag-filter-input');
-        else if(focusedTag)target=[...bar.querySelectorAll('.fchip')].find(el=>el.dataset.tag===focusedTag);
-        if(target){
-            target.focus({preventScroll:true});
-            if((fieldFocused||tagFocused)&&typeof start==='number'&&target.setSelectionRange)try{target.setSelectionRange(start,end);}catch(e){}
+    _syncSearchToolbar({ focusKey = null, keepPanelScroll = false } = {}) {
+        const bar = document.getElementById('searchBar');
+        if (!bar || !bar.querySelector('.search-toprow')) {
+            if (bar) bar.innerHTML = this.renderSearchBarHTML(this.searchState?.q || '');
+            return;
         }
+        const s = this.searchState;
+        const sum = (arr, label) => arr.length ? `${label}: ${this.esc(arr[0])}${arr.length > 1 ? ' +' + (arr.length - 1) : ''}` : 'Any';
+        const pick = (pairs, v) => { const hit = pairs.find(p => p[0] === v); return hit ? hit[1] : 'Any'; };
+        const filterCount = s.genres.length + s.tags.length + ['year', 'season', 'format', 'status', 'country'].filter(k => s[k]).length;
+        const filterKeys = ['genres', 'tags', 'year', 'season', 'format', 'status', 'country'];
+        const filterLabels = ['Genres', 'Tags', 'Year', 'Season', 'Format', 'Airing status', 'Country of origin'];
+        const slidersBtn = bar.querySelector('.fctrl-sliders');
+        if (slidersBtn) {
+            slidersBtn.classList.toggle('open', !!s.filtersOpen);
+            slidersBtn.setAttribute('aria-expanded', String(!!s.filtersOpen));
+            slidersBtn.setAttribute('aria-label', 'Filters' + (filterCount ? `, ${filterCount} active` : ''));
+            let badge = slidersBtn.querySelector('.mh-filter-count');
+            if (filterCount) {
+                if (!badge) {
+                    badge = document.createElement('span');
+                    badge.className = 'mh-filter-count';
+                    slidersBtn.appendChild(badge);
+                }
+                badge.textContent = String(filterCount);
+            } else if (badge) {
+                badge.remove();
+            }
+        }
+        const clearBtn = document.getElementById('searchClearBtn');
+        if (clearBtn) clearBtn.classList.toggle('hidden', !s.q);
+        const existingRow = bar.querySelector('.filter-row');
+        const activeChipsEl = document.getElementById('activeChips');
+        if (!s.filtersOpen) {
+            if (existingRow) existingRow.remove();
+        } else {
+            const ctrlHTML = (name, label, summary) => `
+            <div class="fctrl" style="order:${filterKeys.indexOf(name) * 10}">
+                <div class="fctrl-label">${label}</div>
+                <button type="button" class="fctrl-btn ${s.panel === name ? 'open' : ''}" data-filter-key="${name}" aria-expanded="${s.panel === name}" ${s.panel === name ? 'aria-controls="filterPanels"' : ''} onclick="App.togglePanel('${name}')"><span class="mh-filter-summary">${summary}</span><svg class="fctrl-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+            </div>`;
+            const summaries = {
+                genres: sum(s.genres, 'Genres'),
+                tags: sum(s.tags, 'Tags'),
+                year: s.year || 'Any',
+                season: pick(this.SEASONS, s.season),
+                format: pick(this.FORMATS, s.format),
+                status: pick(this.STATUSES, s.status),
+                country: pick(this.COUNTRIES, s.country)
+            };
+            let row = existingRow;
+            if (!row) {
+                row = document.createElement('div');
+                row.className = 'filter-bar filter-row';
+                row.innerHTML = [
+                    ctrlHTML('genres', 'Genres', summaries.genres),
+                    ctrlHTML('tags', 'Tags', summaries.tags),
+                    ctrlHTML('year', 'Year', summaries.year),
+                    ctrlHTML('season', 'Season', summaries.season),
+                    ctrlHTML('format', 'Format', summaries.format),
+                    ctrlHTML('status', 'Airing Status', summaries.status),
+                    ctrlHTML('country', 'Country of origin', summaries.country)
+                ].join('');
+                if (activeChipsEl) bar.insertBefore(row, activeChipsEl);
+                else bar.appendChild(row);
+            } else {
+                filterKeys.forEach(k => {
+                    const btn = row.querySelector(`[data-filter-key="${k}"]`);
+                    if (!btn) return;
+                    const isOpen = s.panel === k;
+                    btn.classList.toggle('open', isOpen);
+                    btn.setAttribute('aria-expanded', String(isOpen));
+                    if (isOpen) btn.setAttribute('aria-controls', 'filterPanels');
+                    else btn.removeAttribute('aria-controls');
+                    const sumEl = btn.querySelector('.mh-filter-summary');
+                    if (sumEl) sumEl.textContent = summaries[k];
+                });
+            }
+            const panelIndex = filterKeys.indexOf(s.panel);
+            const curPanel = row.querySelector('#filterPanels');
+            if (panelIndex < 0) {
+                if (curPanel) curPanel.remove();
+            } else {
+                const orderFor = cols => (Math.floor(panelIndex / cols) + 1) * cols * 10 - 1;
+                const samePanel = curPanel && curPanel.dataset.filterPanel === s.panel;
+                if (samePanel && keepPanelScroll && curPanel.querySelector('.fchip, .fopt')) {
+                    // Toggle active chip/option state in place so focus & scroll never jump.
+                    if (s.panel === 'genres' || s.panel === 'tags') {
+                        const chosen = s.panel === 'genres' ? s.genres : s.tags;
+                        curPanel.querySelectorAll('.fchip').forEach(chip => {
+                            const on = chosen.includes(chip.dataset.tag);
+                            chip.classList.toggle('on', on);
+                            chip.setAttribute('aria-pressed', String(on));
+                        });
+                        if (s.panel === 'tags' && !curPanel.querySelector('#tagsChipGrid')?.children.length && this.tagList.length) {
+                            const prevScroll = curPanel.querySelector('.fpanel')?.scrollTop || 0;
+                            curPanel.innerHTML = `<div class="mh-filter-panel-head"><h2>Choose ${filterLabels[panelIndex].toLowerCase()}</h2><button type="button" class="mh-filter-done" onclick="App.togglePanel('${s.panel}')">Done</button></div>${this.filterPanelHTML(s.panel)}`;
+                            const np = curPanel.querySelector('.fpanel');
+                            if (np) np.scrollTop = prevScroll;
+                        }
+                    } else {
+                        curPanel.querySelectorAll('.fopt').forEach(opt => {
+                            const val = opt.getAttribute('onclick')?.match(/setSingleFilter\([^,]+,'([^']*)'\)/)?.[1] ?? '';
+                            opt.classList.toggle('on', (s[s.panel] || '') === val);
+                        });
+                    }
+                } else {
+                    const prevScroll = (samePanel && keepPanelScroll) ? (curPanel.querySelector('.fpanel')?.scrollTop || 0) : 0;
+                    const panelHTML = `<div class="mh-filter-panel-head"><h2>Choose ${filterLabels[panelIndex].toLowerCase()}</h2><button type="button" class="mh-filter-done" onclick="App.togglePanel('${s.panel}')">Done</button></div>${this.filterPanelHTML(s.panel)}`;
+                    const panelEl = curPanel || document.createElement('section');
+                    panelEl.id = 'filterPanels';
+                    panelEl.dataset.filterPanel = s.panel;
+                    panelEl.setAttribute('aria-label', `Choose ${filterLabels[panelIndex]}`);
+                    panelEl.style.cssText = `--panel-order-phone:${orderFor(2)};--panel-order-portrait:${orderFor(3)};--panel-order-tablet:${orderFor(4)};--panel-order-desktop:${orderFor(7)}`;
+                    panelEl.innerHTML = panelHTML;
+                    if (!curPanel) row.appendChild(panelEl);
+                    const newFpanel = panelEl.querySelector('.fpanel');
+                    if (newFpanel && prevScroll) newFpanel.scrollTop = prevScroll;
+                }
+            }
+        }
+        if (activeChipsEl) {
+            const nextChips = this.activeChipsHTML();
+            if (activeChipsEl.innerHTML !== nextChips) {
+                const prevChipScroll = activeChipsEl.querySelector('.active-chips')?.scrollLeft || 0;
+                activeChipsEl.innerHTML = nextChips;
+                const newChipWrap = activeChipsEl.querySelector('.active-chips');
+                if (newChipWrap && prevChipScroll) newChipWrap.scrollLeft = prevChipScroll;
+            }
+        }
+        if (focusKey) {
+            const target = [...bar.querySelectorAll('[data-filter-key]')].find(el => el.dataset.filterKey === focusKey);
+            target?.focus({ preventScroll: true });
+        }
+    },
+    _replaceSearchBar(opts = {}) {
+        this._syncSearchToolbar(opts);
     },
     togglePanel(name){
         if(!this.searchState.filtersOpen)return;
         const opening=this.searchState.panel!==name;
         this.searchState.panel=opening?name:null;
-        this._replaceSearchBar({focusKey:name});
+        this._syncSearchToolbar({focusKey:name});
         if(opening&&name==='tags'&&!this.tagList.length)this.loadSearchTags();
     },
     toggleFilters(){
         const s=this.searchState;
         s.filtersOpen=!s.filtersOpen;
         if(!s.filtersOpen)s.panel=null;
-        this._replaceSearchBar();
+        this._syncSearchToolbar();
         document.querySelector('#searchBar .fctrl-sliders')?.focus({preventScroll:true});
     },
 
@@ -262,8 +379,7 @@ Object.assign(App, {
     clearAllFilters() {
         const {q,view,sort,filtersOpen}=this.searchState;
         this.searchState = Object.assign(this.defaultSearchState(), { q,view,sort,filtersOpen });
-        const bar = document.getElementById('searchBar');
-        if (bar) bar.innerHTML = this.renderSearchBarHTML(q);
+        this._syncSearchToolbar();
         this.applyFilters();
     },
 
@@ -321,7 +437,7 @@ Object.assign(App, {
         return `
             <div class="result-row" role="button" tabindex="0" onkeydown="if(event.key==='Escape'){App.hoverOut();event.stopPropagation();}else if(event.key==='Enter'||event.key===' '){event.preventDefault();App.hoverOut();App.openDetails('${this._sid(t.id)}')}" onclick="App.openDetails('${this._sid(t.id)}')"
                 onmouseenter="App.hoverIn(this,'${this._sid(t.id)}')" onmouseleave="App.hoverOut()" onfocus="if(this.matches(':focus-visible'))App.hoverIn(this,'${this._sid(t.id)}',true)" onblur="App.hoverOut()">
-                <div class="result-thumb" style="background:linear-gradient(150deg, hsl(${t.hue} 65% 42%), hsl(${t.hue + 40} 70% 26%))">${this._safeImgUrl(t.poster) ? `<img class="cal-poster-img" src="${this._safeImgUrl(t.poster)}" alt="" loading="lazy">` : `<span>${this.esc(String(t.title||'?').charAt(0))}</span>`}</div>
+                <div class="result-thumb" style="background:linear-gradient(150deg, hsl(${t.hue} 65% 42%), hsl(${t.hue + 40} 70% 26%))">${this._safeImgUrl(t.poster) ? `<img class="cal-poster-img" src="${this._safeImgUrl(t.poster)}" alt="" loading="lazy" decoding="async">` : `<span>${this.esc(String(t.title||'?').charAt(0))}</span>`}</div>
                 <div class="cal2-info">
                     <div class="cal2-title">${this.esc(t.title)}</div>
                     <div class="cal2-sub">${[Number(t.score)>0?'★ '+t.score:'',t.year&&t.year!=='—'?t.year:'',t.type,t.eps?t.eps+' eps':'',(t.genres||[]).slice(0,3).join(', ')].filter(Boolean).map(v=>this.esc(String(v))).join(' · ')}</div>

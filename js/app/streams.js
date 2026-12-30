@@ -584,6 +584,92 @@ Object.assign(App, {
                 }
             }, 60);
         }
+        const buildGroupInnerHTML = (g, shownStreams) => `
+                <div class="stream-group-head">
+                    ${(g.addon.logo && /^https?:\/\//i.test(g.addon.logo)) ? `<img class="stream-group-logo" src="${this.esc(g.addon.logo)}" alt="" loading="lazy" decoding="async">` : ''}
+                    <span>${this.esc(g.addon.name)}</span>
+                    <span class="version-chip">${shownStreams.length}${st.supportedOnly ? ' / ' + g.streams.length : ''} ${shownStreams.length===1?'source':'sources'}</span>
+                </div>
+                ${g.note ? `<p class="text-secondary">${this.esc(g.note)}</p>` : ''}
+                ${shownStreams.map(s => this.streamCardHTML(g.addon, s, st)).join('')}
+                ${!g.note && !shownStreams.length ? `<p class="text-secondary">${st.supportedOnly && g.streams.length ? 'No browser-supported streams here — turn off the Supported filter to see all.' : 'No streams found for this title.'}</p>` : ''}`;
+        const shownCount=visible.reduce((n,g)=>n+(st.supportedOnly?g.streams.filter(x=>this.isStreamSupported(x)).length:g.streams.length),0);
+        const browserReadyCount=visible.reduce((n,g)=>n+g.streams.filter(x=>this.isStreamSupported(x)).length,0);
+        const choices=[{key:'all',name:'All sources',count:st.supportedOnly?supportedTotal:total},...st.addons.map((addon,i)=>{const g=groups.find(g=>g.idx===i&&g.done!==false);return {key:i,name:addon.name,count:g?(st.supportedOnly?g.streams.filter(x=>this.isStreamSupported(x)).length:g.streams.length):null};})];
+        const renderKey=`${st.titleId}|${st.episode||1}|${st.tab}|${st.supportedOnly?1:0}|${st.addons.length>0?1:0}`;
+        const existingList=box.querySelector?.('#streamList');
+        // Incremental path: keep scroll, tabs, filter drawer, and open card menus intact during progressive addon loads.
+        if (existingList && box.dataset?.renderKey === renderKey && st.addons.length && visible.length) {
+            const refreshBtn=box.querySelector('.mh-source-refresh');
+            if (refreshBtn) {
+                refreshBtn.disabled=!!st.loading;
+                refreshBtn.innerHTML=st.loading?'<span class="chip-spin"></span>':this._mhSourceIcon('refresh');
+            }
+            const statusEl=box.querySelector('.mh-source-results-head [role="status"]');
+            if (statusEl) {
+                statusEl.textContent=st.loading?'Loading…':shownCount+' '+(shownCount===1?'source':'sources')+' · '+browserReadyCount+' browser-ready';
+            }
+            const tabBtns=box.querySelectorAll('.mh-source-wide-tabs .ftab');
+            choices.forEach((c,idx)=>{
+                const btn=tabBtns[idx];
+                if (!btn) return;
+                const next=this.esc(c.name)+(c.count===null?' <span class="chip-spin"></span>':' · '+c.count);
+                if (btn.innerHTML!==next) btn.innerHTML=next;
+            });
+            const compatBtn=box.querySelectorAll('.mh-source-compat .ftab')[1];
+            if (compatBtn) compatBtn.textContent=`Compatible · ${supportedTotal}`;
+            // Remove initial "Fetching streams…" placeholder once groups arrive.
+            if (!existingList.querySelector('.stream-group')) existingList.innerHTML='';
+            const keepIdxs=new Set(visible.map(g=>String(g.idx)));
+            existingList.querySelectorAll('.stream-group[data-group-idx]').forEach(el=>{
+                if (!keepIdxs.has(el.dataset.groupIdx)) el.remove();
+            });
+            visible.forEach(g=>{
+                const shownStreams=st.supportedOnly?g.streams.filter(s=>this.isStreamSupported(s)):g.streams;
+                const gKey=String(g.idx);
+                let gEl=existingList.querySelector(`.stream-group[data-group-idx="${gKey}"]`);
+                const streamSig=shownStreams.map(s=>this._streamKey(s)||s.name||'').join('|')+'::'+(g.note||'')+'::'+(g.done!==false?1:0);
+                if (!gEl) {
+                    gEl=document.createElement('div');
+                    gEl.className=`stream-group ${shownStreams.length===1&&!g.note?'mh-source-single':''}`;
+                    gEl.dataset.groupIdx=gKey;
+                    gEl.dataset.streamSig=streamSig;
+                    gEl.innerHTML=buildGroupInnerHTML(g,shownStreams);
+                    existingList.appendChild(gEl);
+                } else {
+                    const prevOpenKeys=new Set([...gEl.querySelectorAll('.mh-source-more[open]')].map(d=>d.closest('.stream-card')?.dataset?.streamKey).filter(Boolean));
+                    if (gEl.dataset.streamSig!==streamSig) {
+                        gEl.className=`stream-group ${shownStreams.length===1&&!g.note?'mh-source-single':''}`;
+                        gEl.dataset.streamSig=streamSig;
+                        gEl.innerHTML=buildGroupInnerHTML(g,shownStreams);
+                        if (prevOpenKeys.size) {
+                            gEl.querySelectorAll('.stream-card[data-stream-key]').forEach(c=>{
+                                if (prevOpenKeys.has(c.dataset.streamKey)) {
+                                    const d=c.querySelector('.mh-source-more');
+                                    if (d) d.open=true;
+                                }
+                            });
+                        }
+                    } else {
+                        // Unchanged group: just advance st.flat indices & data-source-index in place without replacing DOM!
+                        shownStreams.forEach((s,i)=>{
+                            const flatIndex=st.flat.length;
+                            st.flat.push({ addon: g.addon, stream: s });
+                            const card=gEl.querySelectorAll('.stream-card')[i];
+                            if (card && card.dataset.sourceIndex!==String(flatIndex)) {
+                                card.dataset.sourceIndex=String(flatIndex);
+                                const unsupported=!!(s.behaviorHints||{}).notWebReady||!s.url;
+                                card.setAttribute('onclick',unsupported?`App.openStreamChoice(${flatIndex})`:`App.playStreamAt(${flatIndex})`);
+                                const playBtn=card.querySelector('.sc-play-btn');
+                                if (playBtn) playBtn.setAttribute('onclick',`event.stopPropagation(); App.playStreamAt(${flatIndex})`);
+                            }
+                        });
+                    }
+                }
+            });
+            if (st.query && Storage.getSettings().streamsSearchBar) this.filterStreamCards(st.query);
+            return;
+        }
         const listHTML = (!st.loading && !st.addons.length) ? `
             <div class="mh-source-empty" role="status">
                 <strong>No supported add-ons found</strong>
@@ -594,33 +680,23 @@ Object.assign(App, {
             ? '<p class="text-secondary" style="margin-top:14px">Fetching streams from your addons…</p>'
             : visible.map(g => {
                 const shownStreams = st.supportedOnly ? g.streams.filter(s => this.isStreamSupported(s)) : g.streams;
-                return `
-            <div class="stream-group ${shownStreams.length===1&&!g.note?'mh-source-single':''}">
-                <div class="stream-group-head">
-                    ${(g.addon.logo && /^https?:\/\//i.test(g.addon.logo)) ? `<img class="stream-group-logo" src="${this.esc(g.addon.logo)}" alt="">` : ''}
-                    <span>${this.esc(g.addon.name)}</span>
-                    <span class="version-chip">${shownStreams.length}${st.supportedOnly ? ' / ' + g.streams.length : ''} ${shownStreams.length===1?'source':'sources'}</span>
-                </div>
-                ${g.note ? `<p class="text-secondary">${this.esc(g.note)}</p>` : ''}
-                ${shownStreams.map(s => this.streamCardHTML(g.addon, s, st)).join('')}
-                ${!g.note && !shownStreams.length ? `<p class="text-secondary">${st.supportedOnly && g.streams.length ? 'No browser-supported streams here — turn off the Supported filter to see all.' : 'No streams found for this title.'}</p>` : ''}
-            </div>`;
+                const streamSig = shownStreams.map(s=>this._streamKey(s)||s.name||'').join('|')+'::'+(g.note||'')+'::'+(g.done!==false?1:0);
+                return `<div class="stream-group ${shownStreams.length===1&&!g.note?'mh-source-single':''}" data-group-idx="${g.idx}" data-stream-sig="${this.esc(streamSig)}">${buildGroupInnerHTML(g, shownStreams)}</div>`;
             }).join('');
-        const shownCount=visible.reduce((n,g)=>n+(st.supportedOnly?g.streams.filter(x=>this.isStreamSupported(x)).length:g.streams.length),0);
-        const choices=[{key:'all',name:'All sources',count:st.supportedOnly?supportedTotal:total},...st.addons.map((addon,i)=>{const g=groups.find(g=>g.idx===i&&g.done!==false);return {key:i,name:addon.name,count:g?(st.supportedOnly?g.streams.filter(x=>this.isStreamSupported(x)).length:g.streams.length):null};})];
         const tabScroll=box.querySelector?.('.mh-source-wide-tabs')?.scrollLeft||0;
         const choiceButtons=choices.map(c=>`<button type="button" class="ftab ${c.key===st.tab?'active':''}" aria-pressed="${c.key===st.tab}" onclick="App.setStreamTab(${c.key==='all'?"'all'":c.key})">${this.esc(c.name)}${c.count===null?' <span class="chip-spin"></span>':' · '+c.count}</button>`).join('');
+        if (box.dataset) box.dataset.renderKey = renderKey;
         box.innerHTML = `
         <div class="screen-pad mh-sources-pad">
           <header class="mh-sources-heading"><button class="mh-source-icon" aria-label="Back to details" onclick="App.backToDetails()">${this._mhSourceIcon('back')}</button><h1>Sources</h1><button class="mh-source-icon mh-source-refresh" aria-label="Refresh sources" onclick="App.refreshStreams()" ${st.loading?'disabled':''}>${st.loading?'<span class="chip-spin"></span>':this._mhSourceIcon('refresh')}</button></header>
-          <div class="mh-sources-split"><div class="mh-source-titlecard">${this._safeImgUrl(t.poster)?`<img class="streams-poster" src="${this.esc(this._safeImgUrl(t.poster))}" alt="">`:''}<div class="mh-source-titlecopy"><h2>${this.esc(t.title)}</h2><p>${t.type==='Movie'?'Movie':'Episode '+(st.episode||1)}</p>${t.demo?'<small>Preview test · Open-license samples · Simulated sources</small>':''}</div></div>
+          <div class="mh-sources-split"><div class="mh-source-titlecard">${this._safeImgUrl(t.poster)?`<img class="streams-poster" src="${this.esc(this._safeImgUrl(t.poster))}" alt="" decoding="async">`:''}<div class="mh-source-titlecopy"><h2>${this.esc(t.title)}</h2><p>${t.type==='Movie'?'Movie':'Episode '+(st.episode||1)}</p>${t.demo?'<small>Preview test · Open-license samples · Simulated sources</small>':''}</div></div>
           <section class="mh-sources-results" aria-label="Available sources">
             <div class="mh-sources-toolbar">
               ${st.addons.length?`<div class="stream-tabs mh-source-wide-tabs" aria-label="Source groups">${choiceButtons}</div>`:''}
               <div class="streams-head-tools"><details class="mh-source-filter" ${filtersOpen?'open':''}><summary class="mh-source-icon" aria-label="Filters and sorting">${this._mhSourceIcon('filter')}</summary><button type="button" class="mh-source-filter-scrim" aria-label="Dismiss filters" tabindex="-1" onclick="this.closest(\'details\').open=false"></button><div class="mh-source-filter-body"><div class="mh-filter-heading"><h3>Filters & sorting</h3><button type="button" class="mh-source-icon mh-filter-close" aria-label="Close filters" onclick="this.closest(\'details\').open=false">✕</button></div><span class="mh-filter-label">Compatibility</span><div class="mh-source-compat"><button class="ftab ${!st.supportedOnly?'active':''}" aria-pressed="${!st.supportedOnly}" onclick="if(App.streamsState.supportedOnly)App.toggleSupportedFilter()">Any format</button><button class="ftab ${st.supportedOnly?'active':''}" aria-pressed="${!!st.supportedOnly}" onclick="if(!App.streamsState.supportedOnly)App.toggleSupportedFilter()">Compatible · ${supportedTotal}</button></div></div></details></div>
             </div>
             ${Storage.getSettings().streamsSearchBar?`<input class="app-input mh-source-search" type="search" aria-label="Filter sources" placeholder="Search sources" value="${this.esc(st.query||'')}" oninput="App.filterStreamCards(this.value)">`:''}
-            <div class="mh-source-results-head"><span role="status">${st.loading?'Loading…':shownCount+' '+(shownCount===1?'source':'sources')+' · '+visible.reduce((n,g)=>n+g.streams.filter(x=>this.isStreamSupported(x)).length,0)+' browser-ready'}</span></div>
+            <div class="mh-source-results-head"><span role="status">${st.loading?'Loading…':shownCount+' '+(shownCount===1?'source':'sources')+' · '+browserReadyCount+' browser-ready'}</span></div>
             <div id="streamList">${listHTML||'<p class="mh-source-empty">No matching sources.</p>'}</div>
           </section></div>
         </div>`;
@@ -719,8 +795,9 @@ Object.assign(App, {
            the old bottom action row made every card ~35% taller
            for no information gain. All badges and handlers are
            unchanged; only the layout moved. */
+        const streamKey = this._streamKey(s) || '';
         return `
-            <div class="stream-card compact-row ${playable ? 'is-direct' : ''}" data-source-index="${flatIndex}" ${cardAction ? `onclick="${cardAction}"` : ''}>
+            <div class="stream-card compact-row ${playable ? 'is-direct' : ''}" data-source-index="${flatIndex}" data-stream-key="${this.esc(streamKey)}" ${cardAction ? `onclick="${cardAction}"` : ''}>
                 <div class="sc-right-body">
                     <div class="sc-top">
                         

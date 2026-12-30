@@ -44,19 +44,22 @@ body.glass-dark .ga-cmd-card {
 body.glass-balanced .floating-pill-nav,
 body.glass-balanced .ga-dialog-card,
 body.glass-balanced .ga-cmd-card {
-    background: rgba(20, 20, 26, 0.72);
-    backdrop-filter: blur(20px) saturate(1.25);
-    -webkit-backdrop-filter: blur(20px) saturate(1.25);
+    background: rgba(20, 20, 26, 0.78);
+    backdrop-filter: blur(12px) saturate(1.15);
+    -webkit-backdrop-filter: blur(12px) saturate(1.15);
 }
 body.glass-vivid .floating-pill-nav,
-body.glass-vivid .settings-group,
 body.glass-vivid .ga-dialog-card,
-body.glass-vivid .ga-cmd-card,
+body.glass-vivid .ga-cmd-card {
+    background: color-mix(in srgb, var(--bg-elevated) 62%, transparent);
+    backdrop-filter: blur(14px) saturate(1.25);
+    -webkit-backdrop-filter: blur(14px) saturate(1.25);
+    border-color: rgba(255, 255, 255, 0.16);
+}
+body.glass-vivid .settings-group,
 body.glass-vivid .stream-card,
 body.glass-vivid .wp-card {
-    background: color-mix(in srgb, var(--bg-elevated) 54%, transparent);
-    backdrop-filter: blur(28px) saturate(1.55);
-    -webkit-backdrop-filter: blur(28px) saturate(1.55);
+    background: linear-gradient(145deg, rgba(255, 255, 255, 0.06), transparent 60%), color-mix(in srgb, var(--bg-elevated) 78%, transparent);
     border-color: rgba(255, 255, 255, 0.16);
 }
 

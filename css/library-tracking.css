@@ -37,15 +37,16 @@
 .fpanel {
     margin-top: 12px; background: var(--bg-card);
     border: 1px solid var(--border-subtle); border-radius: 14px; padding: 14px;
+    overscroll-behavior: contain;
 }
-.chip-grid { display: flex; flex-wrap: wrap; gap: 8px; max-height: 260px; overflow-y: auto; }
+.chip-grid { display: flex; flex-wrap: wrap; gap: 8px; }
 .fchip {
     background: var(--bg-elevated); color: var(--text-secondary);
     border: 1px solid var(--border-subtle); border-radius: var(--radius-pill);
     padding: 7px 13px; font-size: 12px; font-weight: 600; cursor: pointer;
 }
 .fchip.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 800; }
-.fopt-list { display: flex; flex-direction: column; gap: 2px; max-height: 280px; overflow-y: auto; }
+.fopt-list { display: flex; flex-direction: column; gap: 2px; }
 .fopt {
     text-align: left; background: none; border: none; cursor: pointer;
     color: var(--text-secondary); font-size: 14px; font-weight: 600;

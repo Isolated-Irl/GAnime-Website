@@ -218,6 +218,7 @@ const App = {
        (no page scroll while railing) legal. */
     bindRailWheel() {
         if (this._railWheelBound) return;
+        if (window.matchMedia && !window.matchMedia('(pointer: fine)').matches) return;
         this._railWheelBound = true;
         document.addEventListener('wheel', ev => this._railWheel(ev), { passive: false });
     },
@@ -229,6 +230,9 @@ const App = {
         if (!ev.deltaY) return;
         const row = ev.target.closest('.rail-row, .ep-scroll');
         if (!row || row.scrollWidth <= row.clientWidth) return;
+        // Let vertical page scrolling flow naturally at horizontal rail edges.
+        if (ev.deltaY < 0 && row.scrollLeft <= 0) return;
+        if (ev.deltaY > 0 && row.scrollLeft + row.clientWidth >= row.scrollWidth - 1) return;
         row.scrollLeft += ev.deltaY;
         if (ev.preventDefault) ev.preventDefault();
     },

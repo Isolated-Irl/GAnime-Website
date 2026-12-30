@@ -1184,44 +1184,129 @@ Object.assign(App, {
     },
 
 
-    renderHero() {
-        const box=document.getElementById('homeHero');if(!box)return;
-        clearInterval(this.heroTimer);this.heroTimer=null;
-        const s=Storage.getSettings();this.heroList=this.homeHeroItems();
-        if(s.showHero===false){box.innerHTML='';return;}
-        if(!this.heroList.length){box.innerHTML=this.homeLiveFailed?'':'<div class="skl-hero" role="status" aria-label="Loading featured anime"></div>';return;}
-        const heroes=this.heroList;
-        this.heroIndex=Math.max(0,Number(this.heroIndex)||0)%heroes.length;
-        const t=heroes[this.heroIndex],id=this._sid(t.id),entry=Storage.getLocalEntry(t.id);
-        const poster=this._safeImgUrl(t.posterXL||t.poster||t.cover),banner=this._safeImgUrl(t.cover||t.posterXL||t.poster);
-        const mode=['auto','poster','banner'].includes(s.homeHeroArtwork)?s.homeHeroArtwork:'auto';
-        const mobile=mode==='banner'?banner:poster,desktop=mode==='poster'?poster:banner;
-        const status=t.status?String(t.status).replace(/_/g,' '):'';
-        const unreleased=['NOT_YET_RELEASED','CANCELLED'].includes(String(t.status||'').toUpperCase().replace(/ /g,'_'));
-        const dots=heroes.map((h,i)=>`<button class="hero-dot ${i===this.heroIndex?'active':''}" aria-label="Featured anime ${i+1}" onclick="App.heroGo(${i})"></button>`).join('');
-        const meta=[Number(t.score)>0?'★ '+t.score:'',t.year&&t.year!=='—'?t.year:'',t.type,status].filter(Boolean);
-        box.innerHTML=`<div class="hero mh-hero" data-artwork="${mode}" onmouseenter="App._heroPaused=true" onmouseleave="App._heroPaused=false" onfocusin="App._heroPaused=true" onfocusout="if(!this.contains(event.relatedTarget)) App._heroPaused=false">
-            <picture class="mh-hero-media"><source media="(min-width:768px)" srcset="${desktop}"><img src="${mobile}" alt="" fetchpriority="high" onerror="this.onerror=null;this.closest('picture').hidden=true"></picture>
-            <div class="hero-shade"></div><div class="hero-content">
-                <div class="mh-eyebrow">Featured anime</div>
-                <h1 class="hero-title">${this.esc(t.title)}</h1>
-                ${s.homeHeroMetadata!==false?`<div class="hero-meta">${meta.map(x=>this.esc(String(x))).join(' · ')}</div>`:''}
-                ${s.homeHeroGenres!==false&&t.genres?.length?`<div class="hero-genres">${t.genres.map(g=>`<button class="gpill" data-genre="${this.esc(g)}" onclick="App.searchGenre(this.dataset.genre)">${this.esc(g)}</button>`).join('')}</div>`:''}
-                ${s.homeHeroSynopsis!==false&&t.synopsis?`<div class="hero-synopsis">${this.esc(t.synopsis)}</div>`:''}
-                <div class="hero-actions">
-                    ${unreleased?'':`<button class="btn-play" onclick="App.playTitle('${id}')"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg> Watch</button>`}
-                    <button class="btn-ghost btn-mylist" onclick="App.toggleMyList('${id}')">${entry?.status?'✓ '+this.esc(entry.status):'+ My List'}</button>
-                    <button class="btn-ghost btn-details" aria-label="Details" onclick="App.openDetails('${id}')"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v1"/></svg><span>Details</span></button>
-                </div><div class="hero-dots">${dots}</div>
-            </div></div>`;
-        if(s.homeHeroAutoRotate!==false&&heroes.length>1&&!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches){
-            this.heroTimer=setInterval(()=>{if(this.currentScreen!=='screen-home'||document.hidden||this._heroPaused||document.getElementById('mhRandomPopover')||document.getElementById('appViewport')?.classList.contains('hidden'))return;this.heroGo((this.heroIndex+1)%this.heroList.length);},Math.max(4,Math.min(15,Number(s.homeHeroInterval)||8))*1000);
+    _heroSig(heroes, mode, s) {
+        return [
+            mode,
+            s.homeHeroMetadata !== false ? 1 : 0,
+            s.homeHeroGenres !== false ? 1 : 0,
+            s.homeHeroSynopsis !== false ? 1 : 0,
+            heroes.map(h => h.id + ':' + (Storage.getLocalEntry(h.id)?.status || '')).join('|')
+        ].join('::');
+    },
+
+    _heroContentUpdate(box, heroes, s, mode) {
+        const idx = Math.max(0, Number(this.heroIndex) || 0) % heroes.length;
+        this.heroIndex = idx;
+        const t = heroes[idx], id = this._sid(t.id), entry = Storage.getLocalEntry(t.id);
+        const status = t.status ? String(t.status).replace(/_/g, ' ') : '';
+        const unreleased = ['NOT_YET_RELEASED', 'CANCELLED'].includes(String(t.status || '').toUpperCase().replace(/ /g, '_'));
+        const meta = [Number(t.score) > 0 ? '★ ' + t.score : '', t.year && t.year !== '—' ? t.year : '', t.type, status].filter(Boolean);
+        box.querySelectorAll('.mh-hero-slide').forEach((el, i) => el.classList.toggle('active', i === idx));
+        box.querySelectorAll('.hero-dot').forEach((el, i) => {
+            el.classList.toggle('active', i === idx);
+            el.setAttribute('aria-pressed', i === idx ? 'true' : 'false');
+        });
+        const titleEl = box.querySelector('.hero-title');
+        if (titleEl) titleEl.textContent = t.title || '';
+        const metaEl = box.querySelector('.hero-meta');
+        if (metaEl) metaEl.textContent = meta.map(x => String(x)).join(' · ');
+        const genresEl = box.querySelector('.hero-genres');
+        if (genresEl) {
+            genresEl.innerHTML = (s.homeHeroGenres !== false && t.genres?.length)
+                ? t.genres.map(g => `<button class="gpill" data-genre="${this.esc(g)}" onclick="App.searchGenre(this.dataset.genre)">${this.esc(g)}</button>`).join('')
+                : '';
+            genresEl.hidden = !genresEl.innerHTML;
+        }
+        const synEl = box.querySelector('.hero-synopsis');
+        if (synEl) {
+            synEl.textContent = (s.homeHeroSynopsis !== false && t.synopsis) ? t.synopsis : '';
+            synEl.hidden = !synEl.textContent;
+        }
+        const actionsEl = box.querySelector('.hero-actions');
+        if (actionsEl) {
+            actionsEl.innerHTML = `${unreleased ? '' : `<button class="btn-play" onclick="App.playTitle('${id}')"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg> Watch</button>`}
+                    <button class="btn-ghost btn-mylist" onclick="App.toggleMyList('${id}')">${entry?.status ? '✓ ' + this.esc(entry.status) : '+ My List'}</button>
+                    <button class="btn-ghost btn-details" aria-label="Details" onclick="App.openDetails('${id}')"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v1"/></svg><span>Details</span></button>`;
         }
     },
 
+    _armHeroTimer(heroes, s) {
+        clearInterval(this.heroTimer);
+        this.heroTimer = null;
+        if (s.homeHeroAutoRotate !== false && heroes.length > 1 && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+            this.heroTimer = setInterval(() => {
+                if (this.currentScreen !== 'screen-home' || document.hidden || this._heroPaused || this._heroDragging || document.getElementById('mhRandomPopover') || document.getElementById('appViewport')?.classList.contains('hidden')) return;
+                this.heroGo((this.heroIndex + 1) % this.heroList.length);
+            }, Math.max(4, Math.min(15, Number(s.homeHeroInterval) || 8)) * 1000);
+        }
+    },
+
+    renderHero() {
+        const box = document.getElementById('homeHero'); if (!box) return;
+        const s = Storage.getSettings(); this.heroList = this.homeHeroItems();
+        if (s.showHero === false) {
+            clearInterval(this.heroTimer); this.heroTimer = null;
+            box.dataset.heroSig = '';
+            box.innerHTML = '';
+            return;
+        }
+        if (!this.heroList.length) {
+            clearInterval(this.heroTimer); this.heroTimer = null;
+            box.dataset.heroSig = '';
+            box.innerHTML = this.homeLiveFailed ? '' : '<div class="skl-hero" role="status" aria-label="Loading featured anime"></div>';
+            return;
+        }
+        const heroes = this.heroList;
+        this.heroIndex = Math.max(0, Number(this.heroIndex) || 0) % heroes.length;
+        const mode = ['auto', 'poster', 'banner'].includes(s.homeHeroArtwork) ? s.homeHeroArtwork : 'auto';
+        const sig = this._heroSig(heroes, mode, s);
+        if (box.dataset.heroSig === sig && box.querySelector('.mh-hero-slide')) {
+            this._heroContentUpdate(box, heroes, s, mode);
+            if (!this.heroTimer) this._armHeroTimer(heroes, s);
+            return;
+        }
+        box.dataset.heroSig = sig;
+        const slides = heroes.map((h, i) => {
+            const poster = this._safeImgUrl(h.posterXL || h.poster || h.cover);
+            const banner = this._safeImgUrl(h.cover || h.posterXL || h.poster);
+            const mobile = mode === 'banner' ? banner : poster;
+            const desktop = mode === 'poster' ? poster : banner;
+            const isActive = i === this.heroIndex;
+            return `<picture class="mh-hero-slide ${isActive ? 'active' : ''}"><source media="(min-width:768px)" srcset="${desktop}"><img src="${mobile}" alt="" decoding="async" loading="${isActive ? 'eager' : 'lazy'}" ${isActive ? 'fetchpriority="high"' : ''} onerror="this.onerror=null;this.closest('picture').hidden=true"></picture>`;
+        }).join('');
+        const dots = heroes.map((h, i) => `<button class="hero-dot ${i === this.heroIndex ? 'active' : ''}" aria-label="Featured anime ${i + 1}" aria-pressed="${i === this.heroIndex ? 'true' : 'false'}" onclick="App.heroGo(${i})"></button>`).join('');
+        box.innerHTML = `<div class="hero mh-hero" data-artwork="${mode}"
+            onmouseenter="App._heroPaused=true" onmouseleave="App._heroPaused=false"
+            onfocusin="App._heroPaused=true" onfocusout="if(!this.contains(event.relatedTarget)) App._heroPaused=false"
+            onpointerdown="App._heroDragging=true" onpointerup="App._heroDragging=false" onpointercancel="App._heroDragging=false"
+            ontouchstart="App._heroDragging=true" ontouchend="App._heroDragging=false" ontouchcancel="App._heroDragging=false">
+            <div class="mh-hero-media">${slides}</div>
+            <div class="hero-shade"></div><div class="hero-content">
+                <div class="mh-eyebrow">Featured anime</div>
+                <h1 class="hero-title"></h1>
+                ${s.homeHeroMetadata !== false ? '<div class="hero-meta"></div>' : ''}
+                <div class="hero-genres" hidden></div>
+                <div class="hero-synopsis" hidden></div>
+                <div class="hero-actions"></div>
+                <div class="hero-dots">${dots}</div>
+            </div></div>`;
+        this._heroContentUpdate(box, heroes, s, mode);
+        this._armHeroTimer(heroes, s);
+    },
+
     heroGo(i) {
-        this.heroIndex = i;
-        this._heroPaused=false;
+        const heroes = this.heroList || [];
+        if (!heroes.length) return;
+        this.heroIndex = ((Number(i) || 0) % heroes.length + heroes.length) % heroes.length;
+        this._heroPaused = false;
+        const box = document.getElementById('homeHero');
+        const s = Storage.getSettings();
+        if (box && box.querySelector('.mh-hero-slide')) {
+            const mode = ['auto', 'poster', 'banner'].includes(s.homeHeroArtwork) ? s.homeHeroArtwork : 'auto';
+            this._heroContentUpdate(box, heroes, s, mode);
+            this._armHeroTimer(heroes, s);
+            return;
+        }
         this.renderHero();
     },
 
@@ -1230,7 +1315,11 @@ Object.assign(App, {
         const entry = Storage.getLocalEntry(id);
         const nextStatus = (entry && entry.status) ? null : 'Plan to Watch';
         Storage.setLocalStatus(id, nextStatus, t ? this.titleMeta(t) : null);
-        if (this.currentScreen === 'screen-home') this.renderHero();
+        if (this.currentScreen === 'screen-home') {
+            const box = document.getElementById('homeHero');
+            if (box) box.dataset.heroSig = '';
+            this.renderHero();
+        }
         if (this.currentScreen === 'screen-details') this.renderDetails();
         if (this.currentScreen === 'screen-library') this.renderLibrary();
     },

@@ -77,7 +77,6 @@
     background: rgba(16, 18, 24, 0.62); color: rgba(255, 255, 255, 0.55);
     border: 1.5px solid rgba(255, 255, 255, 0.35);
     display: flex; align-items: center; justify-content: center;
-    -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
 }
 @media (hover:hover) { .ep-eye:hover { color: #ffffff; border-color: rgba(255, 255, 255, 0.7); } }
 .ep-eye.on { background: #2fbf71; border-color: #2fbf71; color: #ffffff; }
@@ -230,8 +229,7 @@ body.hero-card-mode .hero, body.hero-card-mode .details-hero { margin: 16px 16px
 /* --- Hero / Details shared bits (Fixes 3, 4) --- */
 .hero-chips { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 10px; }
 .hchip {
-    background: rgba(10,10,14,0.55); border: 1px solid rgba(255,255,255,0.22);
-    -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+    background: rgba(16,16,22,0.72); border: 1px solid rgba(255,255,255,0.22);
     color: #fff; font-size: 12px; font-weight: 700;
     border-radius: 999px; padding: 4px 11px;
 }
@@ -267,7 +265,6 @@ body.hero-card-mode .hero, body.hero-card-mode .details-hero { margin: 16px 16px
     background: rgba(16, 18, 24, 0.62); color: rgba(255, 255, 255, 0.55);
     border: 1.5px solid rgba(255, 255, 255, 0.35);
     display: flex; align-items: center; justify-content: center;
-    -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
 }
 @media (hover:hover) { .ep-save:hover { color: #ffffff; border-color: rgba(255, 255, 255, 0.7); } }
 .ep-save.on { background: #b98a1c; border-color: #e8b93c; color: #ffffff; }

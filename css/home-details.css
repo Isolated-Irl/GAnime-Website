@@ -42,10 +42,9 @@
     border-radius: var(--radius-pill); padding: 11px 22px; font-size: 14px; font-weight: 800;
 }
 .btn-ghost {
-    background: rgba(255,255,255,0.14); color: #ffffff; cursor: pointer;
-    border: 1px solid rgba(255,255,255,0.35); border-radius: var(--radius-pill);
+    background: rgba(24,24,32,0.58); color: #ffffff; cursor: pointer;
+    border: 1px solid rgba(255,255,255,0.32); border-radius: var(--radius-pill);
     padding: 11px 18px; font-size: 14px; font-weight: 700;
-    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
 }
 .hero-dots { display: flex; gap: 7px; margin-top: 18px; }
 .hero-dot {

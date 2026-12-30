@@ -30,6 +30,9 @@ body.hide-home-hero #screen-home .screen-pad{padding-top:90px}
 body:not(.hide-home-hero) #homeHero:empty{min-height:90px}
 #homeHero .mh-hero{position:relative;isolation:isolate;display:flex;align-items:flex-end;min-height:var(--mh-hero-height);height:auto;border:0;border-radius:0;margin:0;background:#242333;overflow:hidden;animation:none}
 #homeHero .mh-hero-media{position:absolute;inset:0;display:block;z-index:0}
+#homeHero .mh-hero-slide{position:absolute;inset:0;display:block;opacity:0;pointer-events:none;transition:opacity .45s ease}
+#homeHero .mh-hero-slide.active{opacity:1;z-index:1}
+@media(prefers-reduced-motion:reduce){#homeHero .mh-hero-slide{transition:none}}
 #homeHero .mh-hero-media[hidden]{display:none}
 #homeHero .mh-hero-media img{width:100%;height:100%;display:block;object-fit:cover;object-position:center 34%}
 #homeHero .mh-hero::after{display:none}
@@ -66,8 +69,7 @@ body.hero-card-mode #homeHero .mh-hero .hero-shade{background:linear-gradient(0d
 #screen-home .viewall-link{display:flex;align-items:center;gap:5px;min-height:40px;padding:6px 3px;border:0;background:none;color:var(--accent-text);font-size:13px;font-weight:550}
 #screen-home .viewall-link span{font-size:20px}
 #screen-home .mh-rail-arrow{display:none;width:36px;height:36px;place-items:center;border:1px solid var(--border-subtle);background:transparent;color:var(--text-primary);border-radius:50%;font-size:23px;cursor:pointer}
-#screen-home .rail-row{gap:var(--mh-poster-gap);padding:4px var(--mh-pad) 9px;scroll-padding-inline:var(--mh-pad);scroll-snap-type:x proximity;overscroll-behavior-inline:contain}
-#screen-home .rail-row>*{scroll-snap-align:start}
+#screen-home .rail-row{gap:var(--mh-poster-gap);padding:4px var(--mh-pad) 9px;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
 #screen-home .rail-row .poster-card{flex:0 0 var(--mh-poster-width);width:var(--mh-poster-width);min-width:var(--mh-poster-width);max-width:var(--mh-poster-width);transform:none}
 body.landscape-catalog #screen-home .rail-row .poster-card{flex-basis:var(--mh-landscape-width);width:var(--mh-landscape-width);min-width:var(--mh-landscape-width);max-width:var(--mh-landscape-width)}
 #screen-home .poster-art,#screen-seeall .poster-art,.mh-poster-preview .poster-art{border-radius:var(--mh-poster-radius);overflow:hidden;border:1px solid var(--border-subtle)}
@@ -132,10 +134,10 @@ body[data-mh-grid="dense"] #screen-seeall{--mh-cols:4}
 #floatingNav.pos-bottom{bottom:calc(12px + env(safe-area-inset-bottom,0px))}
 #appViewport:has(#screen-home.active-screen)~#floatingNav.pos-top{top:calc(10px + env(safe-area-inset-top,0px))}
 @supports ((backdrop-filter:blur(20px)) or (-webkit-backdrop-filter:blur(20px))){
- body:not(.glass-off) #floatingNav:not(.glass-off){background:rgba(35,31,46,.72);backdrop-filter:blur(24px) saturate(130%);-webkit-backdrop-filter:blur(24px) saturate(130%)}
- body.glass-dark #floatingNav:not(.glass-off){background:rgba(14,14,18,.88);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
- body.glass-vivid #floatingNav:not(.glass-off){background:rgba(35,31,46,.54);backdrop-filter:blur(28px) saturate(155%);-webkit-backdrop-filter:blur(28px) saturate(155%)}
- body:not(.glass-off):has(#screen-home.active-screen) :is(#gaTopTools,#topBar .tb-chip,#topBar .tb-alts){background:rgba(35,31,46,.65);backdrop-filter:blur(24px) saturate(130%);-webkit-backdrop-filter:blur(24px) saturate(130%)}
+ body:not(.glass-off) #floatingNav:not(.glass-off){background:rgba(35,31,46,.76);backdrop-filter:blur(14px) saturate(120%);-webkit-backdrop-filter:blur(14px) saturate(120%)}
+ body.glass-dark #floatingNav:not(.glass-off){background:rgba(14,14,18,.90);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+ body.glass-vivid #floatingNav:not(.glass-off){background:rgba(35,31,46,.62);backdrop-filter:blur(16px) saturate(125%);-webkit-backdrop-filter:blur(16px) saturate(125%)}
+ body:not(.glass-off):has(#screen-home.active-screen) :is(#gaTopTools,#topBar .tb-chip,#topBar .tb-alts){background:rgba(35,31,46,.76);backdrop-filter:blur(12px) saturate(120%);-webkit-backdrop-filter:blur(12px) saturate(120%)}
 }
 .mh-row-settings .setting-row>label{display:flex;gap:10px;align-items:center;flex:1;min-width:0}
 .mh-row-settings input{accent-color:var(--accent);width:18px;height:18px;flex:none}
@@ -279,8 +281,8 @@ body:has(#screen-home.active-screen) #topBar .tb-swap.open .tb-alt .tb-avatar{wi
     background:#26232e;color:#f3edf7;display:flex;flex-direction:column;gap:12px;box-shadow:none;text-shadow:none;
 }
 #mhRandomPopover *{box-shadow:none!important;text-shadow:none!important}
-@supports ((backdrop-filter:blur(24px)) or (-webkit-backdrop-filter:blur(24px))){
-    body:not(.glass-off) #mhRandomPopover .mh-random-panel{background:rgba(36,32,45,.76);backdrop-filter:blur(24px) saturate(135%);-webkit-backdrop-filter:blur(24px) saturate(135%)}
+@supports ((backdrop-filter:blur(12px)) or (-webkit-backdrop-filter:blur(12px))){
+    body:not(.glass-off) #mhRandomPopover .mh-random-panel{background:rgba(36,32,45,.82);backdrop-filter:blur(14px) saturate(120%);-webkit-backdrop-filter:blur(14px) saturate(120%)}
     body.glass-vivid #mhRandomPopover .mh-random-panel{background:rgba(36,32,45,.60)}
     body.glass-dark #mhRandomPopover .mh-random-panel{background:rgba(24,22,30,.90)}
 }
@@ -328,8 +330,8 @@ body:has(#screen-home.active-screen) #topBar .tb-swap.open .tb-alt .tb-avatar{wi
 #topBar #mhProfileMenu button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 #topBar #mhProfileMenu button:active{background:#ffffff16}
 @media(hover:hover){#topBar #mhProfileMenu button:hover{background:#ffffff12}}
-@supports ((backdrop-filter:blur(24px)) or (-webkit-backdrop-filter:blur(24px))){
- body:not(.glass-off) #topBar #mhProfileMenu{background:rgba(36,32,45,.78);backdrop-filter:blur(24px) saturate(135%);-webkit-backdrop-filter:blur(24px) saturate(135%)}
+@supports ((backdrop-filter:blur(12px)) or (-webkit-backdrop-filter:blur(12px))){
+ body:not(.glass-off) #topBar #mhProfileMenu{background:rgba(36,32,45,.84);backdrop-filter:blur(14px) saturate(120%);-webkit-backdrop-filter:blur(14px) saturate(120%)}
  body.glass-dark #topBar #mhProfileMenu{background:rgba(24,22,30,.90)}
  body.glass-vivid #topBar #mhProfileMenu{background:rgba(36,32,45,.64)}
 }
@@ -375,8 +377,9 @@ body:has(#screen-seeall.active-screen) #topBar .tb-chip .tb-avatar{width:40px!im
 #screen-seeall #seeAllSentinel{height:1px;width:100%}
 #screen-seeall .mh-seeall-empty{padding:24px 0;text-align:center;color:var(--text-secondary)}
 #screen-seeall button:focus-visible,#screen-seeall .poster-card:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-@supports ((backdrop-filter:blur(24px)) or (-webkit-backdrop-filter:blur(24px))){
- body:not(.glass-off):has(#screen-seeall.active-screen) #topBar .tb-chip,body:not(.glass-off) #screen-seeall .mh-seeall-back,body:not(.glass-off) #screen-seeall .mh-seeall-more{background:rgba(35,31,46,.65);backdrop-filter:blur(24px) saturate(130%);-webkit-backdrop-filter:blur(24px) saturate(130%)}
+@supports ((backdrop-filter:blur(12px)) or (-webkit-backdrop-filter:blur(12px))){
+ body:not(.glass-off):has(#screen-seeall.active-screen) #topBar .tb-chip{background:rgba(35,31,46,.76);backdrop-filter:blur(12px) saturate(120%);-webkit-backdrop-filter:blur(12px) saturate(120%)}
+ body:not(.glass-off) #screen-seeall :is(.mh-seeall-back,.mh-seeall-more){background:linear-gradient(145deg,rgba(255,255,255,.06),transparent 60%),rgba(35,31,46,.82)}
  body.glass-dark:has(#screen-seeall.active-screen) #topBar .tb-chip,body.glass-dark #screen-seeall .mh-seeall-back,body.glass-dark #screen-seeall .mh-seeall-more{background:rgba(14,14,18,.88)}
  body.glass-vivid:has(#screen-seeall.active-screen) #topBar .tb-chip,body.glass-vivid #screen-seeall .mh-seeall-back,body.glass-vivid #screen-seeall .mh-seeall-more{background:rgba(35,31,46,.54)}
 }
@@ -433,7 +436,7 @@ body:has(#screen-search.active-screen) #topBar{display:none!important}
 #screen-search .fctrl{min-width:0}
 #screen-search .fctrl-label{font-size:12px;color:var(--text-secondary);margin-bottom:5px}
 #screen-search .fctrl:not(.fctrl-sliders) .fctrl-btn{display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--border-subtle);border-radius:13px;background:var(--bg-elevated);color:var(--text-primary);font-size:13px;text-align:left;overflow-wrap:anywhere}
-#screen-search .fpanel{background:var(--bg-elevated);border:1px solid var(--border-subtle);border-radius:18px;padding:12px;margin-bottom:12px;max-height:44dvh;overflow:auto}
+#screen-search .fpanel{background:var(--bg-elevated);border:1px solid var(--border-subtle);border-radius:18px;padding:12px;margin-bottom:12px;max-height:44dvh;overflow-y:auto;overscroll-behavior:contain}
 #screen-search .chip-grid{display:flex;flex-wrap:wrap;gap:7px}
 #screen-search .fchip[hidden]{display:none!important}
 #screen-search .fchip,#screen-search .active-chip,#screen-search .clear-all{min-height:36px;border-radius:99px;padding:7px 11px;font-size:12px;cursor:pointer}
@@ -468,8 +471,8 @@ body[data-mh-grid="large"] #screen-search{--mh-search-cols:2}
 body[data-mh-grid="dense"] #screen-search{--mh-search-cols:4}
 body.landscape-catalog #screen-search{--mh-search-cols:2}
 body.landscape-catalog[data-mh-grid="dense"] #screen-search{--mh-search-cols:3}
-@supports ((backdrop-filter:blur(24px)) or (-webkit-backdrop-filter:blur(24px))){
- body:not(.glass-off) #screen-search :is(.search-input,.fctrl-sliders:not(.open),.fpanel){background:rgba(35,31,46,.68);backdrop-filter:blur(24px) saturate(130%);-webkit-backdrop-filter:blur(24px) saturate(130%)}
+@supports ((backdrop-filter:blur(12px)) or (-webkit-backdrop-filter:blur(12px))){
+ body:not(.glass-off) #screen-search :is(.search-input,.fctrl-sliders:not(.open),.fpanel){background:linear-gradient(145deg,rgba(255,255,255,.05),transparent 60%),rgba(35,31,46,.82)}
  body.glass-dark #screen-search :is(.search-input,.fctrl-sliders:not(.open),.fpanel){background:rgba(14,14,18,.88)}
  body.glass-vivid #screen-search :is(.search-input,.fctrl-sliders:not(.open),.fpanel){background:rgba(35,31,46,.54)}
 }
@@ -521,8 +524,9 @@ body.landscape-catalog[data-mh-grid="dense"] #screen-search{--mh-search-cols:3}
 #screen-search #filterPanels .fopt,#screen-search #filterPanels .fchip{border:1px solid #ffffff20;border-radius:99px;min-height:38px;padding:8px 14px;background:#ffffff09;color:var(--text-primary);font-size:13px;font-weight:550;cursor:pointer}
 #screen-search #filterPanels .fopt.on,#screen-search #filterPanels .fchip.on{background:var(--accent);color:var(--on-accent);border-color:transparent}
 #screen-search #filterPanels .tag-filter-input{position:sticky;top:0;z-index:2;background:var(--bg-elevated);margin-bottom:12px;border-radius:99px}
-@supports ((backdrop-filter:blur(24px)) or (-webkit-backdrop-filter:blur(24px))){
- body:not(.glass-off) #screen-search :is(.fctrl .fctrl-btn,#filterPanels){background:rgba(35,31,46,.68);backdrop-filter:blur(24px) saturate(130%);-webkit-backdrop-filter:blur(24px) saturate(130%)}
+@supports ((backdrop-filter:blur(12px)) or (-webkit-backdrop-filter:blur(12px))){
+ body:not(.glass-off) #screen-search .fctrl .fctrl-btn{background:linear-gradient(145deg,rgba(255,255,255,.05),transparent 60%),rgba(35,31,46,.82)}
+ body:not(.glass-off) #screen-search #filterPanels{background:rgba(35,31,46,.84);backdrop-filter:blur(12px) saturate(120%);-webkit-backdrop-filter:blur(12px) saturate(120%)}
  body.glass-dark #screen-search :is(.fctrl .fctrl-btn,#filterPanels){background:rgba(14,14,18,.88)}
  body.glass-vivid #screen-search :is(.fctrl .fctrl-btn,#filterPanels){background:rgba(35,31,46,.54)}
 }
@@ -568,8 +572,9 @@ body.landscape-catalog[data-mh-grid="dense"] #screen-search{--mh-search-cols:3}
 #screen-search .result-thumb{width:54px;height:78px;min-width:54px;flex:none;border-radius:9px;overflow:hidden}
 #screen-search .cal2-title{font-weight:600;font-size:14px;line-height:1.35;white-space:normal;overflow-wrap:anywhere}
 #screen-search .cal2-sub{font-size:12px;color:var(--text-secondary);line-height:1.5;margin-top:5px}
-@supports ((backdrop-filter:blur(24px)) or (-webkit-backdrop-filter:blur(24px))){
- body:not(.glass-off) #screen-search :is(.mh-sort-trigger,#mhSearchSortMenu){background:rgba(35,31,46,.78);backdrop-filter:blur(24px) saturate(130%);-webkit-backdrop-filter:blur(24px) saturate(130%)}
+@supports ((backdrop-filter:blur(12px)) or (-webkit-backdrop-filter:blur(12px))){
+ body:not(.glass-off) #screen-search .mh-sort-trigger{background:linear-gradient(145deg,rgba(255,255,255,.05),transparent 60%),rgba(35,31,46,.84)}
+ body:not(.glass-off) #screen-search #mhSearchSortMenu{background:rgba(35,31,46,.86);backdrop-filter:blur(12px) saturate(120%);-webkit-backdrop-filter:blur(12px) saturate(120%)}
  body.glass-dark #screen-search :is(.mh-sort-trigger,#mhSearchSortMenu){background:rgba(14,14,18,.91)}
  body.glass-vivid #screen-search :is(.mh-sort-trigger,#mhSearchSortMenu){background:rgba(35,31,46,.64)}
 }
@@ -644,8 +649,9 @@ body[data-mh-grid="large"] #screen-library{--mh-lib-cols:2}
 body[data-mh-grid="dense"] #screen-library{--mh-lib-cols:4}
 body.landscape-catalog #screen-library{--mh-lib-cols:2}
 body.landscape-catalog[data-mh-grid="dense"] #screen-library{--mh-lib-cols:3}
-@supports ((backdrop-filter:blur(24px)) or (-webkit-backdrop-filter:blur(24px))){
- body:not(.glass-off) #screen-library :is(.mh-lib-sources,.mh-lib-search,.mh-lib-pill,.mh-lib-menu,.mh-lib-icon:not(.on)){background:rgba(35,31,46,.68);backdrop-filter:blur(24px) saturate(130%);-webkit-backdrop-filter:blur(24px) saturate(130%)}
+@supports ((backdrop-filter:blur(12px)) or (-webkit-backdrop-filter:blur(12px))){
+ body:not(.glass-off) #screen-library :is(.mh-lib-sources,.mh-lib-search,.mh-lib-pill,.mh-lib-icon:not(.on)){background:linear-gradient(145deg,rgba(255,255,255,.05),transparent 60%),rgba(35,31,46,.82)}
+ body:not(.glass-off) #screen-library .mh-lib-menu{background:rgba(35,31,46,.86);backdrop-filter:blur(12px) saturate(120%);-webkit-backdrop-filter:blur(12px) saturate(120%)}
  body.glass-dark #screen-library :is(.mh-lib-sources,.mh-lib-search,.mh-lib-pill,.mh-lib-menu,.mh-lib-icon:not(.on)){background:rgba(14,14,18,.90)}
  body.glass-vivid #screen-library :is(.mh-lib-sources,.mh-lib-search,.mh-lib-pill,.mh-lib-menu,.mh-lib-icon:not(.on)){background:rgba(35,31,46,.54)}
 }
@@ -725,11 +731,9 @@ body:has(#screen-calendar.active-screen) #topBar{display:none!important}
 #screen-calendar .mh-cal-empty strong{color:var(--text-primary);font-size:16px}
 #screen-calendar .mh-cal-empty p{font-size:13px;line-height:1.5;margin:0}
 #screen-calendar :is(button,[role=button]):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-@supports ((backdrop-filter:blur(24px)) or (-webkit-backdrop-filter:blur(24px))){
- body:not(.glass-off) #screen-calendar :is(.mh-cal-nav,.mh-cal-action,.cal2-day:not(.selected),.cal2-filters){background:rgba(35,31,46,.68);backdrop-filter:blur(24px) saturate(130%);-webkit-backdrop-filter:blur(24px) saturate(130%)}
- body.glass-dark #screen-calendar :is(.mh-cal-nav,.mh-cal-action,.cal2-day:not(.selected),.cal2-filters){background:rgba(14,14,18,.90)}
- body.glass-vivid #screen-calendar :is(.mh-cal-nav,.mh-cal-action,.cal2-day:not(.selected),.cal2-filters){background:rgba(35,31,46,.54)}
-}
+body:not(.glass-off) #screen-calendar :is(.mh-cal-nav,.mh-cal-action,.cal2-day:not(.selected),.cal2-filters){background:linear-gradient(145deg,rgba(255,255,255,.05),transparent 60%),rgba(35,31,46,.82)}
+body.glass-dark #screen-calendar :is(.mh-cal-nav,.mh-cal-action,.cal2-day:not(.selected),.cal2-filters){background:rgba(14,14,18,.90)}
+body.glass-vivid #screen-calendar :is(.mh-cal-nav,.mh-cal-action,.cal2-day:not(.selected),.cal2-filters){background:rgba(35,31,46,.66)}
 @media(min-width:768px){
  #appViewport:has(#screen-calendar.active-screen){padding-bottom:calc(110px + env(safe-area-inset-bottom,0px))}
  #appViewport.nav-top-pad:has(#screen-calendar.active-screen){padding-top:calc(94px + env(safe-area-inset-top,0px));padding-bottom:28px}
@@ -910,8 +914,9 @@ body:has(#screen-details.active-screen) #topBar{display:none!important}
 #screen-details .ga-rate-bar,#screen-details .ga-rel-card,#screen-details .ga-char-card{border-radius:16px;background:#ffffff06;border:1px solid var(--border-subtle)}
 #screen-details .ga-score-cols .ga-sc-bar{background:var(--accent);border-radius:5px 5px 0 0}
 #screen-details :is(button,input,select):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-@supports ((backdrop-filter:blur(24px)) or (-webkit-backdrop-filter:blur(24px))){
- body:not(.glass-off) #screen-details :is(.mh-d-icon:not(.on),.mh-ep-search,.mh-ep-tools select,.mh-ep-range select,.lib-menu){background:rgba(35,31,46,.68);backdrop-filter:blur(24px) saturate(130%);-webkit-backdrop-filter:blur(24px) saturate(130%)}
+@supports ((backdrop-filter:blur(12px)) or (-webkit-backdrop-filter:blur(12px))){
+ body:not(.glass-off) #screen-details :is(.mh-d-icon:not(.on),.mh-ep-search,.mh-ep-tools select,.mh-ep-range select){background:linear-gradient(145deg,rgba(255,255,255,.05),transparent 60%),rgba(35,31,46,.82)}
+ body:not(.glass-off) #screen-details .lib-menu{background:rgba(35,31,46,.86);backdrop-filter:blur(12px) saturate(120%);-webkit-backdrop-filter:blur(12px) saturate(120%)}
  body.glass-dark #screen-details :is(.mh-d-icon:not(.on),.mh-ep-search,.mh-ep-tools select,.mh-ep-range select,.lib-menu){background:rgba(14,14,18,.90)}
  body.glass-vivid #screen-details :is(.mh-d-icon:not(.on),.mh-ep-search,.mh-ep-tools select,.mh-ep-range select,.lib-menu){background:rgba(35,31,46,.54)}
 }
@@ -1023,8 +1028,9 @@ body:has(#screen-profile.active-screen) #topBar{display:none!important}
 #screen-profile .tracker-stat-card,#screen-profile .cw-source-card{min-width:0;border-radius:18px;overflow-wrap:anywhere}
 #screen-profile .tracker-stat-card .tsc-top{flex-wrap:wrap;gap:5px}
 #screen-profile :is(button,input,select):focus-visible,#screen-profile .switch:focus-within{outline:2px solid var(--accent);outline-offset:2px}
-@supports ((backdrop-filter:blur(24px)) or (-webkit-backdrop-filter:blur(24px))){
- body:not(.glass-off) #screen-profile :is(.mh-settings-search,.mh-theme-dock,.subpage-header .back-btn){background:rgba(35,31,46,.68);backdrop-filter:blur(24px) saturate(130%);-webkit-backdrop-filter:blur(24px) saturate(130%)}
+@supports ((backdrop-filter:blur(12px)) or (-webkit-backdrop-filter:blur(12px))){
+ body:not(.glass-off) #screen-profile :is(.mh-settings-search,.subpage-header .back-btn){background:linear-gradient(145deg,rgba(255,255,255,.05),transparent 60%),rgba(35,31,46,.82)}
+ body:not(.glass-off) #screen-profile .mh-theme-dock{background:rgba(35,31,46,.84);backdrop-filter:blur(12px) saturate(120%);-webkit-backdrop-filter:blur(12px) saturate(120%)}
  body.glass-dark #screen-profile :is(.mh-settings-search,.mh-theme-dock,.subpage-header .back-btn){background:rgba(14,14,18,.90)}
  body.glass-vivid #screen-profile :is(.mh-settings-search,.mh-theme-dock,.subpage-header .back-btn){background:rgba(35,31,46,.54)}
 }
@@ -1123,8 +1129,9 @@ body:has(#screen-streams.active-screen) :is(#topBar,#floatingNav){display:none!i
 #screen-streams .mh-source-empty strong{color:var(--text-primary);font-size:16px}
 #screen-streams .mh-source-empty .btn-primary{max-width:260px}
 #screen-streams :is(button,summary,select,input):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-@supports ((backdrop-filter:blur(24px)) or (-webkit-backdrop-filter:blur(24px))){
- body:not(.glass-off) #screen-streams :is(.mh-source-icon,.mh-source-filter-body,.mh-source-actions,.mh-source-compat){background:rgba(35,31,46,.78);backdrop-filter:blur(24px) saturate(130%);-webkit-backdrop-filter:blur(24px) saturate(130%)}
+@supports ((backdrop-filter:blur(12px)) or (-webkit-backdrop-filter:blur(12px))){
+ body:not(.glass-off) #screen-streams :is(.mh-source-icon,.mh-source-compat){background:linear-gradient(145deg,rgba(255,255,255,.05),transparent 60%),rgba(35,31,46,.86)}
+ body:not(.glass-off) #screen-streams :is(.mh-source-filter-body,.mh-source-actions){background:rgba(35,31,46,.88);backdrop-filter:blur(12px) saturate(120%);-webkit-backdrop-filter:blur(12px) saturate(120%)}
  body.glass-dark #screen-streams :is(.mh-source-icon,.mh-source-filter-body,.mh-source-actions,.mh-source-compat){background:rgba(14,14,18,.94)}
  body.glass-vivid #screen-streams :is(.mh-source-icon,.mh-source-filter-body,.mh-source-actions,.mh-source-compat){background:rgba(35,31,46,.64)}
 }
@@ -1179,8 +1186,9 @@ body:has(#screen-streams.active-screen) :is(#topBar,#floatingNav){display:none!i
 #screen-streams .stream-badges:empty{display:none}
 #screen-streams #streamList .sc-play-btn{border-radius:99px!important;min-height:40px;padding:8px 13px}
 #screen-streams .mh-source-more[open],#screen-streams .mh-source-filter[open],#screen-streams .mh-source-picker[open]{z-index:40}
-@supports ((backdrop-filter:blur(24px)) or (-webkit-backdrop-filter:blur(24px))){
- body:not(.glass-off) #screen-streams :is(.mh-source-picker-menu,.mh-source-picker-trigger){background:rgba(35,31,46,.78);backdrop-filter:blur(24px) saturate(130%);-webkit-backdrop-filter:blur(24px) saturate(130%)}
+@supports ((backdrop-filter:blur(12px)) or (-webkit-backdrop-filter:blur(12px))){
+ body:not(.glass-off) #screen-streams .mh-source-picker-trigger{background:linear-gradient(145deg,rgba(255,255,255,.05),transparent 60%),rgba(35,31,46,.86)}
+ body:not(.glass-off) #screen-streams .mh-source-picker-menu{background:rgba(35,31,46,.88);backdrop-filter:blur(12px) saturate(120%);-webkit-backdrop-filter:blur(12px) saturate(120%)}
  body.glass-dark #screen-streams :is(.mh-source-picker-menu,.mh-source-picker-trigger){background:rgba(14,14,18,.94)}
  body.glass-vivid #screen-streams :is(.mh-source-picker-menu,.mh-source-picker-trigger){background:rgba(35,31,46,.64)}
 }
@@ -1360,3 +1368,9 @@ body:has(#screen-streams.active-screen) :is(#topBar,#floatingNav){display:none!i
 @media(prefers-reduced-motion:reduce){
  :is(#screen-home,#screen-seeall,#screen-search,#screen-calendar,#screen-details,#screen-library,#screen-profile,#screen-streams) *{scroll-behavior:auto!important}
 }
+
+/* Audit 03 Item 06: skip offscreen paint/layout on plain list rows (no dropdown menus). */
+#screen-calendar .cal2-row{content-visibility:auto;contain-intrinsic-size:0 78px}
+#screen-search .result-row{content-visibility:auto;contain-intrinsic-size:0 92px}
+#screen-details .mh-ep-card{content-visibility:auto;contain-intrinsic-size:0 110px}
+#screen-library .mh-lib-list-card{content-visibility:auto;contain-intrinsic-size:0 100px}

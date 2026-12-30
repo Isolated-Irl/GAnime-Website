@@ -87,11 +87,39 @@ Object.assign(App, {
         } catch (e) {}
         this.renderCalendar();
     },
+    _calTickUpdate() {
+        const root = document.getElementById('calendarRoot');
+        if (!root) return;
+        const now = new Date();
+        const todayKey = this._calDateKey(now);
+        // Only rebuild if the local day boundary actually flipped.
+        if (this._calSeenDay && this._calSeenDay !== todayKey) {
+            this.renderCalendar();
+            return;
+        }
+        const nowMs = now.getTime();
+        const filter = this._calFilterValue();
+        root.querySelectorAll('.cal2-row[data-airing-at]').forEach(row => {
+            const airingAt = Number(row.dataset.airingAt);
+            if (!airingAt) return;
+            const st = this._calEntryStatus({ airingAt }, nowMs);
+            row.classList.toggle('cal2-aired', st.kind === 'aired');
+            if (filter !== 'all') {
+                const match = filter === 'upcoming' ? st.kind === 'upcoming' : (st.kind === 'aired' || st.kind === 'airing');
+                row.hidden = !match;
+            }
+            const pill = row.querySelector('.cal2-pill');
+            if (pill && st.label) {
+                if (pill.textContent !== st.label) pill.textContent = st.label;
+                pill.className = 'cal2-pill cal2-pill-' + st.kind;
+            }
+        });
+    },
     _calStartTick() {
         if (this._calTickTimer) return;
         this._calTickTimer = setInterval(() => {
             if (this.currentScreen !== 'screen-calendar') { this._calStopTick(); return; }
-            this.renderCalendar();
+            this._calTickUpdate();
         }, 60000);
     },
     _calStopTick() {
@@ -266,9 +294,9 @@ Object.assign(App, {
             const card=e=>{ const st = this._calEntryStatus(e, nowMs);
                 const sub = e.episode ? 'Episode '+e.episode : 'Episode not specified';
                 return `
-            <div class="cal2-row ${st.kind === 'aired' ? 'cal2-aired' : ''}" ${e.id ? `role="button" tabindex="0" onclick="App.openDetails('${this._sid(e.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();App.openDetails('${this._sid(e.id)}')}"` : ''}>
+            <div class="cal2-row ${st.kind === 'aired' ? 'cal2-aired' : ''}" ${e.airingAt ? `data-airing-at="${Number(e.airingAt)}"` : ''} ${e.id ? `role="button" tabindex="0" onclick="App.openDetails('${this._sid(e.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();App.openDetails('${this._sid(e.id)}')}"` : ''}>
                 <div class="cal2-thumb" ${e.id ? `onmouseenter="App.hoverIn(this,'${this._sid(e.id)}')" onmouseleave="App.hoverOut()"` : ''}
-                    style="background:linear-gradient(150deg, hsl(${e.hue} 65% 42%), hsl(${e.hue + 40} 70% 26%))">${this._safeImgUrl(e.poster) ? `<img class="cal-poster-img" src="${this._safeImgUrl(e.poster)}" alt="" loading="lazy">` : `<span>${this.esc(String(e.name||'?').charAt(0))}</span>`}</div>
+                    style="background:linear-gradient(150deg, hsl(${e.hue} 65% 42%), hsl(${e.hue + 40} 70% 26%))">${this._safeImgUrl(e.poster) ? `<img class="cal-poster-img" src="${this._safeImgUrl(e.poster)}" alt="" loading="lazy" decoding="async">` : `<span>${this.esc(String(e.name||'?').charAt(0))}</span>`}</div>
                 <div class="cal2-info">
                     <div class="cal2-title">${this.esc(e.name)}</div>
                     <div class="cal2-sub">${this.esc(sub)}</div>

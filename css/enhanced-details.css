@@ -36,8 +36,8 @@
     display: flex;
     gap: 12px;
     overflow-x: auto;
+    overscroll-behavior-x: contain;
     padding-bottom: 8px;
-    scroll-snap-type: x proximity;
     -webkit-overflow-scrolling: touch;
 }
 .ga-rel-card {
@@ -51,7 +51,6 @@
     color: var(--text-primary);
     text-align: left;
     cursor: pointer;
-    scroll-snap-align: start;
     transition: border-color 0.15s ease, transform 0.15s ease;
 }
 .ga-rel-card:hover { border-color: var(--accent); transform: translateY(-2px); }
@@ -67,7 +66,6 @@
     overflow: hidden;
     background: rgba(255,255,255,0.04);
     border: 1px solid rgba(255,255,255,0.08);
-    scroll-snap-align: start;
 }
 .ga-char-card img, .ga-char-ph { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; display: block; background: #222; }
 .ga-char-body { padding: 8px; display: flex; flex-direction: column; gap: 2px; }
@@ -85,7 +83,6 @@
     flex-direction: column;
     gap: 5px;
     cursor: pointer;
-    scroll-snap-align: start;
 }
 .ga-rec-card img { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 12px; background: #222; transition: transform 0.16s ease; }
 .ga-rec-card:hover img { transform: translateY(-2px); }
@@ -115,10 +112,8 @@
     z-index: 15;
     padding: 8px;
     border-radius: 12px;
-    background: rgba(16, 16, 20, 0.84);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border: 1px solid rgba(255,255,255,0.08);
+    background: linear-gradient(145deg, rgba(255,255,255,0.06), transparent 60%), rgba(16, 16, 20, 0.90);
+    border: 1px solid rgba(255,255,255,0.10);
 }
 .ga-ep-search { flex: 1; min-width: 150px; padding: 8px 12px !important; }
 .ga-ep-sort { max-width: 165px; }
