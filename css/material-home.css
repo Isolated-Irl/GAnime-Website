@@ -1103,7 +1103,9 @@ body:has(#screen-streams.active-screen) :is(#topBar,#floatingNav){display:none!i
 #screen-streams .mh-source-single .stream-group-head:has(.ga-pin-btn)>:not(.ga-pin-btn){display:none}
 #screen-streams .mh-source-single .stream-group-head:has(.ga-pin-btn){justify-content:flex-end}
 #screen-streams .stream-card.compact-row{align-items:center;gap:12px;padding:12px 14px;margin-bottom:8px;min-height:0}
-#screen-streams .sc-right-body{gap:4px}
+#screen-streams .sc-right-body{min-width:0;max-width:100%;gap:4px}
+#screen-streams .stream-badges{min-width:0;max-width:100%;overflow:hidden}
+#screen-streams .stream-badge{max-width:100%;white-space:normal;overflow-wrap:anywhere;word-break:break-word}
 #screen-streams .stream-badges:empty{display:none}
 #screen-streams #streamList .sc-play-btn{border-radius:99px!important;min-height:40px;padding:8px 13px}
 #screen-streams .mh-source-more[open],#screen-streams .mh-source-filter[open],#screen-streams .mh-source-picker[open]{z-index:40}
@@ -1178,15 +1180,15 @@ body:has(#screen-streams.active-screen) :is(#topBar,#floatingNav){display:none!i
  #screen-streams .mh-source-titlecard{margin-bottom:15px}
  #screen-streams .mh-source-wide-tabs{width:100%;padding-bottom:3px}
  #screen-streams .mh-sources-toolbar{margin-bottom:9px}
- #screen-streams .stream-card.compact-row{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"heading more" "file file" "info info" "badges play";column-gap:8px;row-gap:0;align-items:center;padding:12px 13px;border-radius:20px}
+ #screen-streams .stream-card.compact-row{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"heading more" "file file" "info info" "badges badges" "play play";column-gap:8px;row-gap:0;align-items:center;padding:12px 13px;border-radius:20px}
  #screen-streams .stream-card.compact-row .sc-right-body,#screen-streams .stream-card.compact-row .sc-side-actions{display:contents}
  #screen-streams .stream-card.compact-row .sc-top{grid-area:heading;min-width:0;margin:0}
  #screen-streams .stream-card.compact-row .sc-addon{font-size:14px;font-weight:650;overflow-wrap:anywhere}
  #screen-streams .stream-card.compact-row .sc-file{grid-area:file;font-size:12px;font-weight:500;line-height:1.45;color:var(--text-secondary);display:block;white-space:normal;overflow-wrap:anywhere;margin-top:4px}
  #screen-streams .stream-card.compact-row .sc-info{grid-area:info;font-size:11.5px;line-height:1.45;color:var(--text-secondary);margin-top:3px}
- #screen-streams .stream-card.compact-row .stream-badges{grid-area:badges;margin-top:8px;min-width:0;align-items:center}
+ #screen-streams .stream-card.compact-row .stream-badges{grid-area:badges;margin-top:8px;min-width:0;max-width:100%;overflow:hidden;align-items:center}
  #screen-streams .stream-card.compact-row .stream-badges:empty{display:none}
- #screen-streams .stream-card.compact-row .stream-badge{font-size:10.5px;line-height:1.35;padding:4px 7px}
+ #screen-streams .stream-card.compact-row .stream-badge{font-size:10.5px;line-height:1.35;padding:4px 7px;max-width:100%;overflow-wrap:anywhere;word-break:break-word}
  #screen-streams .stream-card.compact-row .mh-source-more{grid-area:more;justify-self:end;align-self:start}
  #screen-streams .stream-card.compact-row .mh-source-more .mh-source-icon{width:34px;height:34px}
  #screen-streams #streamList .stream-card.compact-row .sc-play-btn{grid-area:play;justify-self:end;align-self:center;margin-top:8px;min-height:36px;padding:7px 12px;font-size:12px;letter-spacing:normal}

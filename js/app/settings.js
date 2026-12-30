@@ -313,6 +313,12 @@ Object.assign(App, {
             </div>`;
         return `
             ${this.backHeader('About & Credits')}
+            <div class="credit-card wide">
+                <div class="credit-title">Playback diagnostics</div>
+                <div class="credit-body">Local startup, seek and playback records. No media URLs, tokens or titles are included.</div>
+                <button class="btn-mini" type="button" onclick="globalThis.ganimeDiagShow?.()">Copy Diagnostics</button>
+                <button class="btn-mini" type="button" onclick="this.textContent=globalThis.ganimeDiagClear?.()===true?'Cleared':'Clear failed'">Clear Diagnostics</button>
+            </div>
             <p class="text-secondary" style="margin-bottom:16px">A client-side anime web app with zero backend video hosting. All catalogue metadata is retrieved directly via public GraphQL and REST APIs.</p>
             <div class="credit-grid">
                 ${card('AniList GraphQL API', 'Provides comprehensive anime metadata, rankings, airing schedules, and cover imagery.')}

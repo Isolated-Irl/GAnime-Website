@@ -5,7 +5,7 @@
    so deploys land immediately, cache as offline fallback.
    Cross-origin requests (AniList, Firebase, addons, images,
    video) pass through untouched. */
-const CACHE = 'ganime-shell-v31';
+const CACHE = 'ganime-shell-v70';
 const SHELL = [
     './', './index.html', './manifest.webmanifest',
     './css/style.css', './css/auth.css', './css/profile-editor.css', './css/material-home.css',
@@ -90,6 +90,9 @@ self.addEventListener('fetch', event => {
     if (req.method !== 'GET') return;
     const url = new URL(req.url);
     if (url.origin !== self.location.origin) return;
+    // Decoder chunks must never be substituted with cached app HTML.
+    if (url.pathname.includes('/vendor/libmedia-')) return;
+    if (req.headers.has('Range')) return;
     const isShell = /\.(?:html|js|css|webmanifest|png|woff2)$/.test(url.pathname) || url.pathname.endsWith('/');
     if (!isShell) return;
     event.respondWith(
@@ -101,7 +104,14 @@ self.addEventListener('fetch', event => {
                 }
                 return res;
             })
-            .catch(() => caches.match(req, { ignoreSearch: true })
-                .then(hit => hit || caches.match('./index.html')))
+            .catch(async () => {
+                const hit = await caches.match(req);
+                if (hit) return hit;
+                if (req.mode === 'navigate') {
+                    const page = await caches.match('./index.html');
+                    if (page) return page;
+                }
+                return Response.error();
+            })
     );
 });

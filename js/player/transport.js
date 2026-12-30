@@ -1,12 +1,14 @@
 // Player feature module — loaded in index.html order.
 Object.assign(Player, {
     /* ---------- transport via the Libmedia adapter ---------- */
-    toggleFullscreen() {
+    toggleFullscreen(opts = {}) {
         const overlay = document.getElementById('playerOverlay');
-        if (!overlay) return;
-        /* No element fullscreen (iOS) → the video-native path,
-           so the F key works there too. */
-        if (!this._nativeFsAvailable(overlay)) { this._toggleVideoFullscreen(); return; }
+        if (!overlay) return Promise.resolve(false);
+        if (this._isFullscreenActive?.()) {
+            return this._exitFullscreen ? this._exitFullscreen(opts) : Promise.resolve(false);
+        }
+        if (this._enterFullscreen) return this._enterFullscreen();
+        if (!this._nativeFsAvailable?.(overlay)) { this._toggleVideoFullscreen?.(); return Promise.resolve(true); }
         try {
             if (!document.fullscreenElement) {
                 if (overlay.requestFullscreen) { const p = overlay.requestFullscreen(); if (p && p.catch) p.catch(() => {}); }
@@ -15,16 +17,26 @@ Object.assign(Player, {
                 const p = document.exitFullscreen(); if (p && p.catch) p.catch(() => {});
             }
         } catch (e) {}
+        return Promise.resolve(true);
     },
 
-    seekBy(sec) {
-        if (this._resumeGuardCancel) this._resumeGuardCancel();
+    seekBy(sec, opts = {}) {
         const mp = this.movi;
         if (!mp) return;
         try {
             const dur = mp.duration || 99999;
-            mp.currentTime = Math.max(0, Math.min(dur, (mp.currentTime || 0) + sec));
-            this._showMsg((sec > 0 ? '+' : '') + sec + 's', 1200);
+            const target = Math.max(0, Math.min(dur, (mp.currentTime || 0) + sec));
+            if (mp._blockSeekIfUnsupported?.(Math.round(target*1000),'adapter')) return;
+            if (this._resumeGuardCancel) this._resumeGuardCancel();
+            mp.currentTime = target;
+            this._syncGlassControls?.();
+            if (!opts?.silentHud) {
+                if (typeof PlayerPlus !== 'undefined' && PlayerPlus.showHud) {
+                    PlayerPlus.showHud(sec < 0 ? `⟲ ${sec}s` : `+${sec}s ⟳`, sec < 0 ? 'left' : 'right');
+                } else {
+                    this._showMsg((sec > 0 ? '+' : '') + sec + 's', 650);
+                }
+            }
         } catch (e) {}
     },
 
@@ -51,13 +63,19 @@ Object.assign(Player, {
     toggleMute() {
         const mp = this.movi;
         if (!mp) return;
-        try { mp.muted = !mp.muted; } catch (e) {}
+        try {
+            const next = !mp.muted;
+            mp.muted = next;
+            this._showMsg(next ? 'Muted' : 'Unmuted', 1400);
+            this._syncGlassControls?.();
+        } catch (e) {}
     },
 
     setRate(r) {
         const mp = this.movi;
         if (!mp) return;
         try { mp.playbackRate = r; } catch (e) {}
+        this._syncGlassControls?.();
         this._showMsg('Speed: ' + r + 'x', 2000);
     },
 
@@ -70,10 +88,15 @@ Object.assign(Player, {
             el.style.objectFit = fit === 'zoom' ? 'contain' : fit;
             el.style.transform = fit === 'zoom' ? 'scale(1.15)' : '';
         });
-        this._showMsg('Aspect: ' + mode, 2000);
+        try { localStorage.setItem('ganime_player_fit_v1', fit); } catch (_) {}
+        const fitLbl = fit === 'fill' ? 'Stretch' : fit === 'cover' ? 'Fill' : 'Fit';
+        const btn = document.getElementById('gpFitBtn');
+        if (btn) btn.textContent = fitLbl;
+        this._showMsg('Aspect: ' + fitLbl, 2000);
     },
 
     cycleFill() {
+        if (typeof this._cycleGlassFit === 'function') { this._cycleGlassFit(); return; }
         const modes = ['contain', 'cover', 'fill', 'zoom'];
         this._fillIdx = ((this._fillIdx || 0) + 1) % modes.length;
         this.setAspect(modes[this._fillIdx]);
@@ -122,6 +145,7 @@ Object.assign(Player, {
         const jumpLive = () => jumpToken === this._jumpSeq;
         this._jumpingEp = true;
         this.closeEpisodes();
+        this.closeSources();
         this._showMsg('Loading Episode ' + targetEp + '…', 0);
         const prevStream = this._streamObj || {};
         const prevText = ((prevStream.name || '') + '\n' + (prevStream.title || prevStream.description || '')).toLowerCase();
@@ -166,7 +190,7 @@ Object.assign(Player, {
             if (!settled) throw new Error('Jump fetch timed out');
             const newGroups = settled.filter(r => r.status === 'fulfilled').map(r => r.value).sort((a, b) => a.idx - b.idx);
             const candidates = [];
-            newGroups.forEach(g => { (g.streams || []).filter(x => x && x.url).forEach(x => candidates.push({ addon: g.addon, stream: x })); });
+            newGroups.forEach(g => { (g.streams || []).filter(x => x && x.url && !App.isStreamHiddenForDevice?.(x)).forEach(x => candidates.push({ addon: g.addon, stream: x })); });
             if (!candidates.length) {
                 if (!jumpLive()) return;
                 this._jumpingEp = false; this.close(); App.openStreams(st.titleId, targetEp); return;
@@ -189,17 +213,20 @@ Object.assign(Player, {
                route and stream change together; open() claims the
                next generation for the new session (AniSkip/mark/
                resume state reset inside open). */
-            st.episode = targetEp;
+            st.episode = Number(targetEp);
             st.groups = newGroups;
+            st.addons = newGroups.map(g => g.addon);
             st.loading = false;
+            st.flat = [];
             this._srcList = [];
+            if (typeof App.renderStreams === 'function') App.renderStreams();
             if (typeof App.persistRoute === 'function') App.persistRoute();
             if (typeof App.syncHash === 'function') App.syncHash();
             this._jumpingEp = false;
             const newLabel = (t.title || 'Stream') + ' · Episode ' + targetEp;
             const openedGen = this._gen + 1;
             await this.open(best.stream.url, newLabel, best.stream);
-            if (this._genLive(openedGen)) this._showMsg('Episode ' + targetEp + ' · ' + this._escLabel(best.addon.name), 2500);
+            if (this._genLive(openedGen) && this._sourcesOpen) this.renderSources?.();
         } catch (e) {
             if (!jumpLive()) return;
             this._jumpingEp = false;

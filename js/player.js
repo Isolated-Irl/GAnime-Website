@@ -9,6 +9,7 @@ const Player = {
     _streamSubs: [],
     _subChoice: { kind: 'off', id: null },
     _subManual: false,
+    _subtitleOff: false,
     _subsLoading: false,
     _subsToken: 0,
     _skipIntervals: [],

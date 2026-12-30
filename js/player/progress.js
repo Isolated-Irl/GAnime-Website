@@ -48,7 +48,10 @@ Object.assign(Player, {
                     if (!this._autoSkippedKeys) this._autoSkippedKeys = new Set();
                     if (!this._autoSkippedKeys.has(key)) {
                         this._autoSkippedKeys.add(key);
-                        try { mp.currentTime = activeSkip.end; } catch (e) {}
+                        if (!mp._blockSeekIfUnsupported?.(Math.round(activeSkip.end*1000),'aniskip')) {
+                            mp._diagEvent?.('seek-request',{initiator:'aniskip',targetMs:Math.round(activeSkip.end*1000)});
+                            try { mp.currentTime = activeSkip.end; } catch (e) {}
+                        }
                     }
                     btn.style.display = 'none';
                 } else if (settings.aniskipShowButton !== false) {

@@ -205,7 +205,7 @@ Object.assign(Player, {
         const groups = st ? st.groups.slice().sort((a, b) => a.idx - b.idx) : [];
         const addons = st ? (st.addons || []) : [];
         const filter = this._srcFilter === undefined ? 'all' : this._srcFilter;
-        const playable = g => g.streams.filter(s => s && s.url);
+        const playable = g => g.streams.filter(s => s && s.url && !(typeof App !== 'undefined' && App.isStreamHiddenForDevice?.(s)));
         const chips = [`<button class="gp-src-chip ${filter === 'all' ? 'active' : ''}" onclick="Player.setSourcesFilter('all')">All</button>`]
             .concat(addons.map((a, i) => {
                 const g = groups.find(x => x.idx === i);
@@ -222,22 +222,34 @@ Object.assign(Player, {
             const current = s.url === this.currentUrl;
             const desc = String(s.description || s.title || '').trim();
             const warn = (typeof App !== 'undefined' && App.isStreamSupported && !App.isStreamSupported(s)) ? ' · surround audio may be silent here' : '';
+            const res = typeof App !== 'undefined' && App._streamResolution ? App._streamResolution(s) : 0;
+            const beta = res >= 1440 ? '<span class="gp-src-badge warn">Beta</span> ' : '';
+            const rawName = String(s.name || it.addon.name || '');
+            const displayName = res === 4320 ? rawName.replace(/\b(2160p?|4k|uhd)\b/ig, '4320p') : rawName;
             return `<button class="gp-src-card ${current ? 'current' : ''}" onclick="Player.playSource(${n})">
-                <div class="gp-src-name">${this._escLabel(s.name || it.addon.name)}</div>
+                <div class="gp-src-name">${this._escLabel(displayName)}</div>
                 ${desc ? `<div class="gp-src-desc">${this._escLabel(desc)}</div>` : ''}
                 <div class="gp-src-addon">${this._escLabel(it.addon.name)}${current ? ' · Now playing' : ''}${warn}</div>
-                ${this._audioBadge(s)}
+                ${beta}${this._audioBadge(s)}
             </button>`;
         }).join('');
         let status = '';
         if (st && st.loading && !list.length) status = '<div class="gp-src-empty">Fetching streams from your addons…</div>';
         else if (!list.length) status = '<div class="gp-src-empty">No playable streams here.</div>';
+        const t = st && st.titleId && typeof App !== 'undefined' ? (App.titleById?.(st.titleId) || App.titleCache?.[st.titleId]) : null;
+        const labelEp = Number((/(?:Episode|Ep\.?)\s*(\d+)/i.exec(String(this.currentLabel || '')) || [])[1] || 0);
+        const epNum = Number(st?.episode || 0) || labelEp || 0;
+        const srcHeading = (t && t.type === 'Movie')
+            ? (t.title ? `Sources · ${t.title}` : 'Sources')
+            : epNum > 0
+                ? `Sources · Episode ${epNum}`
+                : 'Sources';
         const _prevList = back.querySelector('.gp-src-list');
         const _prevTop = _prevList ? _prevList.scrollTop : 0;
         back.innerHTML = `
             <div class="gp-src" onclick="event.stopPropagation()">
                 <div class="gp-src-head">
-                    <div class="gp-src-title">Sources</div>
+                    <div class="gp-src-title">${this._escLabel(srcHeading)}</div>
                     <button class="gp-src-btn" onclick="Player.reloadSources()">↻ Reload</button>
                     <button class="gp-src-btn" onclick="Player.closeSources()">Close</button>
                 </div>

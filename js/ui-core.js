@@ -71,8 +71,37 @@ const UI = {
             window.navigator.standalone === true;
     },
 
+    /* ---------- Player / Fullscreen Portal Target ---------- */
+    _modalPortalRoot() {
+        const fs = document.fullscreenElement || document.webkitFullscreenElement;
+        if (fs && fs.nodeType === 1) return fs;
+        const ov = document.getElementById('playerOverlay');
+        if (ov && !ov.classList.contains('hidden')) return ov;
+        return document.body;
+    },
+    _syncPortals() {
+        const target = this._modalPortalRoot();
+        const root = document.getElementById('gaToastRoot');
+        if (root && root.parentNode !== target) target.appendChild(root);
+        const dlg = document.getElementById('gaDialogBackdrop');
+        if (dlg && dlg.parentNode !== target) {
+            dlg.classList.toggle('ga-in-player', target !== document.body);
+            target.appendChild(dlg);
+        }
+    },
+    closeActiveModal(result = false, immediate = false) {
+        if (typeof this._activeModalClose === 'function') {
+            this._activeModalClose(result, immediate);
+            return true;
+        }
+        const prev = document.getElementById('gaDialogBackdrop');
+        if (prev) { prev.remove(); return true; }
+        return false;
+    },
+
     /* ---------- Styled Toast Notifications ---------- */
     ensureToastRoot() {
+        const target = this._modalPortalRoot();
         let root = document.getElementById('gaToastRoot');
         if (!root) {
             root = document.createElement('div');
@@ -80,8 +109,8 @@ const UI = {
             root.className = 'ga-toast-root';
             root.setAttribute('aria-live', 'polite');
             root.setAttribute('aria-atomic', 'false');
-            document.body.appendChild(root);
         }
+        if (root.parentNode !== target) target.appendChild(root);
         return root;
     },
 
@@ -116,6 +145,7 @@ const UI = {
 
     /* ---------- Styled Alert / Confirm / Copy Modals ---------- */
     _customModal(html, onClose) {
+        if (typeof this._activeModalClose === 'function') this._activeModalClose(false, true);
         const prev = document.getElementById('gaDialogBackdrop');
         if (prev) prev.remove();
         const wrap = document.createElement('div');
@@ -124,20 +154,34 @@ const UI = {
         wrap.setAttribute('role', 'dialog');
         wrap.setAttribute('aria-modal', 'true');
         wrap.innerHTML = `<div class="ga-dialog-card">${html}</div>`;
-        const close = (result) => {
-            document.removeEventListener('keydown', onKey);
+        let closed = false;
+        const close = (result, immediate = false) => {
+            if (closed) return;
+            closed = true;
+            if (this._activeModalClose === close) this._activeModalClose = null;
+            document.removeEventListener('keydown', onKey, true);
             wrap.classList.remove('show');
-            setTimeout(() => wrap.remove(), 180);
+            if (immediate) wrap.remove();
+            else setTimeout(() => wrap.remove(), 180);
             if (typeof onClose === 'function') onClose(result);
         };
         const onKey = (ev) => {
-            if (ev.key === 'Escape') { ev.preventDefault(); close(false); }
+            if (ev.key === 'Escape') {
+                ev.preventDefault();
+                ev.stopPropagation();
+                ev.stopImmediatePropagation?.();
+                close(false);
+            }
         };
         wrap.addEventListener('click', (ev) => {
+            ev.stopPropagation();
             if (ev.target === wrap) close(false);
         });
-        document.addEventListener('keydown', onKey);
-        document.body.appendChild(wrap);
+        this._activeModalClose = close;
+        document.addEventListener('keydown', onKey, true);
+        const target = this._modalPortalRoot();
+        wrap.classList.toggle('ga-in-player', target !== document.body);
+        target.appendChild(wrap);
         requestAnimationFrame(() => wrap.classList.add('show'));
         return { wrap, close };
     },
@@ -323,9 +367,10 @@ const UI = {
 
     /* ---------- History / Back-button Support ---------- */
     bindBackSupport() {
+        document.addEventListener('fullscreenchange', () => this._syncPortals());
+        document.addEventListener('webkitfullscreenchange', () => this._syncPortals());
         window.addEventListener('popstate', () => {
-            const dlg = document.getElementById('gaDialogBackdrop');
-            if (dlg) { dlg.remove(); return; }
+            if (document.getElementById('gaDialogBackdrop')) { this.closeActiveModal(false, true); return; }
             const cmd = document.getElementById('gaCmdPalette');
             if (cmd && !cmd.classList.contains('hidden')) { cmd.classList.add('hidden'); return; }
             const player = document.getElementById('playerOverlay');

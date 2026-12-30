@@ -43,19 +43,22 @@ const PlayerPlus = {
     },
 
     async togglePiP() {
-        const video = (typeof Player !== 'undefined' && Player._moviVideo) ? Player._moviVideo() : null;
-        const mp = (typeof Player !== 'undefined' && Player.movi) || null;
-        if (!video) {
-            const pipBtn = mp?.querySelector('.avplayer-ui-control-pip');
-            if (mp?._started && pipBtn && ('documentPictureInPicture' in window)) {
-                try { pipBtn.click(); return; } catch (e) {}
-            }
-            if (typeof UI !== 'undefined') {
-                UI.toast(mp?._started ? 'Picture-in-Picture is not supported in software/canvas mode on this browser.' : 'Video element not ready for Picture-in-Picture yet.', 'warn');
-            }
-            return;
-        }
+        if (this._pipBusy) return;
+        this._pipBusy = true;
         try {
+            const video = (typeof Player !== 'undefined' && Player._moviVideo) ? Player._moviVideo() : null;
+            const mp = (typeof Player !== 'undefined' && Player.movi) || null;
+            if (!video) {
+                const pipBtn = mp?.querySelector('.avplayer-ui-control-pip');
+                if (mp?._started && pipBtn && ('documentPictureInPicture' in window)) {
+                    try { pipBtn.click(); return; } catch (e) {}
+                }
+                if (typeof UI !== 'undefined') {
+                    UI.toast(mp?._started ? 'Picture-in-Picture is not supported in software/canvas mode on this browser.' : 'Video element not ready for Picture-in-Picture yet.', 'warn');
+                }
+                return;
+            }
+            if (typeof Player !== 'undefined' && Player._bindPiPListeners) Player._bindPiPListeners(mp, video);
             // iPadOS / iOS / macOS Safari native presentation mode
             if (typeof video.webkitSupportsPresentationMode === 'function' && video.webkitSupportsPresentationMode('picture-in-picture')) {
                 const next = video.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture';
@@ -71,6 +74,8 @@ const PlayerPlus = {
             }
         } catch (e) {
             if (typeof UI !== 'undefined') UI.toast('Could not enter Picture-in-Picture.', 'warn');
+        } finally {
+            this._pipBusy = false;
         }
     },
 
@@ -176,8 +181,14 @@ const PlayerPlus = {
     },
 
     resetAudio() {
-        for (const node of [this._sourceNode, this._compNode, this._gainNode]) node?.disconnect();
-        if (this._audioCtx && this._audioCtx.state !== 'closed') this._audioCtx.close().catch(() => {});
+        for (const node of [this._sourceNode, this._compNode, this._gainNode]) {
+            try { node?.disconnect(); } catch (_) {}
+        }
+        try {
+            if (this._audioCtx && this._audioCtx.state !== 'closed') {
+                Promise.resolve(this._audioCtx.close()).catch(() => {});
+            }
+        } catch (_) {}
         this._audioCtx = null;
         this._subDelaySec = 0;
         this._connectedEl = null;
@@ -370,6 +381,7 @@ const PlayerPlus = {
     loadLocalSubtitle() {
         const mp = Player.movi;
         if (!mp?._started) { UI.toast('Start playback first.', 'warn'); return; }
+        if (!mp.enqueue) { UI.toast('Local subtitles need the Libmedia player (not iPad native).', 'warn'); return; }
         const inp = document.createElement('input');
         inp.type = 'file';
         inp.accept = '.vtt,.srt,.ass,.ssa';
@@ -382,7 +394,7 @@ const PlayerPlus = {
                 if (result !== 0) throw Error('Subtitle load failed');
                 mp.emit('trackschange');
                 if (mp === Player.movi) UI.toast('Subtitle added. Select it in the subtitle menu.', 'success');
-            }, () => UI.toast('Could not load subtitle file.', 'error'));
+            }, error => { UI.toast('Could not load subtitle file. Playback continues.', 'error'); mp._trackFailed?.(error); });
         };
         inp.click();
     },
@@ -426,7 +438,7 @@ const PlayerPlus = {
             ['Resolution', resW && resH ? `${resW} × ${resH}` : 'Unknown'],
             ['Codecs', `${codecLabel(vStream?.codecparProxy?.codecId)} / ${codecLabel(aStream?.codecparProxy?.codecId)}`],
             ['Position', `${fmtTime(mp?.currentTime)} / ${fmtTime(mp?.duration)}`],
-            ['Pipeline', mp?._started ? (mp.engine.isMSE() ? 'MSE (<video>)' : 'Decoder (<canvas>)') : 'Starting'],
+            ['Pipeline', mp?._started ? (!mp.engine ? 'Native (<video>)' : mp.engine.isMSE() ? 'MSE (<video>)' : 'Decoder (<canvas>)') : 'Starting'],
             ['Web Audio', mp?.engine?.constructor.audioContext?.state || 'Unused'],
             ['Buffered Ahead', bufferedAhead],
             ['Playback Rate', `${(mp && mp.playbackRate) || 1}x`],
@@ -498,14 +510,15 @@ const PlayerPlus = {
             ['/ or Ctrl+K', 'Quick search (outside player)']
         ];
         const { wrap, close } = UI._customModal(`
-            <h3 class="modal-title">Keyboard Shortcuts</h3>
+            <div class="gp-movi-head"><h3 class="modal-title" style="margin:0">Keyboard Shortcuts</h3><button type="button" class="gp-movi-close ga-dlg-x" aria-label="Close">✕</button></div>
             <div class="ga-info-grid">${rows.map(([k, v]) => `<div class="ga-info-row"><kbd class="ga-kbd">${k}</kbd><span>${v}</span></div>`).join('')}</div>
             <div class="ga-dialog-actions"><button type="button" class="btn-primary ga-dlg-close">Got it</button></div>`);
+        wrap.querySelector('.ga-dlg-x')?.addEventListener('click', () => close());
         wrap.querySelector('.ga-dlg-close').addEventListener('click', () => close());
     },
 
     /* ---------- Brief Gesture / Action HUD ---------- */
-    showHud(text) {
+    showHud(text, side) {
         const ov = document.getElementById('playerOverlay');
         if (!ov) return;
         let hud = document.getElementById('gaPlayerHud');
@@ -515,10 +528,12 @@ const PlayerPlus = {
             hud.className = 'ga-player-hud';
             ov.appendChild(hud);
         }
+        hud.classList.remove('hud-left', 'hud-right');
+        if (side === 'left' || side === 'right') hud.classList.add('hud-' + side);
         hud.textContent = text;
         hud.classList.add('show');
         clearTimeout(this._lastHudTimer);
-        this._lastHudTimer = setTimeout(() => hud.classList.remove('show'), 900);
+        this._lastHudTimer = setTimeout(() => hud.classList.remove('show'), 650);
     },
 
     /* ---------- Next Episode Countdown Card ---------- */
@@ -576,12 +591,13 @@ const PlayerPlus = {
     attachOverlayControls() {
         const ov = document.getElementById('playerOverlay');
         if (!ov) return;
-        const top = ov.querySelector('.gp-movi-top');
+        const top = ov.querySelector('.gp-secondary-tools') || ov.querySelector('.gp-movi-top');
         if (top && !document.getElementById('gpPipBtn')) {
             const btn = (id, title, svg, onClick) => {
                 const b = document.createElement('button');
                 b.id = id;
                 b.type = 'button';
+                b.className = 'gp-circle';
                 b.title = title;
                 b.setAttribute('aria-label', title);
                 b.innerHTML = svg;
@@ -589,10 +605,10 @@ const PlayerPlus = {
                 return b;
             };
             const first = top.firstChild;
-            const pipBtn = btn('gpPipBtn', 'Picture-in-Picture (P)', '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="8" height="6" rx="1" fill="currentColor" stroke="none"/></svg>', () => this.togglePiP());
-            const infoBtn = btn('gpInfoBtn', 'Playback Info (I)', '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>', () => this.showPlaybackInfo());
-            const subToolsBtn = btn('gpSubToolsBtn', 'Subtitle Sync & Local Subs', '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 15h4M15 15h2M7 11h2M13 11h4"/></svg>', () => this.openSubMenu());
-            const helpBtn = btn('gpHelpBtn', 'Shortcuts (?)', '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>', () => this.openShortcuts());
+            const pipBtn = btn('gpPipBtn', 'Picture-in-Picture (P)', '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="8" height="6" rx="1" fill="currentColor" stroke="none"/></svg>', () => this.togglePiP());
+            const infoBtn = btn('gpInfoBtn', 'Playback Info (I)', '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>', () => this.showPlaybackInfo());
+            const subToolsBtn = btn('gpSubToolsBtn', 'Subtitle Sync & Local Subs', '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>', () => this.openSubMenu());
+            const helpBtn = btn('gpHelpBtn', 'Shortcuts (?)', '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>', () => this.openShortcuts());
             top.insertBefore(helpBtn, first);
             top.insertBefore(subToolsBtn, first);
             top.insertBefore(infoBtn, first);
@@ -609,8 +625,8 @@ const PlayerPlus = {
             clone.addEventListener('click', (e) => { e.stopPropagation(); this.openExternalPicker(); });
         }
 
-        // Double-tap left/right seek for mobile & iPad touch
-        if (!ov.dataset.dblTapWired) {
+        // Double-tap left/right seek for mobile & iPad touch (skip if Smoked gesture layer handles it)
+        if (!ov.dataset.dblTapWired && !ov.querySelector('.gp-gesture')) {
             ov.dataset.dblTapWired = '1';
             ov.addEventListener('touchend', (ev) => {
                 if (ev.target && ev.target.closest('button, a, input, select, .gp-movi-pop, .gp-src-back, .ga-next-card')) return;
@@ -625,8 +641,8 @@ const PlayerPlus = {
                 if (this._lastTapSide === side && now - this._lastTapTime < 290) {
                     const sec = (typeof Player !== 'undefined' && Player._seekInterval) ? Player._seekInterval() : 10;
                     if (typeof Player !== 'undefined' && Player.seekBy) {
-                        Player.seekBy(side === 'left' ? -sec : sec);
-                        this.showHud(side === 'left' ? `⟲ -${sec}s` : `+${sec}s ⟳`);
+                        Player.seekBy(side === 'left' ? -sec : sec, { silentHud: true });
+                        this.showHud(side === 'left' ? `⟲ -${sec}s` : `+${sec}s ⟳`, side);
                     }
                     this._lastTapTime = 0;
                 } else {
@@ -688,6 +704,7 @@ const PlayerPlus = {
         document.addEventListener('keydown', (ev) => {
             const ov = document.getElementById('playerOverlay');
             if (!ov || ov.classList.contains('hidden')) return;
+            if (document.getElementById('gaDialogBackdrop')) return;
             if (ev.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ev.target.tagName)) return;
             if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.isComposing) return;
             if (ev.key === 'p' || ev.key === 'P') { ev.preventDefault(); this.togglePiP(); }

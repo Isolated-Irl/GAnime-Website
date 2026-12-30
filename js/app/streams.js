@@ -307,14 +307,30 @@ Object.assign(App, {
     },
 
     _streamResolution(s) {
-        const text = ((s && s.name) || '') + ' ' + ((s && s.title) || '') + ' ' + ((s && s.description) || '');
-        if (/\b(2160p?|4k|uhd)\b/i.test(text)) return 2160;
-        if (/\b1440p?\b/i.test(text)) return 1440;
-        if (/\b1080p?\b/i.test(text)) return 1080;
-        if (/\b720p?\b/i.test(text)) return 720;
-        if (/\b480p?\b/i.test(text)) return 480;
-        if (/\b360p?\b/i.test(text)) return 360;
+        const text = ((s && s.name) || '') + ' ' + ((s && s.title) || '') + ' ' + ((s && s.description) || '') + ' ' + ((s && (s.filename || s.behaviorHints?.filename)) || '');
+        if (/(?:^|[^a-z0-9])(4320p?|7680x4320|8k)(?=$|[^a-z0-9])/i.test(text)) return 4320;
+        if (/(?:^|[^a-z0-9])(2160p?|3840x2160|4k|uhd)(?=$|[^a-z0-9])/i.test(text)) return 2160;
+        if (/(?:^|[^a-z0-9])1440p?(?=$|[^a-z0-9])/i.test(text)) return 1440;
+        if (/(?:^|[^a-z0-9])1080p?(?=$|[^a-z0-9])/i.test(text)) return 1080;
+        if (/(?:^|[^a-z0-9])720p?(?=$|[^a-z0-9])/i.test(text)) return 720;
+        if (/(?:^|[^a-z0-9])480p?(?=$|[^a-z0-9])/i.test(text)) return 480;
+        if (/(?:^|[^a-z0-9])360p?(?=$|[^a-z0-9])/i.test(text)) return 360;
         return 0;
+    },
+
+    _isLowRamIOS(nav) {
+        const n = nav || (typeof navigator !== 'undefined' ? navigator : {});
+        const ua = n.userAgent || '';
+        const ios = /iPad|iPhone|iPod/.test(ua) || (n.platform === 'MacIntel' && Number(n.maxTouchPoints || 0) > 1);
+        if (!ios) return false;
+        const mem = Number(n.deviceMemory || 0);
+        return !(mem >= 6);
+    },
+
+    isStreamHiddenForDevice(s, nav) {
+        if (!this._isLowRamIOS(nav)) return false;
+        const raw = ((s && s.name) || '') + ' ' + ((s && s.title) || '') + ' ' + ((s && s.description) || '') + ' ' + ((s && (s.filename || s.behaviorHints?.filename)) || '');
+        return this._streamResolution(s) >= 4320 || /(?:^|[^a-z0-9])(4320p?|7680x4320|8k)(?=$|[^a-z0-9])/i.test(raw);
     },
 
     _streamSizeBytes(s) {
@@ -464,7 +480,7 @@ Object.assign(App, {
             await Promise.allSettled(sids.map(sid => runLimited(async () => {
                 try {
                     const found = await Addons.getStreams(addon, type, sid, 25000);
-                    for (const s of found || []) collected.push(s);
+                    for (const s of found || []) if (!this.isStreamHiddenForDevice(s)) collected.push(s);
                 } catch (e) {
                     failures++;
                     if (!firstError) firstError = e;
@@ -541,6 +557,7 @@ Object.assign(App, {
         const _seenGlobal = new Set();
         const groups = rawGroups.map(g => Object.assign({}, g, {
             streams: (g.streams || []).filter(s => {
+                if (this.isStreamHiddenForDevice(s)) return false;
                 const key = this._streamKey(s);
                 if (key && _seenGlobal.has(key)) return false;
                 if (key) _seenGlobal.add(key);
@@ -627,6 +644,13 @@ Object.assign(App, {
         if (st.query && Storage.getSettings().streamsSearchBar) this.filterStreamCards(st.query);
     },
 
+    syncStreamsLayout() {
+        const box = document.getElementById('screen-streams');
+        if (!box || !box.classList?.contains?.('active-screen')) return;
+        try { box._mhSourceResize?.(); } catch (_) {}
+        try { void box.offsetWidth; } catch (_) {}
+    },
+
     filterStreamCards(query) {
         this.streamsState.query = query;
         const needle = query.trim().toLowerCase();
@@ -669,8 +693,10 @@ Object.assign(App, {
         const playable = !!s.url;
         const nameParts = (s.name || addon.name).split('\n');
         const addonName = nameParts[0] || addon.name;
-        const quality = (nameParts[1] || '').trim();
-        const qClass = /4k|2160/i.test(quality) ? 'q-gold' : /1080/.test(quality) ? 'q-blue' : /720/.test(quality) ? 'q-grey' : 'q-plain';
+        const res = this._streamResolution(s);
+        const rawQuality = (nameParts[1] || '').trim();
+        const quality = res === 4320 && (!rawQuality || /\b(2160p?|4k|uhd)\b/i.test(rawQuality)) ? '4320p' : rawQuality;
+        const qClass = res >= 2160 || /8k|4320|4k|2160/i.test(quality) ? 'q-gold' : /1080/.test(quality) ? 'q-blue' : /720/.test(quality) ? 'q-grey' : 'q-plain';
         const d = this.parseStreamDesc(s);
         const hints = s.behaviorHints || {};
         /* Browser audio intel: Chromium can't decode AC3/EAC3/
@@ -678,6 +704,7 @@ Object.assign(App, {
            in-browser. AAC/Opus releases (SubsPlease, Erai-raws,
            WEB-DL) always have sound. Badges, not gates. */
         const fullText = ((s.name || '') + ' ' + (s.title || '') + ' ' + (s.description || '')).toLowerCase();
+        const isBetaTier = res >= 1440;
         const badAudio = /\b(eac3|e-ac-3|ac3|ac-3|dts|truehd|atmos|5\.1|7\.1)\b/i.test(fullText);
         const goodAudio = /\b(aac|opus|subsplease|erai-raws|horriblesubs)\b/i.test(fullText);
         /* Unsupported = the addon itself flags it not web-ready,
@@ -705,6 +732,7 @@ Object.assign(App, {
                     ${d.file ? `<div class="sc-file">${this._escEp(d.file)}</div>` : ''}
                     ${d.info.length ? `<div class="sc-info">${d.info.map(x => this._escEp(x)).join(' · ')}</div>` : ''}
                     <div class="stream-badges">
+                        ${isBetaTier ? '<span class="stream-badge" style="color:#ffd34d; border-color:#ffd34d44">Beta</span>' : ''}
                         ${hints.notWebReady ? '<span class="stream-badge warn">Video may not work in this browser</span>' : ''}
                         ${badAudio ? '<span class="stream-badge warn">Surround audio (EAC3/5.1) — silent in browser, use MPV/VLC</span>' : ''}
                         ${goodAudio && !badAudio ? '<span class="stream-badge" style="color:#4ade80; border-color:#4ade8044">✓ Browser audio ready (AAC)</span>' : ''}
