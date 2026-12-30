@@ -164,3 +164,52 @@ body.glass-off #authGateScreen .auth-card {
 /* Do not cover entry forms with the automatic install banner. It returns
    when the main app is visible, without changing its dismissal preference. */
 body:has(:is(#authGateScreen,#profilePickerScreen,#addProfileScreen):not(.hidden)) #gaInstallTip {display:none!important}
+
+/* Stage 2.4 preview: cinematic glass, approved input spacing, no auth logic changes. */
+#authGateScreen{--auth-bg:#08090d;--auth-surface:#191922;--auth-primary:#e3d8f6;--auth-on-primary:#251c33;--auth-text:#f4f0f7;--auth-muted:#bcb7c6;--auth-outline:#ffffff20;background:radial-gradient(ellipse at 18% 0%,#342940 0,transparent 45%),#08090d;padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));}
+#authGateScreen .auth-layout{max-width:1080px;display:flex;align-items:stretch;justify-content:center;gap:16px}
+#authGateScreen .auth-card{box-sizing:border-box;max-width:420px;padding:24px;gap:16px;border-radius:28px;background:var(--auth-surface);border:1px solid var(--auth-outline);box-shadow:none}
+body:not(.glass-off) #authGateScreen .auth-card{background:#191922ed;border-color:#ffffff18;box-shadow:none;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+#authGateScreen .brand-logo{align-self:flex-start;margin-bottom:4px}
+#authGateScreen .brand-mark{width:38px;height:38px}
+#authGateScreen .brand-nime{font-size:26px}
+#authGateScreen .auth-heading{gap:8px}
+#authGateScreen .auth-eyebrow{font-size:11px;line-height:1.4;letter-spacing:.08em;font-weight:600}
+#authGateScreen h1{font-size:clamp(28px,4vw,36px);line-height:1.15;font-weight:650;letter-spacing:-.035em}
+#authGateScreen .auth-heading>p:last-child{font-size:15px;line-height:1.45}
+#authGateScreen .auth-form{gap:12px}
+#authGateScreen .auth-field{position:relative;display:grid;gap:6px;font-size:13px;line-height:1.35;font-weight:500}
+#authGateScreen .auth-field>span:first-child,#authGateScreen .auth-field>label:first-child{position:absolute;width:1px;height:1px;padding:0;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
+#authGateScreen input{box-sizing:border-box;min-height:50px;width:100%;border:1px solid #ffffff20;border-radius:999px;background:#24242e;padding:12px 16px;font-size:16px;color:var(--auth-text)}
+#authGateScreen input::placeholder{color:#b4afbf}
+#authGateScreen input:focus{border-color:var(--auth-primary);outline:2px solid var(--auth-primary);outline-offset:2px;box-shadow:none}
+#authGateScreen .auth-password-input input{padding-inline-end:72px}
+#authGateScreen .auth-reveal{top:3px;bottom:3px;min-width:58px;border-radius:999px;color:var(--auth-primary);font-size:13px}
+#authGateScreen .auth-text{min-height:44px;border-radius:999px;padding:8px;font-size:13px;font-weight:500}
+#authGateScreen .auth-forgot{margin:0;min-height:44px;align-self:flex-end;padding-block:8px}
+#authGateScreen .auth-primary,#authGateScreen .auth-guest{min-height:50px;border-radius:999px;font-size:16px;font-weight:600}
+#authGateScreen .auth-primary{background:var(--auth-primary);color:var(--auth-on-primary)}
+#authGateScreen .auth-guest{background:transparent;color:var(--auth-text);border:1px solid #ffffff20}
+#authGateScreen .auth-switch{margin:0;gap:4px;font-size:14px}
+#authGateScreen .auth-divider{margin:0 0 16px}
+#authGateScreen .auth-guest-note{margin-top:12px;font-size:12px;line-height:1.45;color:var(--auth-muted)}
+#authGateScreen .auth-message{border-radius:18px}
+#authGateScreen .auth-intro{display:none}
+@media(min-width:800px) and (min-height:500px){
+ #authGateScreen .auth-layout{gap:24px}
+ #authGateScreen .auth-intro{display:flex;position:relative;flex:1;min-width:0;flex-direction:column;justify-content:flex-end;isolation:isolate;overflow:hidden;padding:32px;border-radius:28px;border:1px solid #ffffff18;background:#171825;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+ #authGateScreen .auth-art{position:absolute;inset:0;z-index:-1;min-height:0;display:block;background:linear-gradient(180deg,transparent 25%,#11121be0 100%),url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20600%20800%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22s%22%20x2%3D%220%22%20y2%3D%221%22%3E%3Cstop%20stop-color%3D%22%23171a35%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23916a98%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%22600%22%20height%3D%22800%22%20fill%3D%22url(%23s)%22%2F%3E%3Ccircle%20cx%3D%22420%22%20cy%3D%22200%22%20r%3D%2270%22%20fill%3D%22%23e8d5ee%22%2F%3E%3Cpath%20d%3D%22M0%20470L160%20230%20300%20430%20465%20250%20600%20440V800H0Z%22%20fill%3D%22%233d395b%22%2F%3E%3Cpath%20d%3D%22M0%20550L205%20370%20370%20530%20540%20410%20600%20465V800H0Z%22%20fill%3D%22%232c2e46%22%2F%3E%3Cpath%20d%3D%22M0%20650L180%20525%20350%20650%20600%20520V800H0Z%22%20fill%3D%22%231b2536%22%2F%3E%3C%2Fsvg%3E') center/cover no-repeat}
+ #authGateScreen .auth-art span,#authGateScreen .auth-art-play{display:none}
+ #authGateScreen .auth-intro-copy{display:grid;gap:12px;z-index:1}
+ #authGateScreen .auth-intro h2{font-size:clamp(32px,4vw,54px);line-height:1.08;letter-spacing:-.04em;font-weight:650}
+ #authGateScreen .auth-intro-copy>p:last-child{font-size:15px;line-height:1.5;max-width:30ch}
+ #authGateScreen .auth-card{max-width:440px;padding:32px;justify-content:center}
+}
+@media(max-width:359px){#authGateScreen .auth-card{padding:18px;gap:12px}#authGateScreen .auth-layout{gap:0}}
+@media(max-height:600px){#authGateScreen .auth-layout{margin-block:0}}
+#authGateScreen .auth-field:has(#authEmail)::before,#authGateScreen .auth-field:has(#authPassword)::before{content:'';position:absolute;z-index:1;left:16px;top:16px;width:18px;height:18px;background:#aaa6b6;pointer-events:none;mask-position:center;mask-size:contain;mask-repeat:no-repeat;-webkit-mask-position:center;-webkit-mask-size:contain;-webkit-mask-repeat:no-repeat}
+#authGateScreen .auth-field:has(#authEmail)::before{mask-image:url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Crect%20x%3D%223%22%20y%3D%225%22%20width%3D%2218%22%20height%3D%2214%22%20rx%3D%222%22%2F%3E%3Cpath%20d%3D%22m3%207%209%206%209-6%22%2F%3E%3C%2Fsvg%3E');-webkit-mask-image:url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Crect%20x%3D%223%22%20y%3D%225%22%20width%3D%2218%22%20height%3D%2214%22%20rx%3D%222%22%2F%3E%3Cpath%20d%3D%22m3%207%209%206%209-6%22%2F%3E%3C%2Fsvg%3E')}
+#authGateScreen .auth-field:has(#authPassword)::before{mask-image:url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%3E%3Crect%20x%3D%225%22%20y%3D%2210%22%20width%3D%2214%22%20height%3D%2211%22%20rx%3D%222%22%2F%3E%3Cpath%20d%3D%22M8%2010V7a4%204%200%200%201%208%200v3m-4%205v2%22%2F%3E%3C%2Fsvg%3E');-webkit-mask-image:url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.8%22%3E%3Crect%20x%3D%225%22%20y%3D%2210%22%20width%3D%2214%22%20height%3D%2211%22%20rx%3D%222%22%2F%3E%3Cpath%20d%3D%22M8%2010V7a4%204%200%200%201%208%200v3m-4%205v2%22%2F%3E%3C%2Fsvg%3E')}
+#authGateScreen #authEmail,#authGateScreen #authPassword{padding-inline-start:44px}
+#authGateScreen .auth-reveal{inset-inline-end:4px}
+#authGateScreen .auth-layout,#authGateScreen .auth-form,#authGateScreen .auth-field{min-width:0}

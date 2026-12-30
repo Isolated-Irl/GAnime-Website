@@ -1212,7 +1212,10 @@ Object.assign(App, {
         const status = t.status ? String(t.status).replace(/_/g, ' ') : '';
         const unreleased = ['NOT_YET_RELEASED', 'CANCELLED'].includes(String(t.status || '').toUpperCase().replace(/ /g, '_'));
         const meta = [Number(t.score) > 0 ? '★ ' + t.score : '', t.year && t.year !== '—' ? t.year : '', t.type, status].filter(Boolean);
-        box.querySelectorAll('.mh-hero-slide').forEach((el, i) => el.classList.toggle('active', i === idx));
+        box.querySelectorAll('.mh-hero-slide').forEach((el, i) => {
+            el.classList.toggle('active', i === idx);
+            el.setAttribute('aria-hidden', String(i !== idx));
+        });
         box.querySelectorAll('.hero-dot').forEach((el, i) => {
             el.classList.toggle('active', i === idx);
             el.setAttribute('aria-pressed', i === idx ? 'true' : 'false');

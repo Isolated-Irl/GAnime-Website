@@ -21,6 +21,7 @@ Object.assign(App, {
     },
 
     navigate(screenId) {
+        this.closePopover?.(false, true);
         this.tbClose();
         if(typeof GAnimePlus!=='undefined')GAnimePlus.closeRandomPicker(false);
         const prev = this.currentScreen;

@@ -469,7 +469,7 @@ Object.assign(App, {
     },
     closeSearchSort(restoreFocus=false){
         if(this._activePopover?.id==='mhSearchSortMenu'){this.closePopover(restoreFocus);return;}
-        const menu=document.getElementById('mhSearchSortMenu'),trigger=document.getElementById('mhSearchSortButton');
+        const menu=document.getElementById('mhSearchSortFallback'),trigger=document.getElementById('mhSearchSortButton');
         if(menu)menu.hidden=true;
         trigger?.setAttribute('aria-expanded','false');
         if(this._searchSortOutside){document.removeEventListener('click',this._searchSortOutside);this._searchSortOutside=null;}
@@ -490,7 +490,7 @@ Object.assign(App, {
             });
             return;
         }
-        const menu=document.getElementById('mhSearchSortMenu');
+        const menu=document.getElementById('mhSearchSortFallback');
         if(!menu)return;
         if(!menu.hidden){this.closeSearchSort(true);return;}
         menu.hidden=false;trigger.setAttribute('aria-expanded','true');
@@ -515,7 +515,7 @@ Object.assign(App, {
             <div class="results-tools">
                 <div class="mh-search-sort">
                     <button type="button" id="mhSearchSortButton" class="mh-sort-trigger" aria-expanded="false" aria-controls="mhSearchSortMenu" onclick="App.toggleSearchSort(event)"><span>${this.esc(label)}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
-                    <div id="mhSearchSortMenu" role="group" aria-label="Sort results" hidden>${options.map(([key,name])=>`<button type="button" role="radio" aria-checked="${key===selected}" onclick="App.setSort('${key}')"><span>${this.esc(name)}</span>${key===selected?'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"/></svg>':''}</button>`).join('')}</div>
+                    <div id="mhSearchSortFallback" role="group" aria-label="Sort results" hidden>${options.map(([key,name])=>`<button type="button" role="radio" aria-checked="${key===selected}" onclick="App.setSort('${key}')"><span>${this.esc(name)}</span>${key===selected?'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"/></svg>':''}</button>`).join('')}</div>
                 </div>
                 <button class="view-toggle ${s.view==='grid'?'on':''}" onclick="App.setView('grid')" aria-label="Grid view" aria-pressed="${s.view==='grid'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg></button>
                 <button class="view-toggle ${s.view==='list'?'on':''}" onclick="App.setView('list')" aria-label="List view" aria-pressed="${s.view==='list'}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 6h2m4 0h8M5 12h2m4 0h8M5 18h2m4 0h8"/></svg></button>

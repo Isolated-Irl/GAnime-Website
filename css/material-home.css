@@ -562,11 +562,11 @@ body.landscape-catalog[data-mh-grid="dense"] #screen-search{--mh-search-cols:3}
 #screen-search .mh-sort-trigger svg{width:16px;height:16px;flex:none}
 #screen-search .mh-sort-trigger[aria-expanded="true"]{border-color:var(--accent)}
 #screen-search .mh-sort-trigger[aria-expanded="true"] svg{transform:rotate(180deg)}
-#screen-search #mhSearchSortMenu[hidden]{display:none!important}
-#screen-search #mhSearchSortMenu{position:absolute;top:calc(100% + 8px);left:0;min-width:190px;width:max-content;max-width:calc(100vw - 36px);max-height:50dvh;overflow:auto;overscroll-behavior:contain;padding:7px;border-radius:18px;border:1px solid var(--border-subtle);background:var(--bg-elevated);color:var(--text-primary);z-index:10}
-#screen-search #mhSearchSortMenu button{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;padding:10px 12px;min-height:43px;border:0;border-radius:12px;background:transparent;color:inherit;font:inherit;font-size:13px;cursor:pointer}
-#screen-search #mhSearchSortMenu button[aria-checked="true"]{color:var(--accent-text);background:#ffffff12}
-#screen-search #mhSearchSortMenu button svg{width:18px;height:18px;flex:none}
+#screen-search #mhSearchSortFallback[hidden]{display:none!important}
+#screen-search #mhSearchSortFallback{position:absolute;top:calc(100% + 8px);left:0;min-width:190px;width:max-content;max-width:calc(100vw - 36px);max-height:50dvh;overflow:auto;overscroll-behavior:contain;padding:7px;border-radius:18px;border:1px solid var(--border-subtle);background:var(--bg-elevated);color:var(--text-primary);z-index:10}
+#screen-search #mhSearchSortFallback button{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;padding:10px 12px;min-height:43px;border:0;border-radius:12px;background:transparent;color:inherit;font:inherit;font-size:13px;cursor:pointer}
+#screen-search #mhSearchSortFallback button[aria-checked="true"]{color:var(--accent-text);background:#ffffff12}
+#screen-search #mhSearchSortFallback button svg{width:18px;height:18px;flex:none}
 #screen-search .cal2-rows{gap:10px}
 #screen-search .result-row{border:1px solid #ffffff18;background:#ffffff07;border-radius:16px;padding:10px;gap:12px;align-items:center}
 #screen-search .result-thumb{width:54px;height:78px;min-width:54px;flex:none;border-radius:9px;overflow:hidden}
@@ -574,12 +574,12 @@ body.landscape-catalog[data-mh-grid="dense"] #screen-search{--mh-search-cols:3}
 #screen-search .cal2-sub{font-size:12px;color:var(--text-secondary);line-height:1.5;margin-top:5px}
 @supports ((backdrop-filter:blur(12px)) or (-webkit-backdrop-filter:blur(12px))){
  body:not(.glass-off) #screen-search .mh-sort-trigger{background:linear-gradient(145deg,rgba(255,255,255,.05),transparent 60%),rgba(35,31,46,.84)}
- body:not(.glass-off) #screen-search #mhSearchSortMenu{background:rgba(35,31,46,.86);backdrop-filter:blur(12px) saturate(120%);-webkit-backdrop-filter:blur(12px) saturate(120%)}
- body.glass-dark #screen-search :is(.mh-sort-trigger,#mhSearchSortMenu){background:rgba(14,14,18,.91)}
- body.glass-vivid #screen-search :is(.mh-sort-trigger,#mhSearchSortMenu){background:rgba(35,31,46,.64)}
+ body:not(.glass-off) #screen-search #mhSearchSortFallback{background:rgba(35,31,46,.86);backdrop-filter:blur(12px) saturate(120%);-webkit-backdrop-filter:blur(12px) saturate(120%)}
+ body.glass-dark #screen-search :is(.mh-sort-trigger,#mhSearchSortFallback){background:rgba(14,14,18,.91)}
+ body.glass-vivid #screen-search :is(.mh-sort-trigger,#mhSearchSortFallback){background:rgba(35,31,46,.64)}
 }
-@media(hover:hover){#screen-search #mhSearchSortMenu button:hover{background:#ffffff14}}
-@media(max-width:767px){#screen-search .results-tools{flex-wrap:nowrap}#screen-search #mhSearchSortMenu{left:0;right:auto}}
+@media(hover:hover){#screen-search #mhSearchSortFallback button:hover{background:#ffffff14}}
+@media(max-width:767px){#screen-search .results-tools{flex-wrap:nowrap}#screen-search #mhSearchSortFallback{left:0;right:auto}}
 
 /* Library — shared Material shell, independent collection controls. */
 #screen-library,#screen-library *{box-shadow:none!important;text-shadow:none!important}
@@ -1305,7 +1305,7 @@ body:has(#screen-streams.active-screen) :is(#topBar,#floatingNav){display:none!i
 #screen-search .mh-sort-trigger,#screen-search .view-toggle,#screen-search .fopt{min-height:var(--mh-touch)}
 #screen-search .view-toggle{width:var(--mh-touch)}
 #screen-search .results-toolbar .section-label{font-size:13px}
-#screen-search #mhSearchSortMenu button{min-height:var(--mh-touch)}
+#screen-search #mhSearchSortFallback button{min-height:var(--mh-touch)}
 #screen-search .search-wrap:focus-within,#screen-library .mh-lib-search:focus-within,#screen-details .mh-ep-search:focus-within,#screen-profile .mh-settings-search:focus-within{outline:2px solid var(--accent);outline-offset:2px}
 #screen-details .mh-d-overview{gap:16px}
 #screen-details .mh-d-title-row{order:0}
@@ -1558,3 +1558,38 @@ body:has(#screen-streams.active-screen) :is(#topBar,#floatingNav){display:none!i
  #appViewport.nav-top-pad:has(#screen-details.active-screen){padding-bottom:40px}
 }
 
+/* Stage 2.1 preview: scoped tokens preserve Settings b8 and player styling. */
+:is(#screen-home,#screen-seeall,#screen-search,#screen-calendar,#screen-details,#screen-library,#screen-streams),.ui-popover:not(.stage2-settings-popover) {
+ --r-pill:999px; --r-control:999px; --r-panel:24px;
+ --h-chip:36px; --h-control:44px;
+ --ui-bg:var(--bg-surface); --ui-surface:color-mix(in srgb,var(--bg-surface) 88%,white);
+ --ui-surface-2:color-mix(in srgb,var(--bg-surface) 83%,white);
+ --ui-border:1px solid rgba(255,255,255,.12);
+ --ui-space-1:4px; --ui-space-2:8px; --ui-space-3:16px; --ui-space-4:24px; --ui-space-5:32px; --ui-space-6:48px;
+ --ui-title:clamp(26px,3.8vw,36px); --ui-heading:clamp(19px,2.4vw,24px); --ui-body:14px; --ui-caption:12px;
+}
+:is(#screen-home,#screen-seeall,#screen-search,#screen-calendar,#screen-details,#screen-library,#screen-streams) :is(.btn-play,.btn-ghost,.btn-secondary,.mh-sort-trigger,.mh-lib-pill,.mh-ep-select-btn,.fctrl-btn){border-radius:var(--r-pill)}
+:is(#screen-home,#screen-seeall,#screen-search,#screen-calendar,#screen-details,#screen-library,#screen-streams) :is(.mh-d-icon,.mh-lib-icon,.mh-source-icon,.mh-cal-action,.view-toggle,.mh-d-more-btn){border-radius:50%}
+#screen-details .mh-d-tools .mh-d-more-btn{width:44px;height:44px;flex-basis:44px;border-radius:50%}
+#screen-search .fctrl .fctrl-btn{height:auto;min-height:44px;border-radius:var(--r-pill)}
+#screen-search .search-wrap:focus-within{outline:2px solid var(--accent);outline-offset:2px;border-radius:var(--r-pill)}
+#screen-search .search-input:focus{outline:none;box-shadow:none}
+#screen-details .mh-ep-select-btn,#screen-library .mh-lib-pill{min-height:44px}
+#screen-details .mh-d-primary-actions .btn-ghost,#screen-details .mh-d-tools .mh-d-sec-btn,#screen-details .ga-al-link{height:auto;min-height:44px;white-space:normal;line-height:1.3}
+#screen-details .mh-ep-art-action{width:36px;height:36px}
+#screen-details .mh-ep-art-action::after{content:'';position:absolute;inset:-4px;border-radius:50%}
+#screen-streams .stream-card.compact-row .mh-source-more .mh-source-icon{width:44px;height:44px}
+#screen-streams #streamList .stream-card.compact-row .sc-play-btn{min-height:44px;border-radius:var(--r-pill)}
+#screen-calendar .mh-cal-nav .mh-cal-action{min-width:44px;width:44px;min-height:44px}
+#screen-details .mh-ep-retry-pill .mh-d-text-action{min-height:44px}
+.ui-popover{box-sizing:border-box;max-width:calc(100vw - 24px);width:max-content;overflow:hidden}
+.ui-popover:not(.stage2-settings-popover){border-radius:var(--r-panel);background:var(--ui-surface);box-shadow:none;padding:6px}
+body:not(.glass-off) .ui-popover:not(.stage2-settings-popover){background:color-mix(in srgb,var(--ui-surface) 94%,transparent)}
+body.glass-off .ui-popover{backdrop-filter:none;-webkit-backdrop-filter:none}
+.ui-popover-body{box-sizing:border-box;min-width:0;overflow:auto;overscroll-behavior:contain;padding:2px;gap:2px}
+.ui-popover:not(.stage2-settings-popover) .ui-popover-item{min-height:44px;border-radius:var(--r-pill);white-space:normal}
+.ui-popover-label{white-space:normal;overflow-wrap:anywhere;text-overflow:clip;overflow:visible;line-height:1.35}
+.ui-popover-item:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;background:var(--accent-surface)}
+.ui-popover-item:disabled{opacity:.5;cursor:default}
+.ui-popover.is-closing{pointer-events:none}
+@media(prefers-reduced-motion:reduce){.ui-popover,.ui-popover.is-closing{transition:none;transform:none}}
