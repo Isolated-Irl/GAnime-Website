@@ -1369,8 +1369,3 @@ body:has(#screen-streams.active-screen) :is(#topBar,#floatingNav){display:none!i
  :is(#screen-home,#screen-seeall,#screen-search,#screen-calendar,#screen-details,#screen-library,#screen-profile,#screen-streams) *{scroll-behavior:auto!important}
 }
 
-/* Audit 03 Item 06: skip offscreen paint/layout on plain list rows (no dropdown menus). */
-#screen-calendar .cal2-row{content-visibility:auto;contain-intrinsic-size:0 78px}
-#screen-search .result-row{content-visibility:auto;contain-intrinsic-size:0 92px}
-#screen-details .mh-ep-card{content-visibility:auto;contain-intrinsic-size:0 110px}
-#screen-library .mh-lib-list-card{content-visibility:auto;contain-intrinsic-size:0 100px}

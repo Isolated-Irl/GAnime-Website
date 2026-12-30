@@ -296,12 +296,13 @@ const GAnimePlus = {
         const state=this._randomPopover;
         if(!state)return;
         this._randomPopover=null;
+        if(state.raf)cancelAnimationFrame(state.raf);
         state.wrap.remove();
         document.removeEventListener('keydown',state.keys,true);
-        window.removeEventListener('resize',state.position);
-        window.removeEventListener('scroll',state.position,true);
-        window.visualViewport?.removeEventListener('resize',state.position);
-        window.visualViewport?.removeEventListener('scroll',state.position);
+        window.removeEventListener('resize',state.schedule);
+        window.removeEventListener('scroll',state.schedule,true);
+        window.visualViewport?.removeEventListener('resize',state.schedule);
+        window.visualViewport?.removeEventListener('scroll',state.schedule);
         state.anchor?.setAttribute('aria-expanded','false');
         if(restoreFocus&&state.anchor?.isConnected)state.anchor.focus({preventScroll:true});
     },
@@ -335,7 +336,8 @@ const GAnimePlus = {
             if(e.shiftKey&&(document.activeElement===first||!panel.contains(document.activeElement))){e.preventDefault();last?.focus();}
             else if(!e.shiftKey&&(document.activeElement===last||!panel.contains(document.activeElement))){e.preventDefault();first?.focus();}
         };
-        this._randomPopover={wrap,anchor,position,keys};
+        const state={wrap,anchor,position,keys,raf:0,schedule:()=>{if(state.raf)return;state.raf=requestAnimationFrame(()=>{state.raf=0;if(this._randomPopover!==state)return;position();});}};
+        this._randomPopover=state;
         const draw=(item,focusSpin=false)=>{
             picked=item;
             const image=App._safeImgUrl(item.cover||item.posterXL||item.poster);
@@ -357,10 +359,10 @@ const GAnimePlus = {
         };
         wrap.addEventListener('click',e=>{if(e.target===wrap)this.closeRandomPicker();});
         document.addEventListener('keydown',keys,true);
-        window.addEventListener('resize',position);
-        window.addEventListener('scroll',position,true);
-        window.visualViewport?.addEventListener('resize',position);
-        window.visualViewport?.addEventListener('scroll',position);
+        window.addEventListener('resize',state.schedule,{passive:true});
+        window.addEventListener('scroll',state.schedule,{capture:true,passive:true});
+        window.visualViewport?.addEventListener('resize',state.schedule,{passive:true});
+        window.visualViewport?.addEventListener('scroll',state.schedule,{passive:true});
         anchor?.setAttribute('aria-expanded','true');
         draw(choose());
     },

@@ -1272,7 +1272,7 @@ Object.assign(App, {
             const mobile = mode === 'banner' ? banner : poster;
             const desktop = mode === 'poster' ? poster : banner;
             const isActive = i === this.heroIndex;
-            return `<picture class="mh-hero-slide ${isActive ? 'active' : ''}"><source media="(min-width:768px)" srcset="${desktop}"><img src="${mobile}" alt="" decoding="async" loading="${isActive ? 'eager' : 'lazy'}" ${isActive ? 'fetchpriority="high"' : ''} onerror="this.onerror=null;this.closest('picture').hidden=true"></picture>`;
+            return `<picture class="mh-hero-slide ${isActive ? 'active' : ''}" aria-hidden="${isActive ? 'false' : 'true'}"><source media="(min-width:768px)" srcset="${desktop}"><img src="${mobile}" alt="" decoding="async" loading="${isActive ? 'eager' : 'lazy'}" ${isActive ? 'fetchpriority="high"' : ''} onerror="this.onerror=null;this.closest('picture').hidden=true"></picture>`;
         }).join('');
         const dots = heroes.map((h, i) => `<button class="hero-dot ${i === this.heroIndex ? 'active' : ''}" aria-label="Featured anime ${i + 1}" aria-pressed="${i === this.heroIndex ? 'true' : 'false'}" onclick="App.heroGo(${i})"></button>`).join('');
         box.innerHTML = `<div class="hero mh-hero" data-artwork="${mode}"
