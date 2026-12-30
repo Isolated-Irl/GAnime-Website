@@ -674,13 +674,12 @@ Object.assign(App, {
                         return `
                         <div class="cw-card${hidden ? ' cw-card-hidden' : ''}" onclick="App.openStreams('${sid}', ${e.resume ? e.resume.ep : next})"
                             ${cached ? `onmouseenter="App.hoverIn(this,'${sid}')" onmouseleave="App.hoverOut()"` : ''}>
-                            <div class="cw-art" style="${art}"><button type="button" class="cw-play" aria-label="Open sources for ${escFn(name)}" onclick="event.stopPropagation(); App.openStreams('${sid}', ${e.resume ? e.resume.ep : next})">▶</button><button class="cw-dismiss" title="${hidden ? 'Restore to Continue Watching' : 'Hide from Continue Watching'}" aria-label="${hidden ? 'Restore' : 'Hide'} ${escFn(name)}" onclick="event.stopPropagation(); App.${hidden ? 'restoreCw' : 'dismissCw'}('${sid}')">${hidden ? '↩' : '✕'}</button><button class="cw-more" title="More actions" aria-label="More actions for ${escFn(name)}" aria-expanded="${menuOpen}" onclick="event.stopPropagation(); App.toggleCwMenu('${sid}')">⋯</button></div>
+                            <div class="cw-art" style="${art}"><button type="button" class="cw-play" aria-label="Open sources for ${escFn(name)}" onclick="event.stopPropagation(); App.openStreams('${sid}', ${e.resume ? e.resume.ep : next})">▶</button><button class="cw-dismiss" title="${hidden ? 'Restore to Continue Watching' : 'Hide from Continue Watching'}" aria-label="${hidden ? 'Restore' : 'Hide'} ${escFn(name)}" onclick="event.stopPropagation(); App.${hidden ? 'restoreCw' : 'dismissCw'}('${sid}')">${hidden ? '↩' : '✕'}</button><button class="cw-more" title="More actions" aria-label="More actions for ${escFn(name)}" aria-haspopup="menu" aria-expanded="${menuOpen}" onclick="event.stopPropagation(); App.toggleCwMenu('${sid}', event)">⋯</button></div>
                             <div class="cw-info">
                                 <div class="cw-title">${escFn(name)}</div>
                                 <div class="setting-desc">${sub}</div>
                                 <div class="progress-track" role="progressbar" aria-label="Watching progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><div class="progress-fill" style="width:${pct}%"></div></div>
                             </div>
-                            ${menuOpen ? `<div class="cw-menu" onclick="event.stopPropagation()">${e.resume ? `<button class="btn-mini" onclick="App.cwClearResume('${sid}')">Clear resume</button>` : ''}<button class="btn-mini cw-danger" onclick="App.cwRemoveTitle('${sid}')">Remove from Library &amp; reset</button></div>` : ''}
                         </div>`;
                     }).join('')}
                 </div>
@@ -718,7 +717,19 @@ Object.assign(App, {
     },
     toggleCwHidden() { this._cwShowHidden = !this._cwShowHidden; this.renderContinueWatching(); },
     toggleCwCleanup() { this._cwCleanupOpen = !this._cwCleanupOpen; this.renderContinueWatching(); },
-    toggleCwMenu(id) { this._cwMenuId = (this._cwMenuId === id) ? null : id; this.renderContinueWatching(); },
+    toggleCwMenu(id, ev) {
+        const anchor = ev?.currentTarget;
+        if (!anchor || typeof this.openPopover !== 'function') {
+            this._cwMenuId = (this._cwMenuId === id) ? null : id;
+            this.renderContinueWatching();
+            return;
+        }
+        const hasResume = !!(typeof Storage !== 'undefined' && Storage.resumePositions && Storage.resumePositions()[id]);
+        const items = [];
+        if (hasResume) items.push({ label: 'Clear resume', onClick: () => this.cwClearResume(id) });
+        items.push({ label: 'Remove from Library & reset', danger: true, onClick: () => this.cwRemoveTitle(id) });
+        this.openPopover({ anchor, id: 'cwMenu-' + id, ariaLabel: 'Continue watching actions', items, align: 'start' });
+    },
     cwRetryBackfill(singleId) {
         const list = singleId ? [{ id: singleId }] : (this._cwUnresolvedList || []);
         return this._cwBackfillMissing(list, { force: true });

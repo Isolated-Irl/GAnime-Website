@@ -122,8 +122,41 @@ Object.assign(App, {
         this._libState().scroll=window.scrollY||0;this.librarySourceTab=src;this._libMenu=null;this._libSave();this.renderLibrary();window.scrollTo(0,this._libState().scroll||0);
     },
     setLibrarySort(value){if(!this.LIBRARY_SORTS.some(p=>p[0]===value))return;this._libState().sort=value;this._libMenu=null;this._libSave();this.renderLibrary();},
-    toggleLibrarySortMenu(){this._libMenu=this._libMenu==='sort'?null:'sort';this.renderLibrary();},
-    toggleLibraryStatusMenu(){this._libMenu=this._libMenu==='status'?null:'status';this.renderLibrary();},
+    toggleLibrarySortMenu(ev){
+        const anchor=ev?.currentTarget;
+        if(!anchor||typeof this.openPopover!=='function'){this._libMenu=this._libMenu==='sort'?null:'sort';this.renderLibrary();return;}
+        const st=this._libState();
+        this.openPopover({
+            anchor,id:'libSortMenu',ariaLabel:'Sort library',role:'listbox',selected:st.sort,
+            items:this.LIBRARY_SORTS.map(([k,v])=>({value:k,label:v})),
+            onSelect:v=>this.setLibrarySort(v)
+        });
+    },
+    toggleLibraryStatusMenu(ev){
+        const anchor=ev?.currentTarget;
+        if(!anchor||typeof this.openPopover!=='function'){this._libMenu=this._libMenu==='status'?null:'status';this.renderLibrary();return;}
+        const src=this.librarySourceTab,st=this._libState(src),s=Storage.getSettings();
+        const entries=src==='Local'?(this._libLocalRecords().entries||[]):(this._libRemoteRecords(st.lists)||[]);
+        const statuses=this._libStatusesForEntries(entries);
+        const count=key=>key==='ALL'?entries.length:entries.filter(e=>e.status===key).length;
+        const label=(k,name)=>name+(s.libraryStatusCounts!==false?' · '+count(k):'');
+        this.openPopover({
+            anchor,id:'libStatusMenu',ariaLabel:'Filter by status',role:'listbox',selected:st.filter,
+            items:statuses.map(([k,name])=>({value:k,label:label(k,name)})),
+            onSelect:v=>this.setLibraryFilter(v)
+        });
+    },
+    toggleLibraryMore(ev){
+        const anchor=ev?.currentTarget;
+        if(!anchor||typeof this.openPopover!=='function')return;
+        this.openPopover({
+            anchor,id:'libMoreMenu',ariaLabel:'Library options',align:'end',
+            items:[
+                {label:'Taste DNA',onClick:()=>GAnimePlus.openInsightsModal(App.librarySourceTab)},
+                {label:'Refresh library',onClick:()=>this.retryLibrary()}
+            ]
+        });
+    },
     setLibraryFilter(key){if(key!=='OTHER'&&!this._libStatuses.some(p=>p[0]===key))return;this._libState().filter=key;this._libMenu=null;this._libSave();this.renderLibrary();},
     setLocalLibFilter(key){this.setLibraryFilter(this._normalizeLibStatus(key)||key);},
     setLibraryView(v){if(!['grid','list'].includes(v))return;this._libState().view=v;this._libSave();this.renderLibrary();},
@@ -218,10 +251,10 @@ Object.assign(App, {
         const sortLabel=this.LIBRARY_SORTS.find(p=>p[0]===st.sort)?.[1]||'Last Updated';
         const menu=(kind,options,selected,handler)=>this._libMenu===kind?`<div class="mh-lib-menu" role="group">${options.map(([k,v])=>'<button type="button" aria-pressed="'+(k===selected)+'" onclick="App.'+handler+'(\''+k+'\')">'+this.esc(v)+(k===selected?' <span aria-hidden="true">✓</span>':'')+'</button>').join('')}</div>`:'';
         const auth=Storage.getAuthState(),localLabel=auth?.signedIn&&!auth.isGuest?'Cloud':'Local';
-        controls.innerHTML=`<div class="mh-lib-heading"><h1>Library</h1><details class="mh-lib-more"><summary class="mh-lib-icon" aria-label="Library options" title="Library options">⋯</summary><div class="mh-lib-menu"><button type="button" onclick="this.closest('details').open=false;GAnimePlus.openInsightsModal(App.librarySourceTab)">Taste DNA</button><button type="button" onclick="this.closest('details').open=false;App.retryLibrary()">Refresh library</button></div></details></div>
+        controls.innerHTML=`<div class="mh-lib-heading"><h1>Library</h1><button type="button" class="mh-lib-icon" aria-label="Library options" aria-haspopup="menu" aria-expanded="false" title="Library options" onclick="App.toggleLibraryMore(event)">⋯</button></div>
         <div class="mh-lib-sources">${this._libSources.map(k=>'<button type="button" aria-pressed="'+(src===k)+'" class="'+(src===k?'on':'')+'" onclick="App.setLibrarySource(\''+k+'\')">'+(k==='Local'?localLabel:k==='MyAnimeList'?'MAL':k)+'</button>').join('')}</div>
         <div class="mh-lib-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input id="mhLibQuery" type="text" inputmode="search" aria-label="Search library" placeholder="Search your library…" value="${this.esc(st.query)}" oninput="if(!event.isComposing)App.setLibraryQuery(this.value)" oncompositionend="App.setLibraryQuery(this.value)">${st.query?'<button aria-label="Clear library search" onclick="App.setLibraryQuery(\'\')">×</button>':''}</div>
-        <div class="mh-lib-toolbar"><div class="mh-lib-select mh-lib-status"><button class="mh-lib-pill" aria-label="${this.esc(statusLabel(st.filter))}" title="${this.esc(statusLabel(st.filter))}" aria-expanded="${this._libMenu==='status'}" onclick="App.toggleLibraryStatusMenu()">${this.statusIconSVG(statuses.find(p=>p[0]===st.filter)?.[1]||'ALL')}<span>${statusLabel(st.filter)}</span><span>⌄</span></button>${menu('status',statuses.map(([k])=>[k,statusLabel(k)]),st.filter,'setLibraryFilter')}</div><div class="mh-lib-select"><button class="mh-lib-pill" aria-label="Sort: ${this.esc(sortLabel)}" title="${this.esc(sortLabel)}" aria-expanded="${this._libMenu==='sort'}" onclick="App.toggleLibrarySortMenu()">${this.sortIconSVG()}<span>${this.esc(sortLabel)}</span></button>${menu('sort',this.LIBRARY_SORTS,st.sort,'setLibrarySort')}</div><div class="mh-lib-views"><button class="mh-lib-icon ${st.view==='grid'?'on':''}" aria-label="Grid view" aria-pressed="${st.view==='grid'}" onclick="App.setLibraryView('grid')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg></button><button class="mh-lib-icon ${st.view==='list'?'on':''}" aria-label="List view" aria-pressed="${st.view==='list'}" onclick="App.setLibraryView('list')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 6h2m4 0h8M5 12h2m4 0h8M5 18h2m4 0h8"/></svg></button></div></div>
+        <div class="mh-lib-toolbar"><div class="mh-lib-select mh-lib-status"><button type="button" class="mh-lib-pill" aria-label="${this.esc(statusLabel(st.filter))}" title="${this.esc(statusLabel(st.filter))}" aria-haspopup="listbox" aria-expanded="${this._libMenu==='status'}" onclick="App.toggleLibraryStatusMenu(event)">${this.statusIconSVG(statuses.find(p=>p[0]===st.filter)?.[1]||'ALL')}<span>${statusLabel(st.filter)}</span><span>⌄</span></button>${menu('status',statuses.map(([k])=>[k,statusLabel(k)]),st.filter,'setLibraryFilter')}</div><div class="mh-lib-select"><button type="button" class="mh-lib-pill" aria-label="Sort: ${this.esc(sortLabel)}" title="${this.esc(sortLabel)}" aria-haspopup="listbox" aria-expanded="${this._libMenu==='sort'}" onclick="App.toggleLibrarySortMenu(event)">${this.sortIconSVG()}<span>${this.esc(sortLabel)}</span></button>${menu('sort',this.LIBRARY_SORTS,st.sort,'setLibrarySort')}</div><div class="mh-lib-views"><button class="mh-lib-icon ${st.view==='grid'?'on':''}" aria-label="Grid view" aria-pressed="${st.view==='grid'}" onclick="App.setLibraryView('grid')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg></button><button class="mh-lib-icon ${st.view==='list'?'on':''}" aria-label="List view" aria-pressed="${st.view==='list'}" onclick="App.setLibraryView('list')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 6h2m4 0h8M5 12h2m4 0h8M5 18h2m4 0h8"/></svg></button></div></div>
         <div class="mh-lib-status-chips">${statuses.map(([k])=>'<button class="'+(st.filter===k?'on':'')+'" aria-pressed="'+(st.filter===k)+'" onclick="App.setLibraryFilter(\''+k+'\')">'+statusLabel(k)+'</button>').join('')}</div>
         <div class="mh-lib-summary"><span id="mhLibCount"></span>${this._libSyncHTML(src)}</div>`;
         if(!this._libDismissBound){this._libDismissBound=true;document.addEventListener('click',e=>{if(this.currentScreen==='screen-library'&&this._libMenu&&!e.target.closest('.mh-lib-select')){this._libMenu=null;this.renderLibrary();}});document.addEventListener('keydown',e=>{if(e.key==='Escape'&&this.currentScreen==='screen-library'&&this._libMenu){this._libMenu=null;this.renderLibrary();}});}

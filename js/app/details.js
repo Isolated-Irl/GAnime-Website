@@ -410,12 +410,46 @@ Object.assign(App, {
             const thumb=img||fallback;
             return `<article class="mh-ep-card ${r.watched?'is-watched':''} ${r.upcoming?'is-upcoming':''}" data-ep="${n}"><div class="mh-ep-art">${thumb?`<img src="${this.esc(thumb)}" alt="" loading="lazy" decoding="async" onerror="this.remove()">`:''}<div class="mh-ep-placeholder">${r.hidden?icons.hide:icons.details}</div><button class="mh-ep-art-action mh-ep-bookmark ${r.saved?'on':''}" aria-label="${r.saved?'Unsave':'Save'} episode ${n}" aria-pressed="${r.saved}" onclick="App.toggleSavedEp('${id}',${n})">${icons.save}</button>${r.upcoming?'':`<button class="mh-ep-art-action mh-ep-watched ${r.watched?'on':''}" aria-label="${r.watched?'Unmark':'Mark watched'} episode ${n}" aria-pressed="${r.watched}" onclick="App.toggleWatchedEp('${id}',${n})">${r.watched?icons.check:icons.eye}</button>`}${!r.upcoming?`<button class="mh-ep-art-open" aria-label="${this.esc(name)}" onclick="App.playTitle('${id}',${n})"></button>`:''}${next?.n===n&&t.type!=='Movie'?'<span class="mh-ep-next">Up next</span>':r.upcoming?'<span class="mh-ep-next mh-ep-future">Upcoming</span>':''}</div><div class="mh-ep-info"><button class="mh-ep-title" ${r.upcoming?'disabled':`onclick="App.playTitle('${id}',${n})"`}>${name}</button>${title&&title!==name?`<div class="mh-ep-name">${this.esc(title)}</div>`:''}<div class="mh-ep-meta">${this.esc(meta)}</div>${mode==='details'?'<p class="mh-ep-summary">'+this.esc(r.hidden?'Synopsis hidden':e.overview||'No episode synopsis available.')+'</p>':''}</div></article>`;
         };
+        const chev='<svg class="mh-ui-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+        const statusOpts=[['all','All episodes'],['watched','Watched'],['unwatched','Unwatched'],['saved','Saved'],['upcoming','Upcoming']];
+        const sortOpts=[['asc','1 → Last'],['desc','Last → 1'],['unwatched','Unwatched first']];
         const ranges=this.episodeRanges(total);
+        const rangeOpts=[['all','All'],...ranges.map(r=>[r.from,r.label])];
+        const statusLabel=(statusOpts.find(p=>p[0]===(ui.status||'all'))||statusOpts[0])[1];
+        const sortLabel=(sortOpts.find(p=>p[0]===(ui.sort||'asc'))||sortOpts[0])[1];
+        const rangeLabel=(rangeOpts.find(p=>String(p[0])===String(ui.range??'all'))||rangeOpts[0])[1];
         return `<div class="mh-ep-header"><div><h2>${t.type==='Movie'?'Movie':'Episodes'}</h2><p>${total?total+' known · '+rows.filter(r=>r.watched).length+' watched':'Episode count unavailable'}</p></div>${singleMovie?'':`<div class="mh-ep-modes">${[['minimal','Grid'],['list','List'],['details','Detailed']].map(([v,l])=>`<button class="mh-d-icon ${mode===v?'on':''}" aria-label="${l} view" aria-pressed="${mode===v}" onclick="App.setEpDesign('${v}')">${icons[v]}</button>`).join('')}</div>`}</div>
         ${total?`${singleMovie?'':`<div class="mh-ep-search">${icons.search}<input id="mhEpSearch" type="text" inputmode="search" aria-label="Search episodes" placeholder="Search or jump to episode" value="${this.esc(ui.query||'')}" oninput="if(!event.isComposing)App.setEpQuery(this.value)" oncompositionend="App.setEpQuery(this.value)">${ui.query?'<button aria-label="Clear episode search" onclick="App.setEpQuery(\'\')">×</button>':''}</div>
-        <div class="mh-ep-tools"><select aria-label="Episode status" onchange="App.setEpStatus(this.value)">${options([['all','All episodes'],['watched','Watched'],['unwatched','Unwatched'],['saved','Saved'],['upcoming','Upcoming']],ui.status||'all')}</select><select aria-label="Sort episodes" onchange="App.setEpSort(this.value)">${options([['asc','1 → Last'],['desc','Last → 1'],['unwatched','Unwatched first']],ui.sort||'asc')}</select><button class="mh-d-icon ${ui.spoilerSafe?'on':''}" aria-label="Spoiler protection" aria-pressed="${!!ui.spoilerSafe}" title="Spoiler protection" onclick="App.toggleEpSpoilers()">${ui.spoilerSafe?icons.hide:icons.eye}</button></div>
-        ${ranges.length>1?`<div class="mh-ep-range"><label>Episode range <select onchange="App.setEpRange(this.value)">${options([['all','All'],...ranges.map(r=>[r.from,r.label])],ui.range)}</select></label>${ui.query?'<small>Searching all ranges</small>':''}</div>`:''}`}<p class="mh-ep-count">${shown.length} episode${shown.length===1?'':'s'} · ${ui.spoilerSafe?'Spoilers hidden':'Spoilers visible'}</p><div class="mh-ep-cards mh-ep-${mode}">${shown.map(card).join('')}</div>${shown.length?'':'<div class="mh-d-empty">No matching episodes</div>'}`:'<div class="mh-d-empty">'+(ui.epLoadingFor?'Loading episode metadata…':'Episode information is unavailable.')+'</div>'}
-        ${ui.epLoadingFor?'<p class="mh-ep-count" role="status">Fetching episode metadata…</p>':ui.epError?'<p class="mh-ep-count">Episode metadata could not be refreshed. <button class="mh-d-text-action" onclick="App.retryEpisodeMetadata()">Retry</button></p>':''}`;
+        <div class="mh-ep-tools"><button type="button" class="mh-ep-select-btn" aria-label="Episode status" aria-haspopup="listbox" aria-expanded="false" onclick="App.openEpStatusMenu(event)"><span>${this.esc(statusLabel)}</span>${chev}</button><button type="button" class="mh-ep-select-btn" aria-label="Sort episodes" aria-haspopup="listbox" aria-expanded="false" onclick="App.openEpSortMenu(event)"><span>${this.esc(sortLabel)}</span>${chev}</button><button class="mh-d-icon ${ui.spoilerSafe?'on':''}" aria-label="Spoiler protection" aria-pressed="${!!ui.spoilerSafe}" title="Spoiler protection" onclick="App.toggleEpSpoilers()">${ui.spoilerSafe?icons.hide:icons.eye}</button></div>
+        ${ranges.length>1?`<div class="mh-ep-range"><span>Episode range</span><button type="button" class="mh-ep-select-btn mh-ep-range-btn" aria-label="Episode range" aria-haspopup="listbox" aria-expanded="false" onclick="App.openEpRangeMenu(event)"><span>${this.esc(rangeLabel)}</span>${chev}</button>${ui.query?'<small>Searching all ranges</small>':''}</div>`:''}`}<p class="mh-ep-count">${shown.length} episode${shown.length===1?'':'s'} · ${ui.spoilerSafe?'Spoilers hidden':'Spoilers visible'}</p><div class="mh-ep-cards mh-ep-${mode}">${shown.map(card).join('')}</div>${shown.length?'':'<div class="mh-d-empty">No matching episodes</div>'}`:'<div class="mh-d-empty">'+(ui.epLoadingFor?'Loading episode metadata…':'Episode information is unavailable.')+'</div>'}
+        ${ui.epLoadingFor?'<p class="mh-ep-count" role="status">Fetching episode metadata…</p>':ui.epError?'<div class="mh-ep-retry-pill" role="status"><span>Episode metadata could not be refreshed.</span><button type="button" class="mh-d-text-action" onclick="App.retryEpisodeMetadata()">Retry</button></div>':''}`;
+    },
+    openEpStatusMenu(ev){
+        const anchor=ev?.currentTarget;if(!anchor||typeof this.openPopover!=='function')return;
+        this.openPopover({
+            anchor,id:'epStatusMenu',ariaLabel:'Episode status',role:'listbox',selected:this.detailsUi.status||'all',
+            items:[['all','All episodes'],['watched','Watched'],['unwatched','Unwatched'],['saved','Saved'],['upcoming','Upcoming']].map(([value,label])=>({value,label})),
+            onSelect:v=>this.setEpStatus(v)
+        });
+    },
+    openEpSortMenu(ev){
+        const anchor=ev?.currentTarget;if(!anchor||typeof this.openPopover!=='function')return;
+        this.openPopover({
+            anchor,id:'epSortMenu',ariaLabel:'Sort episodes',role:'listbox',selected:this.detailsUi.sort||'asc',
+            items:[['asc','1 → Last'],['desc','Last → 1'],['unwatched','Unwatched first']].map(([value,label])=>({value,label})),
+            onSelect:v=>this.setEpSort(v)
+        });
+    },
+    openEpRangeMenu(ev){
+        const anchor=ev?.currentTarget;if(!anchor||typeof this.openPopover!=='function')return;
+        const t=this.titleById(this.currentTitleId);
+        const total=t?this.episodeTotal(t,this.detailsUi.epData):0;
+        const ranges=this.episodeRanges(total);
+        this.openPopover({
+            anchor,id:'epRangeMenu',ariaLabel:'Episode range',role:'listbox',selected:String(this.detailsUi.range??'all'),
+            items:[{value:'all',label:'All'},...ranges.map(r=>({value:String(r.from),label:r.label}))],
+            onSelect:v=>this.setEpRange(v)
+        });
     },
 
     /* Meta snapshot stored alongside Local/watched entries so
@@ -475,16 +509,33 @@ Object.assign(App, {
         const libStatuses = ['Watching', 'Completed', 'Plan to Watch', 'On Hold', 'Dropped', 'Rewatching'];
         const oldSearch=box.querySelector?.('#mhEpSearch'),searchFocused=oldSearch&&document.activeElement===oldSearch,searchStart=oldSearch?.selectionStart,searchEnd=oldSearch?.selectionEnd;
         const rows=this._epRows(t),progress=this._mhEpisodeProgress(t,rows),id=this._sid(t.id),cover=this._safeImgUrl(t.cover),poster=this._safeImgUrl(t.poster);
+        const bannerSrc=cover||poster;
+        const isAmbientBanner=!cover||(poster&&cover===poster);
+        const bannerHTML=bannerSrc
+            ? `<div class="mh-d-banner${isAmbientBanner?' is-ambient':''}">${isAmbientBanner?`<div class="mh-d-ambient" style="background-image:url('${this.esc(bannerSrc)}')" aria-hidden="true"></div>`:`<div class="mh-d-ambient" style="background-image:url('${this.esc(bannerSrc)}')" aria-hidden="true"></div><img class="mh-d-banner-img" src="${this.esc(bannerSrc)}" alt="" decoding="async" onload="if(this.naturalHeight&&this.naturalWidth/this.naturalHeight<1.25)this.closest('.mh-d-banner')?.classList.add('is-ambient')" onerror="this.closest('.mh-d-banner')?.classList.add('is-ambient');this.remove()">`}<button class="mh-d-icon mh-d-back" aria-label="Go back" onclick="App.goBack()">←</button></div>`
+            : `<div class="mh-d-banner is-empty"><button class="mh-d-icon mh-d-back" aria-label="Go back" onclick="App.goBack()">←</button></div>`;
         box.innerHTML=`
-        <div class="mh-d-banner">${cover?`<img src="${this.esc(cover)}" alt="" decoding="async" onerror="this.remove()">`:poster?`<img src="${this.esc(poster)}" alt="" class="mh-d-fallback-banner" onerror="this.remove()">`:''}<button class="mh-d-icon mh-d-back" aria-label="Go back" onclick="App.goBack()">←</button></div>
+        ${bannerHTML}
         <div class="screen-pad mh-d-pad"><div class="mh-d-layout"><aside class="mh-d-overview"><div class="mh-d-title-row"><div class="mh-d-poster"><span aria-hidden="true">${this.esc(String(t.title||'?').charAt(0))}</span>${poster?`<img src="${this.esc(poster)}" alt="" decoding="async" onerror="this.remove()">`:''}</div><div class="mh-d-title-copy"><h1>${this.esc(t.title)}</h1>${t.titleRomaji&&t.titleRomaji!==t.title?`<p>${this.esc(t.titleRomaji)}</p>`:''}<div class="hero-chips"><span class="hchip">★ ${this.esc(t.score||'—')}</span><span class="hchip">${this.esc(t.type||'')}</span>${t.year?`<span class="hchip">${this.esc(t.year)}</span>`:''}${statusLabel?`<span class="hchip">${this.esc(statusLabel)}</span>`:''}</div></div></div>
         ${t.genres?.length?`<div class="hero-genres">${t.genres.map(g=>`<button class="gpill" data-genre="${this.esc(g)}" onclick="App.searchGenre(this.dataset.genre)">${this.esc(g)}</button>`).join('')}</div>`:''}
         ${t.synopsis?`<div class="mh-d-description"><p class="mh-d-synopsis">${this.esc(t.synopsis)}</p>${String(t.synopsis).length>180?'<button type="button" class="mh-d-text-action mh-d-readmore" aria-expanded="false" onclick="const expanded=this.parentElement.classList.toggle(\'expanded\');this.setAttribute(\'aria-expanded\',String(expanded));this.textContent=expanded?\'Read less\':\'Read more\'">Read more</button>':''}</div>`:''}${t.studio?`<p class="mh-d-studio">Studio · ${this.esc(t.studio)}</p>`:''}
-        <div class="mh-d-primary-actions">${!total?'<button class="btn-play" disabled>Episode information unavailable</button>':nextUpcoming?`<button class="btn-play" disabled>Episode ${nextUpcoming} upcoming</button>`:`<button class="btn-play" onclick="App.playTitle('${id}',${nextEp})">${t.type==='Movie'?'▶ Play Movie':'▶ Episode '+nextEp}</button>`}<div class="lib-wrap"><button class="btn-ghost" onclick="App.toggleLibMenu(event)">${libEntry?.status?'✓ '+this.esc(libEntry.status):'Add to Library'} ▾</button><div class="lib-menu hidden" id="libMenu">${libStatuses.map(s=>`<button class="lib-menu-row ${libEntry?.status===s?'active':''}" onclick="App.setLibraryStatus('${s}')">${s}</button>`).join('')}${libEntry?.status?'<button class="lib-menu-row danger" onclick="App.setLibraryStatus(null)">Remove from Library</button>':''}</div></div></div>
-        <div class="mh-d-tools">${t.trailerId?'<button onclick="App.openTrailer()">Trailer</button>':''}<button onclick="App.openTrackingEditor('\''+id+'\')">Tracking</button><details class="mh-d-more"><summary aria-label="More anime actions">⋯</summary><div class="mh-d-action-menu"><button type="button" onclick="App.collectionPicker(true);this.closest('details').open=false">Collections</button><button onclick="App.markAllWatched();this.closest('details').open=false">${t.type==='Movie'?(allWatchedLocal?'Unmark watched':'Mark watched'):(allWatchedLocal?'Unmark all':'Mark all watched')}</button></div></details></div>
+        <div class="mh-d-primary-actions">${!total?'<button class="btn-play" disabled>Episode information unavailable</button>':nextUpcoming?`<button class="btn-play" disabled>Episode ${nextUpcoming} upcoming</button>`:`<button class="btn-play" onclick="App.playTitle('${id}',${nextEp})">${t.type==='Movie'?'▶ Play Movie':'▶ Episode '+nextEp}</button>`}<div class="lib-wrap"><button type="button" class="btn-ghost" aria-haspopup="listbox" aria-expanded="false" onclick="App.toggleLibMenu(event)">${libEntry?.status?'✓ '+this.esc(libEntry.status):'Add to Library'} ▾</button><div class="lib-menu hidden" id="libMenu">${libStatuses.map(s=>`<button class="lib-menu-row ${libEntry?.status===s?'active':''}" onclick="App.setLibraryStatus('${s}')">${s}</button>`).join('')}${libEntry?.status?'<button class="lib-menu-row danger" onclick="App.setLibraryStatus(null)">Remove from Library</button>':''}</div></div></div>
+        <div class="mh-d-tools">${t.trailerId?'<button type="button" class="mh-d-sec-btn" onclick="App.openTrailer()">Trailer</button>':''}<button type="button" class="mh-d-sec-btn" onclick="App.openTrackingEditor('\''+id+'\')">Tracking</button><button type="button" class="mh-d-icon mh-d-more-btn" aria-label="More anime actions" aria-haspopup="menu" aria-expanded="false" onclick="App.toggleDetailsMore(event, ${!!allWatchedLocal})">⋯</button></div>
         ${progress}</aside><section id="mhEpisodeSection" class="mh-d-episodes">${this.episodesSectionHtml(t)}</section></div></div>`;
         if(searchFocused){const el=box.querySelector('#mhEpSearch');el?.focus({preventScroll:true});try{el?.setSelectionRange(searchStart,searchEnd);}catch(e){}}
         this._mhSyncOverview(box);
+    },
+    toggleDetailsMore(ev, allWatchedLocal){
+        const anchor=ev?.currentTarget;if(!anchor||typeof this.openPopover!=='function')return;
+        const t=this.titleById(this.currentTitleId);if(!t)return;
+        const markLabel=t.type==='Movie'?(allWatchedLocal?'Unmark watched':'Mark watched'):(allWatchedLocal?'Unmark all':'Mark all watched');
+        this.openPopover({
+            anchor,id:'detailsMoreMenu',ariaLabel:'More anime actions',align:'end',
+            items:[
+                {label:'Collections',onClick:()=>this.collectionPicker(true)},
+                {label:markLabel,onClick:()=>this.markAllWatched()}
+            ]
+        });
     },
     _mhSyncOverview(box){
         box._mhOverviewObserver?.disconnect();
@@ -504,6 +555,24 @@ Object.assign(App, {
 
     toggleLibMenu(ev) {
         if (ev) ev.stopPropagation();
+        const anchor = ev?.currentTarget;
+        if (anchor && typeof this.openPopover === 'function') {
+            const t = this.titleById(this.currentTitleId);
+            const libEntry = t ? Storage.getLocalEntry(t.id) : null;
+            const libStatuses = ['Watching', 'Completed', 'Plan to Watch', 'On Hold', 'Dropped', 'Rewatching'];
+            const items = libStatuses.map(s => ({ value: s, label: s }));
+            if (libEntry?.status) {
+                items.push({ divider: true });
+                items.push({ value: '__remove__', label: 'Remove from Library', danger: true });
+            }
+            this.openPopover({
+                anchor, id: 'libMenuPopover', ariaLabel: 'Library status', role: 'listbox', align: 'end',
+                selected: libEntry?.status || null,
+                items,
+                onSelect: v => this.setLibraryStatus(v === '__remove__' ? null : v)
+            });
+            return;
+        }
         const menu = document.getElementById('libMenu');
         if (!menu) return;
         const opening = menu.classList.contains('hidden');

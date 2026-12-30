@@ -468,6 +468,7 @@ Object.assign(App, {
         return [['AUTO',q?'Relevance':'Popularity'],...this.SORTS.filter(([key])=>q||key!=='POPULARITY_DESC')];
     },
     closeSearchSort(restoreFocus=false){
+        if(this._activePopover?.id==='mhSearchSortMenu'){this.closePopover(restoreFocus);return;}
         const menu=document.getElementById('mhSearchSortMenu'),trigger=document.getElementById('mhSearchSortButton');
         if(menu)menu.hidden=true;
         trigger?.setAttribute('aria-expanded','false');
@@ -477,8 +478,20 @@ Object.assign(App, {
     },
     toggleSearchSort(event){
         event?.stopPropagation();
-        const menu=document.getElementById('mhSearchSortMenu'),trigger=document.getElementById('mhSearchSortButton');
-        if(!menu||!trigger)return;
+        const trigger=document.getElementById('mhSearchSortButton');
+        if(!trigger)return;
+        if(typeof this.openPopover==='function'){
+            const s=this.searchState,options=this.searchSortOptions();
+            const selected=(!s.q.trim()&&s.sort==='POPULARITY_DESC')?'AUTO':s.sort||'AUTO';
+            this.openPopover({
+                anchor:trigger,id:'mhSearchSortMenu',ariaLabel:'Sort results',role:'listbox',align:'end',selected,
+                items:options.map(([key,name])=>({value:key,label:name})),
+                onSelect:key=>this.setSort(key)
+            });
+            return;
+        }
+        const menu=document.getElementById('mhSearchSortMenu');
+        if(!menu)return;
         if(!menu.hidden){this.closeSearchSort(true);return;}
         menu.hidden=false;trigger.setAttribute('aria-expanded','true');
         this._searchSortOutside=e=>{if(!menu.parentElement.contains(e.target))this.closeSearchSort();};

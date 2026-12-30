@@ -276,6 +276,171 @@ const App = {
         `);
     },
 
+    /* Universal origin-anchored popover controller (Audit 03 UI consistency).
+       Portaled to document.body so cards/rails with overflow:hidden never clip it. */
+    _activePopover: null,
+    closePopover(restoreFocus = false, immediate = false) {
+        const state = this._activePopover;
+        if (!state) return;
+        this._activePopover = null;
+        if (state.raf) { cancelAnimationFrame(state.raf); state.raf = 0; }
+        if (state.outside) document.removeEventListener('pointerdown', state.outside, true);
+        if (state.keydown) document.removeEventListener('keydown', state.keydown, true);
+        if (state.reposition) {
+            window.removeEventListener('resize', state.reposition);
+            window.removeEventListener('scroll', state.reposition, true);
+        }
+        state.anchor?.setAttribute('aria-expanded', 'false');
+        state.onClose?.();
+        const el = state.el;
+        if (!el) return;
+        const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        const finish = () => {
+            el.remove();
+            if (restoreFocus && state.anchor?.isConnected) {
+                try { state.anchor.focus({ preventScroll: true }); } catch (e) {}
+            }
+        };
+        if (immediate || reduced || !el.isConnected) {
+            finish();
+            return;
+        }
+        el.classList.remove('is-open');
+        el.classList.add('is-closing');
+        let done = false;
+        const end = () => { if (done) return; done = true; finish(); };
+        el.addEventListener('transitionend', end, { once: true });
+        setTimeout(end, 180);
+    },
+
+    openPopover({ anchor, id = '', items = [], selected = null, ariaLabel = 'Menu', role = 'menu', align = 'auto', onSelect = null, onClose = null, className = '', contentHTML = '' } = {}) {
+        if (!anchor || typeof document === 'undefined') return null;
+        if (this._activePopover && this._activePopover.anchor === anchor && (!id || this._activePopover.id === id)) {
+            this.closePopover(true);
+            return null;
+        }
+        this.closePopover(false, true);
+        const el = document.createElement('div');
+        el.className = 'ui-popover' + (className ? ' ' + className : '');
+        if (id) el.id = id;
+        el.setAttribute('role', role);
+        el.setAttribute('aria-label', ariaLabel);
+        const body = document.createElement('div');
+        body.className = 'ui-popover-body';
+        if (contentHTML) {
+            body.innerHTML = contentHTML;
+        } else {
+            items.forEach(item => {
+                if (!item) return;
+                if (item.divider) {
+                    const hr = document.createElement('div');
+                    hr.className = 'ui-popover-sep';
+                    hr.setAttribute('role', 'separator');
+                    body.appendChild(hr);
+                    return;
+                }
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                const isSelected = selected !== null && String(item.value) === String(selected);
+                btn.className = 'ui-popover-item' + (item.danger ? ' is-danger' : '') + (isSelected ? ' is-selected' : '');
+                btn.setAttribute('role', role === 'listbox' ? 'option' : 'menuitem');
+                if (role === 'listbox') btn.setAttribute('aria-selected', String(isSelected));
+                else if (selected !== null) btn.setAttribute('aria-checked', String(isSelected));
+                if (item.disabled) btn.disabled = true;
+                const lbl = document.createElement('span');
+                lbl.className = 'ui-popover-label';
+                lbl.textContent = item.label;
+                btn.appendChild(lbl);
+                if (isSelected) {
+                    const check = document.createElement('span');
+                    check.className = 'ui-popover-check';
+                    check.setAttribute('aria-hidden', 'true');
+                    check.textContent = '✓';
+                    btn.appendChild(check);
+                }
+                btn.addEventListener('click', ev => {
+                    ev.stopPropagation();
+                    const keepOpen = !!item.keepOpen;
+                    if (!keepOpen) this.closePopover(false);
+                    if (typeof item.onClick === 'function') item.onClick(ev);
+                    else if (typeof onSelect === 'function') onSelect(item.value, item);
+                });
+                body.appendChild(btn);
+            });
+        }
+        el.appendChild(body);
+        document.body.appendChild(el);
+        const state = { el, anchor, id, onClose, raf: 0, outside: null, keydown: null, reposition: null };
+        const place = () => {
+            if (this._activePopover !== state || !anchor.isConnected) {
+                if (this._activePopover === state) this.closePopover(false, true);
+                return;
+            }
+            const rect = anchor.getBoundingClientRect();
+            const vw = window.visualViewport?.width || window.innerWidth;
+            const vh = window.visualViewport?.height || window.innerHeight;
+            const pad = 12, gap = 6;
+            const popW = Math.min(Math.max(el.offsetWidth || 190, rect.width, 168), vw - pad * 2);
+            el.style.minWidth = Math.min(Math.max(rect.width, 168), vw - pad * 2) + 'px';
+            let left = align === 'end' ? rect.right - popW : align === 'start' ? rect.left : (rect.left + popW > vw - pad ? rect.right - popW : rect.left);
+            left = Math.max(pad, Math.min(left, vw - popW - pad));
+            const spaceBelow = vh - rect.bottom - gap - pad;
+            const spaceAbove = rect.top - gap - pad;
+            const naturalH = Math.min(body.scrollHeight + 12, 340);
+            const openUp = spaceBelow < Math.min(naturalH, 180) && spaceAbove > spaceBelow;
+            const maxH = Math.max(96, Math.min(340, openUp ? spaceAbove : spaceBelow));
+            body.style.maxHeight = maxH + 'px';
+            const popH = Math.min(el.offsetHeight || naturalH, maxH);
+            const top = openUp ? Math.max(pad, rect.top - gap - popH) : Math.min(vh - pad - popH, rect.bottom + gap);
+            el.style.left = Math.round(left) + 'px';
+            el.style.top = Math.round(top) + 'px';
+            const originX = Math.max(0, Math.min(popW, (rect.left + rect.width / 2) - left));
+            const originY = openUp ? popH : 0;
+            el.style.transformOrigin = `${Math.round(originX)}px ${Math.round(originY)}px`;
+        };
+        place();
+        anchor.setAttribute('aria-expanded', 'true');
+        state.outside = ev => {
+            if (!el.contains(ev.target) && !anchor.contains(ev.target)) this.closePopover(false);
+        };
+        state.keydown = ev => {
+            if (ev.key === 'Escape') {
+                ev.preventDefault(); ev.stopPropagation();
+                this.closePopover(true);
+                return;
+            }
+            if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+                const btns = [...el.querySelectorAll('button:not([disabled])')];
+                if (!btns.length) return;
+                ev.preventDefault();
+                const i = btns.indexOf(document.activeElement);
+                const next = btns[(i + (ev.key === 'ArrowDown' ? 1 : btns.length - 1) + btns.length) % btns.length];
+                next?.focus({ preventScroll: true });
+            }
+        };
+        state.reposition = () => {
+            if (state.raf) return;
+            state.raf = requestAnimationFrame(() => {
+                state.raf = 0;
+                if (this._activePopover === state) place();
+            });
+        };
+        this._activePopover = state;
+        document.addEventListener('pointerdown', state.outside, true);
+        document.addEventListener('keydown', state.keydown, true);
+        window.addEventListener('resize', state.reposition, { passive: true });
+        window.addEventListener('scroll', state.reposition, { capture: true, passive: true });
+        const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        if (reduced) {
+            el.classList.add('is-open');
+        } else {
+            requestAnimationFrame(() => {
+                if (this._activePopover === state) el.classList.add('is-open');
+            });
+        }
+        return state;
+    },
+
     showGate() {
         try { if (typeof Tracker !== 'undefined' && Tracker._scopeClosed) Tracker._scopeClosed(); } catch (e) {}
         this._clearAuthPassword();
