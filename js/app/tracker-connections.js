@@ -110,16 +110,23 @@ Object.assign(App, {
             let savedState = null;
             try { savedState = JSON.parse(window.sessionStorage.getItem('ganime_oauth_anilist') || 'null'); } catch (e) { savedState = null; }
             try { window.sessionStorage.removeItem('ganime_oauth_anilist'); } catch (e) {}
-            if (!savedState || savedState.state !== (params.get('state') || '') ||
+            const returnedState = params.get('state') || '';
+            if (!savedState || !returnedState || savedState.state !== returnedState ||
                 (savedState.exp && savedState.exp < Date.now()) ||
-                (savedState.pid && savedState.pid !== Storage.getActiveProfileId())) return;
+                (savedState.pid && savedState.pid !== Storage.getActiveProfileId())) {
+                this._showOAuthStateError('AniList');
+                return;
+            }
             const user = await AniList.viewer(token);
+            const pid = Storage.getActiveProfileId();
+            const prevAcct = Storage.getTrackerAccount ? Storage.getTrackerAccount('AniList', pid) : { accountId: '', username: '' };
             Storage.saveAnilistConn({
                 clientId: (Config.OAUTH && Config.OAUTH.ANILIST_CLIENT_ID) || '',
                 accessToken: token,
                 expiresAt: Date.now() + 365 * 86400 * 1000,
                 user
-            });
+            }, pid);
+            try { if (typeof Tracker !== 'undefined' && Tracker.onProviderConnected) Tracker.onProviderConnected('AniList', { accountId: user && user.id != null ? String(user.id) : '', username: (user && user.name) || '' }, prevAcct, pid); } catch (e) {}
             this.trackingLists = null; this.trackingListsAt = 0; this.trackingError = ''; this.trackingCache = {};
             this.fetchTrackingLists(true);
             /* Late landing: if the shell already launched (slow
@@ -130,19 +137,47 @@ Object.assign(App, {
         } catch (e) { /* a bad hash token just means: use the paste flow */ }
     },
 
+    _OAUTH_PROD_ORIGIN: 'https://ganime.pages.dev',
+
+    _canUseBrowserOAuth() {
+        if (typeof window === 'undefined' || !window.location) return false;
+        return window.location.origin === this._OAUTH_PROD_ORIGIN;
+    },
+
+    _showOAuthOriginError() {
+        const msg = 'Browser OAuth only completes on https://ganime.pages.dev. Open https://ganime.pages.dev in this browser to connect a tracker.';
+        try {
+            if (typeof this.openModal === 'function') {
+                this.openModal(`<h3 class="modal-title">Open GAnime on ganime.pages.dev</h3><p class="text-secondary">${this.esc(msg)}</p><button class="btn-secondary" onclick="App.closeModal()">Close</button>`);
+                return;
+            }
+        } catch (e) {}
+        try { if (typeof UI !== 'undefined' && UI.toast) UI.toast(msg, 'warn'); } catch (e) {}
+    },
+
+    _showOAuthStateError(providerName) {
+        const msg = 'Login session expired or opened in a different tab — retry in the same tab.';
+        try {
+            if (typeof this.openModal === 'function') {
+                this.openModal(`<h3 class="modal-title">${this.esc(providerName)} login could not be verified</h3><p class="text-secondary">${this.esc(msg)}</p><button class="btn-secondary" onclick="App.closeModal()">Close</button>`);
+                return;
+            }
+        } catch (e) {}
+        try { if (typeof UI !== 'undefined' && UI.toast) UI.toast(msg, 'warn'); } catch (e) {}
+    },
+
     /* Connect AniList, one click: the client ID is baked into
-       Config, so no form ever appears. On http(s) the browser
-       goes to AniList and (if the client's redirect URL points
-       back here) returns already logged in. On file:// the
-       approval tab opens and a small paste box finishes it. */
+       Config, so no form ever appears. On https://ganime.pages.dev
+       the browser redirects to AniList and returns via /app-oauth.
+       On file:// the approval tab opens and a small paste box finishes it. */
     connectAnilistOneClick() {
         const cid = (Config.OAUTH && Config.OAUTH.ANILIST_CLIENT_ID) || (Storage.getAnilistConn() || {}).clientId || '';
         if (!cid) { this.openAnilistConnect(); return; }
         if (window.location.protocol !== 'file:') {
-            /* Phase 5.13: state nonce stops login CSRF — a crafted
-               #access_token link no longer silently connects an
-               attacker's AniList to the active profile. */
-            const state = this._randomOAuthString(32);
+            if (!this._canUseBrowserOAuth()) { this._showOAuthOriginError(); return; }
+            /* Phase 5.13: web_-prefixed state nonce stops login CSRF
+               and tells /app-oauth to bounce back to the web app. */
+            const state = 'web_' + this._randomOAuthString(32);
             try { window.sessionStorage.setItem('ganime_oauth_anilist', JSON.stringify({ state, pid: Storage.getActiveProfileId(), exp: Date.now() + 30 * 60 * 1000 })); } catch (e) {}
             this._stashOAuthReturn();
             window.location.href = AniList.authorizeUrl(cid, state);
@@ -161,14 +196,11 @@ Object.assign(App, {
     },
 
     /* --- Simkl / MAL one-tap (2026-10-27) ---
-       Same idea as AniList one-tap, but with an authorization
-       code: the app redirects to the provider, the provider
-       returns ?provider=&code=&state=, and handleOAuthCallback
-       swaps the code for tokens through the relay. On file://
-       the old flows stay (the registered redirect is pages.dev,
-       so a local file can never receive the return). */
+       Pinned to https://ganime.pages.dev/app-oauth?provider=<provider>
+       so both web and native app share one registered redirect URI.
+       NEVER derive this from window.location.origin. */
     _oauthRedirect(provider) {
-        return 'https://ganime.pages.dev/?provider=' + provider;
+        return this._OAUTH_PROD_ORIGIN + '/app-oauth?provider=' + provider;
     },
 
     _oauthCallbackParams(search) {
@@ -237,11 +269,17 @@ Object.assign(App, {
         const cid = (Config.OAUTH && Config.OAUTH.SIMKL_CLIENT_ID) || (Storage.getSimklConn() || {}).clientId || '';
         if (!cid) { this.openSimklConnect(); return; }
         if (window.location.protocol === 'file:') { this.openSimklConnect(); return; }
-        const state = this._randomOAuthString(32);
+        if (!this._canUseBrowserOAuth()) { this._showOAuthOriginError(); return; }
+        const state = 'web_' + this._randomOAuthString(32);
         const verifier = this._randomOAuthString(128);
         const challenge = await this._pkceS256Challenge(verifier);
         if (!challenge) { this.openSimklConnect(); return; }
-        try { window.sessionStorage.setItem('ganime_oauth_simkl', JSON.stringify({ state, verifier, pid: Storage.getActiveProfileId(), exp: Date.now() + 30 * 60 * 1000 })); } catch (e) { /* private mode: state check skipped */ }
+        try {
+            window.sessionStorage.setItem('ganime_oauth_simkl', JSON.stringify({ state, verifier, pid: Storage.getActiveProfileId(), exp: Date.now() + 30 * 60 * 1000 }));
+        } catch (e) {
+            this._showOAuthStateError('Simkl');
+            return;
+        }
         this._stashOAuthReturn();
         window.location.href = this._simklAuthorizeUrl(cid, this._oauthRedirect('simkl'), state, challenge);
     },
@@ -250,75 +288,86 @@ Object.assign(App, {
         const cid = (Config.OAUTH && Config.OAUTH.MAL_CLIENT_ID) || (Storage.getMalConn() || {}).clientId || '';
         if (!cid) { this.openMalConnect(); return; }
         if (window.location.protocol === 'file:') { this.openMalConnect(); return; }
-        const state = this._randomOAuthString(32);
+        if (!this._canUseBrowserOAuth()) { this._showOAuthOriginError(); return; }
+        const state = 'web_' + this._randomOAuthString(32);
         const verifier = this._randomOAuthString(128);
-        try { window.sessionStorage.setItem('ganime_oauth_mal', JSON.stringify({ state, verifier, pid: Storage.getActiveProfileId(), exp: Date.now() + 30 * 60 * 1000 })); } catch (e) { /* private mode: state check skipped */ }
+        try {
+            window.sessionStorage.setItem('ganime_oauth_mal', JSON.stringify({ state, verifier, pid: Storage.getActiveProfileId(), exp: Date.now() + 30 * 60 * 1000 }));
+        } catch (e) {
+            this._showOAuthStateError('MyAnimeList');
+            return;
+        }
         this._stashOAuthReturn();
         window.location.href = this._malAuthorizeUrl(cid, this._oauthRedirect('mal'), verifier, state);
+    },
+
+    _normalizeSimklToken(data, prev) {
+        const base = prev || {};
+        const d = data || {};
+        const expiresIn = Number(d.expires_in) || 0;
+        const expiresAt = expiresIn > 0 ? Date.now() + expiresIn * 1000 : (Number(d.expiresAt) || Number(base.expiresAt) || 0);
+        return {
+            accessToken: d.access_token || base.accessToken || '',
+            refreshToken: d.refresh_token || base.refreshToken || '',
+            expiresAt,
+            scope: (d.scope != null && d.scope !== '') ? String(d.scope) : String(base.scope || '')
+        };
+    },
+
+    _warnSimklReadOnlyScope(scope) {
+        if (this._simklHasWriteScope(scope)) return;
+        try {
+            if (typeof this.openModal === 'function') {
+                this.openModal(`<h3 class="modal-title">Simkl connected read-only</h3><p class="text-secondary">Simkl did not grant write scope (media:write). Disconnect and reconnect to enable progress sync.</p><button class="btn-secondary" onclick="App.closeModal()">Close</button>`);
+            }
+        } catch (e2) { /* boot too early for a modal: scope is still stored */ }
     },
 
     async _finishOAuthCodeFlow(provider, code, state) {
         const stored = (window.sessionStorage && window.sessionStorage.getItem('ganime_oauth_' + provider)) || '';
         let saved = null;
         try { saved = stored ? JSON.parse(stored) : null; } catch (e) { saved = null; }
-        if (window.sessionStorage) window.sessionStorage.removeItem('ganime_oauth_' + provider);
-        if (!saved || saved.state !== state || (saved.exp && saved.exp < Date.now()) || (saved.pid && saved.pid !== Storage.getActiveProfileId())) return; // state/pid/expiry mismatch: refuse quietly
+        try { if (window.sessionStorage) window.sessionStorage.removeItem('ganime_oauth_' + provider); } catch (e) {}
+        if (!saved || !state || saved.state !== state || (saved.exp && saved.exp < Date.now()) || (saved.pid && saved.pid !== Storage.getActiveProfileId())) {
+            this._showOAuthStateError(provider === 'simkl' ? 'Simkl' : 'MyAnimeList');
+            return;
+        }
         const relay = (Config.OAUTH && Config.OAUTH.RELAY_URL) || '';
         const redirectUri = this._oauthRedirect(provider);
         if (!relay) return;
         try {
             let simklScope = '';
+            const pid = Storage.getActiveProfileId();
             if (provider === 'simkl') {
                 const cid = (Config.OAUTH && Config.OAUTH.SIMKL_CLIENT_ID) || '';
                 const verifier = saved.verifier || '';
+                const prevAcct = Storage.getTrackerAccount ? Storage.getTrackerAccount('Simkl', pid) : { accountId: '', username: '' };
                 const res = await fetch(relay + '/exchange/simkl', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, code_verifier: verifier, redirect_uri: redirectUri }) });
                 const data = await res.json();
                 if (!res.ok || !data.access_token) throw new Error((data && (data.error_description || data.error)) || 'Simkl exchange failed');
                 const user = await Trackers.simklViewer(cid, data.access_token);
-                /* Simkl Phase 1: keep the granted scope with the
-                   connection, so a read-only token is visible
-                   instead of failing writes mysteriously later.
-                   Simkl Phase 2: keep the refresh token and the
-                   expiry too — without them the connection dies
-                   after ~7 days with no way back but a reconnect.
-                   expiresAt 0 means "unknown" (old conns, PIN
-                   conns): no proactive refresh, the 401 path
-                   still covers them. */
-                simklScope = data.scope || '';
-                Storage.saveSimklConn({ clientId: cid, accessToken: data.access_token, refreshToken: data.refresh_token || '', expiresAt: data.expires_in ? Date.now() + data.expires_in * 1000 : 0, scope: simklScope, user });
+                const tok = this._normalizeSimklToken(data, null);
+                simklScope = tok.scope;
+                Storage.saveSimklConn({ clientId: cid, accessToken: tok.accessToken, refreshToken: tok.refreshToken, expiresAt: tok.expiresAt, scope: tok.scope, user, needsReconnect: false }, pid);
+                try { if (typeof Tracker !== 'undefined' && Tracker.onProviderConnected) Tracker.onProviderConnected('Simkl', { accountId: user && user.id != null ? String(user.id) : '', username: (user && user.name) || '' }, prevAcct, pid); } catch (e) {}
             } else {
                 const cid = (Config.OAUTH && Config.OAUTH.MAL_CLIENT_ID) || '';
                 const verifier = saved.verifier || '';
+                const prevAcct = Storage.getTrackerAccount ? Storage.getTrackerAccount('MyAnimeList', pid) : { accountId: '', username: '' };
                 const res = await fetch(relay + '/exchange/mal', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, code_verifier: verifier, redirect_uri: redirectUri }) });
                 const data = await res.json();
                 if (!res.ok || !data.access_token) throw new Error((data && (data.error || data.message)) || 'MAL exchange failed');
-                /* Fetch the profile at connect time (the relay's
-                   /mal/me): previously @name only filled in on the
-                   first MAL tab visit, so the Tracking card showed
-                   "Connected" with no name until then. A failed
-                   profile fetch keeps user null — the first tab
-                   load still fills it in, as before. */
                 const me = await this._malRelayPost('/mal/me', { access_token: data.access_token });
                 const malUser = (me.ok && me.data && me.data.name)
                     ? { id: me.data.id || '', name: me.data.name, avatar: me.data.picture || '' }
                     : null;
-                Storage.saveMalConn({ clientId: cid, accessToken: data.access_token, refreshToken: data.refresh_token || '', expiresAt: data.expires_in ? Date.now() + data.expires_in * 1000 : 0, user: malUser });
+                Storage.saveMalConn({ clientId: cid, accessToken: data.access_token, refreshToken: data.refresh_token || '', expiresAt: data.expires_in ? Date.now() + data.expires_in * 1000 : 0, user: malUser }, pid);
+                try { if (typeof Tracker !== 'undefined' && Tracker.onProviderConnected) Tracker.onProviderConnected('MyAnimeList', { accountId: malUser && malUser.id != null ? String(malUser.id) : '', username: (malUser && malUser.name) || '' }, prevAcct, pid); } catch (e) {}
             }
             this.trackingLists = null; this.trackingListsAt = 0; this.trackingError = ''; this.trackingCache = {};
             this.fetchTrackingLists(true);
             if (this.shellLaunched) this._landAfterOAuth(); else this._pendingOAuthLanding = true;
-            /* Simkl Phase 1: land first, then warn — a read-only
-               token stays connected (reads still work), but the
-               user must know writes will 403 until they reconnect
-               with the scope. Shown after landing so the landing
-               render cannot clobber the modal. */
-            if (provider === 'simkl' && !this._simklHasWriteScope(simklScope)) {
-                try {
-                    if (typeof this.openModal === 'function') {
-                        this.openModal(`<h3 class="modal-title">Simkl connected read-only</h3><p class="text-secondary">Simkl connected read-only - disconnect and reconnect</p><button class="btn-secondary" onclick="App.closeModal()">Close</button>`);
-                    }
-                } catch (e2) { /* boot too early for a modal: scope is still stored */ }
-            }
+            if (provider === 'simkl') this._warnSimklReadOnlyScope(simklScope);
         } catch (e) {
             /* Show the failure: a silent miss here would look like
                "nothing happened" on return, hiding a relay/config bug. */
@@ -377,12 +426,15 @@ Object.assign(App, {
         this._alError('Connecting…');
         try {
             const { accessToken, user } = await AniList.verifyToken(pasted);
+            const pid = Storage.getActiveProfileId();
+            const prevAcct = Storage.getTrackerAccount ? Storage.getTrackerAccount('AniList', pid) : { accountId: '', username: '' };
             Storage.saveAnilistConn({
                 clientId,
                 accessToken,
                 expiresAt: Date.now() + 365 * 86400 * 1000,
                 user
-            });
+            }, pid);
+            try { if (typeof Tracker !== 'undefined' && Tracker.onProviderConnected) Tracker.onProviderConnected('AniList', { accountId: user && user.id != null ? String(user.id) : '', username: (user && user.name) || '' }, prevAcct, pid); } catch (e) {}
             this.trackingLists = null; this.trackingListsAt = 0; this.trackingError = ''; this.trackingCache = {};
             this.closeModal();
             if (this.settingsPage === 'tracking') this.renderSettings();
@@ -396,22 +448,28 @@ Object.assign(App, {
     },
 
     anilistDisconnect() {
-        const conn = Storage.getAnilistConn() || {};
-        // Keep only the client ID for an easy reconnect.
-        Storage.saveAnilistConn({ clientId: conn.clientId || '' });
+        const pid = Storage.getActiveProfileId();
+        const conn = Storage.getAnilistConn(pid) || {};
+        const baked = (Config.OAUTH && Config.OAUTH.ANILIST_CLIENT_ID) || '';
+        const customClientId = (conn.clientId && conn.clientId !== baked) ? conn.clientId : '';
+        if (Storage.disconnectTracker) Storage.disconnectTracker('AniList', pid, customClientId);
+        else Storage.saveAnilistConn(null, pid);
         try { Tracker.dropProviderOutbox('AniList'); } catch (e) {}
+        try { if (Tracker.clearProviderState) Tracker.clearProviderState('AniList', pid); } catch (e) {}
         this.trackingLists = null; this.trackingListsAt = 0; this.trackingError = ''; this.trackingCache = {};
         if (this.settingsPage === 'tracking') this.renderSettings();
     },
 
-    /* ---------- Simkl (PIN flow — fully in-browser) ---------- */
+    /* ---------- Simkl (legacy PIN/device flow) ---------- */
     openSimklConnect() {
         const conn = Storage.getSimklConn() || {};
+        const baked = (Config.OAUTH && Config.OAUTH.SIMKL_CLIENT_ID) || '';
+        const customId = (conn.clientId && conn.clientId !== baked) ? conn.clientId : '';
         this.openModal(`
-            <h3 class="modal-title">Connect Simkl</h3>
-            <p class="text-secondary">1 · On <b>simkl.com</b>: profile menu → Settings → Developer → <b>New App</b>. Name it GAnime and copy the <b>Client ID</b>:</p>
-            <input id="skClientId" class="app-input" placeholder="Simkl Client ID" value="${(Config.OAUTH && Config.OAUTH.SIMKL_CLIENT_ID) || conn.clientId || ''}">
-            <p class="text-secondary" style="margin-top:12px">2 · Get a PIN, then type it on the Simkl page that opens:</p>
+            <h3 class="modal-title">Connect Simkl (Legacy PIN Flow)</h3>
+            <p class="text-secondary"><b>Note:</b> The default browser Simkl Client ID cannot use <code>/oauth/pin</code> or <code>/oauth2/device</code>. Use one-tap browser OAuth on <b>https://ganime.pages.dev</b>, or enter a <b>separate device-flow Client ID</b> below.</p>
+            <input id="skClientId" class="app-input" placeholder="Device-flow Simkl Client ID" value="${this.esc(customId)}">
+            <p class="text-secondary" style="margin-top:12px">Get a PIN, then type it on the Simkl page that opens:</p>
             <button class="btn-secondary" onclick="App.simklGetPin()">Get Simkl PIN &amp; open approval page</button>
             <div id="skPinBox" style="display:none; margin-top:12px">
                 <div class="device-code" id="skUserCode">-----</div>
@@ -430,7 +488,9 @@ Object.assign(App, {
 
     async simklGetPin() {
         const clientId = this._alField('skClientId');
-        if (!clientId) { this._skError('Paste your Simkl Client ID first.'); return; }
+        const baked = (Config.OAUTH && Config.OAUTH.SIMKL_CLIENT_ID) || '';
+        if (!clientId) { this._skError('Enter a separate device-flow Simkl Client ID first.'); return; }
+        if (baked && clientId === baked) { this._skError('The default browser Client ID cannot use /oauth/pin. Enter a separate device-flow Client ID or use one-tap OAuth on https://ganime.pages.dev.'); return; }
         this._skError('Requesting PIN…');
         try {
             const pin = await Trackers.simklStartPin(clientId);
@@ -448,10 +508,7 @@ Object.assign(App, {
         }
     },
 
-    /* After the PIN is shown, poll Simkl until he approves —
-       no "Complete Connection" click needed (it stays as a
-       manual fallback). Polling stops on success, on Cancel,
-       or after ~10 minutes. */
+    /* After the PIN is shown, poll Simkl until approved. */
     simklStartAutoPoll(clientId, userCode, intervalSec) {
         this.simklStopAutoPoll();
         let checks = 0;
@@ -462,14 +519,21 @@ Object.assign(App, {
             if (status) status.textContent = 'Waiting for your approval on Simkl… (check ' + checks + ')';
             if (checks > 120) { this.simklStopAutoPoll(); return; }
             try {
-                const token = await Trackers.simklCheckPin(clientId, userCode);
-                if (!token) return;
+                const rawTok = Trackers.simklCheckPinFull ? await Trackers.simklCheckPinFull(clientId, userCode) : await Trackers.simklCheckPin(clientId, userCode);
+                if (!rawTok) return;
+                const tokData = typeof rawTok === 'string' ? { access_token: rawTok } : rawTok;
                 this.simklStopAutoPoll();
-                const user = await Trackers.simklViewer(clientId, token);
-                Storage.saveSimklConn({ clientId, accessToken: token, user });
+                const pid = Storage.getActiveProfileId();
+                const prev = Storage.getSimklConn(pid) || {};
+                const prevAcct = Storage.getTrackerAccount ? Storage.getTrackerAccount('Simkl', pid) : { accountId: '', username: '' };
+                const user = await Trackers.simklViewer(clientId, tokData.access_token);
+                const tok = this._normalizeSimklToken(tokData, prev);
+                Storage.saveSimklConn({ clientId, accessToken: tok.accessToken, refreshToken: tok.refreshToken, expiresAt: tok.expiresAt, scope: tok.scope, user, needsReconnect: false }, pid);
+                try { if (typeof Tracker !== 'undefined' && Tracker.onProviderConnected) Tracker.onProviderConnected('Simkl', { accountId: user && user.id != null ? String(user.id) : '', username: (user && user.name) || '' }, prevAcct, pid); } catch (e) {}
                 this.trackingLists = null; this.trackingListsAt = 0; this.trackingError = ''; this.trackingCache = {};
                 this.closeModal();
                 if (this.settingsPage === 'tracking') this.renderSettings();
+                if (tok.scope) this._warnSimklReadOnlyScope(tok.scope);
                 this.fetchTrackingLists(true).then(() => {
                     if (this.currentScreen === 'screen-home') this.renderContinueWatching();
                     if (this.currentScreen === 'screen-library') this.renderLibrary();
@@ -493,13 +557,20 @@ Object.assign(App, {
         if (!clientId || !userCode) { this._skError('Click "Get Simkl PIN" first.'); return; }
         this._skError('Checking approval with Simkl…');
         try {
-            const token = await Trackers.simklCheckPin(clientId, userCode);
-            if (!token) { this._skError('Not approved yet — approve the PIN on Simkl, then click Complete Connection again.'); return; }
-            const user = await Trackers.simklViewer(clientId, token);
-            Storage.saveSimklConn({ clientId, accessToken: token, user });
+            const rawTok = Trackers.simklCheckPinFull ? await Trackers.simklCheckPinFull(clientId, userCode) : await Trackers.simklCheckPin(clientId, userCode);
+            if (!rawTok) { this._skError('Not approved yet — approve the PIN on Simkl, then click Complete Connection again.'); return; }
+            const tokData = typeof rawTok === 'string' ? { access_token: rawTok } : rawTok;
+            const pid = Storage.getActiveProfileId();
+            const prev = Storage.getSimklConn(pid) || {};
+            const prevAcct = Storage.getTrackerAccount ? Storage.getTrackerAccount('Simkl', pid) : { accountId: '', username: '' };
+            const user = await Trackers.simklViewer(clientId, tokData.access_token);
+            const tok = this._normalizeSimklToken(tokData, prev);
+            Storage.saveSimklConn({ clientId, accessToken: tok.accessToken, refreshToken: tok.refreshToken, expiresAt: tok.expiresAt, scope: tok.scope, user, needsReconnect: false }, pid);
+            try { if (typeof Tracker !== 'undefined' && Tracker.onProviderConnected) Tracker.onProviderConnected('Simkl', { accountId: user && user.id != null ? String(user.id) : '', username: (user && user.name) || '' }, prevAcct, pid); } catch (e) {}
             this.trackingLists = null; this.trackingListsAt = 0; this.trackingError = ''; this.trackingCache = {};
             this.closeModal();
             if (this.settingsPage === 'tracking') this.renderSettings();
+            if (tok.scope) this._warnSimklReadOnlyScope(tok.scope);
             this.fetchTrackingLists(true).then(() => {
                 if (this.currentScreen === 'screen-home') this.renderContinueWatching();
                 if (this.currentScreen === 'screen-library') this.renderLibrary();
@@ -510,9 +581,14 @@ Object.assign(App, {
     },
 
     simklDisconnect() {
-        const conn = Storage.getSimklConn() || {};
-        Storage.saveSimklConn({ clientId: conn.clientId || '' });
+        const pid = Storage.getActiveProfileId();
+        const conn = Storage.getSimklConn(pid) || {};
+        const baked = (Config.OAUTH && Config.OAUTH.SIMKL_CLIENT_ID) || '';
+        const customClientId = (conn.clientId && conn.clientId !== baked) ? conn.clientId : '';
+        if (Storage.disconnectTracker) Storage.disconnectTracker('Simkl', pid, customClientId);
+        else Storage.saveSimklConn(null, pid);
         try { Tracker.dropProviderOutbox('Simkl'); } catch (e) {}
+        try { if (Tracker.clearProviderState) Tracker.clearProviderState('Simkl', pid); } catch (e) {}
         this.trackingLists = null; this.trackingListsAt = 0; this.trackingCache = {};
         if (this.settingsPage === 'tracking') this.renderSettings();
     },
@@ -564,15 +640,14 @@ Object.assign(App, {
             const items = (parsed && parsed.data) || [];
             if (!Array.isArray(items)) throw new Error('That JSON has no data list — copy the terminal output whole.');
             const listsCache = await Trackers.malParseListJson(items);
-            /* Merge, don't replace: a paste must never wipe a
-               one-tap token, or the relay load would break until
-               the next login. Tracker layer Phase 1: the pasted
-               list goes to TrackStore (slim), never into the
-               token blob — saveMalConn strips listsCache anyway. */
-            const prev = Storage.getMalConn() || {};
-            Storage.saveMalConn({ ...prev, clientId, user: { id: username, name: username, avatar: '' }, hasList: true });
+            const pid = Storage.getActiveProfileId();
+            const prev = Storage.getMalConn(pid) || {};
+            const prevAcct = Storage.getTrackerAccount ? Storage.getTrackerAccount('MyAnimeList', pid) : { accountId: '', username: '' };
+            const malUser = { id: username, name: username, avatar: '' };
+            Storage.saveMalConn({ ...prev, clientId, user: malUser, hasList: true }, pid);
+            try { if (typeof Tracker !== 'undefined' && Tracker.onProviderConnected) Tracker.onProviderConnected('MyAnimeList', { accountId: username, username }, prevAcct, pid); } catch (e) {}
             if (typeof TrackStore !== 'undefined') {
-                try { await TrackStore.putList('MyAnimeList', Storage.getActiveProfileId(), listsCache); } catch (e) {}
+                try { await TrackStore.putList('MyAnimeList', pid, listsCache); } catch (e) {}
             }
             this.trackingLists = null; this.trackingListsAt = 0; this.trackingError = ''; this.trackingCache = {};
             this.closeModal();
@@ -587,13 +662,15 @@ Object.assign(App, {
     },
 
     malDisconnect() {
-        const conn = Storage.getMalConn() || {};
-        Storage.saveMalConn({ clientId: conn.clientId || '' });
-        /* Tracker layer Phase 1: disconnect drops the persisted
-           list too (the old conn rewrite dropped listsCache with
-           it, so this preserves that behaviour). */
-        try { if (typeof TrackStore !== 'undefined') TrackStore.deleteList('MyAnimeList', Storage.getActiveProfileId()).catch(() => {}); } catch (e) {}
+        const pid = Storage.getActiveProfileId();
+        const conn = Storage.getMalConn(pid) || {};
+        const baked = (Config.OAUTH && Config.OAUTH.MAL_CLIENT_ID) || '';
+        const customClientId = (conn.clientId && conn.clientId !== baked) ? conn.clientId : '';
+        if (Storage.disconnectTracker) Storage.disconnectTracker('MyAnimeList', pid, customClientId);
+        else Storage.saveMalConn(null, pid);
+        try { if (typeof TrackStore !== 'undefined') TrackStore.deleteList('MyAnimeList', pid).catch(() => {}); } catch (e) {}
         try { Tracker.dropProviderOutbox('MyAnimeList'); } catch (e) {}
+        try { if (Tracker.clearProviderState) Tracker.clearProviderState('MyAnimeList', pid); } catch (e) {}
         this.trackingLists = null; this.trackingListsAt = 0; this.trackingCache = {};
         if (this.settingsPage === 'tracking') this.renderSettings();
     },

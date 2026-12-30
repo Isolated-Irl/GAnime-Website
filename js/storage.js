@@ -592,37 +592,43 @@ const Storage = {
     },
 
     /* --- Tracking connections (per profile: ganime_tracking_<pid>) ---
-       { anilist: { clientId, accessToken,
-       expiresAt, user: {id, name, avatar} } } — NO client secret is
-       ever stored here (AniList implicit grant uses none).
-       Since 2026-10-28 (user-authorized full sync) these logins
-       ALSO sync to the owner's cloud doc, so a new device signed
-       into the same Firebase account is already logged into the
-       trackers. The doc is owner-only (Firestore rules:
-       request.auth.uid == userId), so the gate is the Firebase
-       password itself. Firebase session tokens (idToken) never
-       sync — each device signs in separately. Each conn carries
-       savedAt (ms, stamped on save): the sync merge keeps the
-       NEWEST conn per provider, and a disconnect records a
-       tracking tombstone so it propagates instead of being
-       resurrected by the other device's copy. */
+       Per-device local only (never synced to Firestore since 2026-10-30).
+       Each conn carries savedAt (ms, stamped on save). */
     getTracking(profileId) {
         return this._read('ganime_tracking_' + (profileId || this.getActiveProfileId()), {});
     },
     saveTracking(data, profileId) {
         this._write('ganime_tracking_' + (profileId || this.getActiveProfileId()), data);
     },
+    getTrackerAccount(provider, profileId) {
+        const key = provider === 'AniList' ? 'anilist' : (provider === 'Simkl' ? 'simkl' : (provider === 'MyAnimeList' ? 'mal' : String(provider || '').toLowerCase()));
+        const conn = this.getTracking(profileId)[key] || null;
+        if (!conn) return { accountId: '', username: '' };
+        const user = conn.user || {};
+        const accountId = user.id != null && user.id !== '' ? String(user.id)
+            : (conn.accountId != null && conn.accountId !== '' ? String(conn.accountId)
+                : (conn.userId != null && conn.userId !== '' ? String(conn.userId) : ''));
+        const username = user.name || conn.username || '';
+        return { accountId, username };
+    },
+    disconnectTracker(provider, profileId, customClientId) {
+        const key = provider === 'AniList' ? 'anilist' : (provider === 'Simkl' ? 'simkl' : (provider === 'MyAnimeList' ? 'mal' : String(provider || '').toLowerCase()));
+        const all = this.getTracking(profileId);
+        const keepClientId = (typeof customClientId === 'string' && customClientId.trim()) ? customClientId.trim() : '';
+        if (keepClientId) {
+            all[key] = { clientId: keepClientId, savedAt: Date.now() };
+        } else {
+            delete all[key];
+        }
+        this.saveTracking(all, profileId);
+    },
     getAnilistConn(profileId) {
         return this.getTracking(profileId).anilist || null;
     },
     saveAnilistConn(conn, profileId) {
         const all = this.getTracking(profileId);
-        const pid = profileId || this.getActiveProfileId();
         if (conn) all.anilist = { ...conn, savedAt: Date.now() };
-        else {
-            delete all.anilist;
-            try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('tracking', pid, 'anilist'); } catch (e) {}
-        }
+        else delete all.anilist;
         this.saveTracking(all, profileId);
     },
 
@@ -631,12 +637,8 @@ const Storage = {
     },
     saveSimklConn(conn, profileId) {
         const all = this.getTracking(profileId);
-        const pid = profileId || this.getActiveProfileId();
         if (conn) all.simkl = { ...conn, savedAt: Date.now() };
-        else {
-            delete all.simkl;
-            try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('tracking', pid, 'simkl'); } catch (e) {}
-        }
+        else delete all.simkl;
         this.saveTracking(all, profileId);
     },
     getMalConn(profileId) {
@@ -655,8 +657,6 @@ const Storage = {
             all.mal = clean;
         } else {
             delete all.mal;
-            const pid = profileId || this.getActiveProfileId();
-            try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('tracking', pid, 'mal'); } catch (e) {}
         }
         this.saveTracking(all, profileId);
     },

@@ -213,7 +213,7 @@ Object.assign(Tracker, {
             if (res && res.results) {
                 for (const provider of ['AniList', 'Simkl', 'MyAnimeList']) {
                     if (res.results[provider] === false) {
-                        try { await this.enqueueOutbox(title, progress, effStatus, provider, res.reasons && res.reasons[provider], { scope: markScope, explicit: explicit }); } catch (e) {}
+                        try { await this.enqueueOutbox(title, progress, effStatus, provider, res.reasons && res.reasons[provider], { scope: markScope, explicit: explicit, error: res.errors && res.errors[provider] }); } catch (e) {}
                     }
                 }
             }

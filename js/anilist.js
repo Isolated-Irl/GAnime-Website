@@ -27,10 +27,41 @@ const AniList = {
        READS ONLY. Mutations are never auto-retried: a 429/5xx
        may already have applied server-side. */
     _gw: { chain: Promise.resolve(), lastStart: 0, blockedUntil: 0, inflight: new Map(), failures: 0, breakerUntil: 0, spacingMs: 700, timeoutMs: 12000, maxBlockMs: 300000, breakerThreshold: 3, breakerMs: 30000 },
+    _gwTimeoutSignal(ms) {
+        try {
+            if (typeof FirebaseAuth !== 'undefined' && FirebaseAuth._createTimeoutSignal) return FirebaseAuth._createTimeoutSignal(ms);
+        } catch (e) {}
+        try {
+            if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') return AbortSignal.timeout(ms);
+        } catch (e) {}
+        const c = new AbortController();
+        setTimeout(() => { try { c.abort(); } catch (e) {} }, ms);
+        return c.signal;
+    },
     _gwSleep(ms) { return new Promise(r => setTimeout(r, ms)); },
     _gwIsMutation(query) { return /^\s*mutation\b/.test(String(query || '')); },
     _gwIsSearch(query) { return /\bsearch\s*:/.test(String(query || '')); },
     _gwIsCalendar(query) { return /airingSchedules/.test(String(query || '')); },
+    _gwParseGqlError(json, httpStatus) {
+        const errs = (json && Array.isArray(json.errors)) ? json.errors : [];
+        if (!errs.length) return null;
+        const first = errs[0] || {};
+        const msg = String(first.message || 'query error');
+        let status = Number(first.status) || Number(httpStatus) || 0;
+        if (!status || status === 200) {
+            if (/too many requests|rate.?limit/i.test(msg)) status = 429;
+            else if (/invalid token|unauthenticated|unauthorized|expired token/i.test(msg)) status = 401;
+            else if (/forbidden|insufficient|scope|permission/i.test(msg)) status = 403;
+            else if (/not found/i.test(msg)) status = 404;
+            else if (/validation|invalid|bad request/i.test(msg)) status = 400;
+            else status = 400;
+        }
+        const err = new Error('AniList: ' + msg);
+        err.status = status;
+        err.graphqlErrors = errs;
+        err.provider = 'AniList';
+        return err;
+    },
     async _gwWaitTurn(spaced) {
         const gw = this._gw;
         const turn = gw.chain.then(async () => {
@@ -65,31 +96,52 @@ const AniList = {
                 try {
                     const headers = { 'Content-Type': 'application/json', 'Accept': 'application/json' };
                     if (accessToken) headers.Authorization = 'Bearer ' + accessToken;
-                    res = await fetch(this.ENDPOINT, { method: 'POST', headers, body: JSON.stringify({ query, variables: variables || {} }), signal: AbortSignal.timeout(this._gw.timeoutMs) });
+                    res = await fetch(this.ENDPOINT, { method: 'POST', headers, body: JSON.stringify({ query, variables: variables || {} }), signal: this._gwTimeoutSignal(this._gw.timeoutMs) });
                 } catch (e) {
                     if (attempt + 1 >= maxAttempts) this._gwNoteFailure();
                     lastErr = e; lastErr._retryMs = null;
                     if (attempt + 1 < maxAttempts) continue;
                     throw e;
                 }
+                const headerGet = (name) => {
+                    try { return (res.headers && typeof res.headers.get === 'function') ? res.headers.get(name) : null; } catch (e) { return null; }
+                };
+                const rlRem = headerGet('X-RateLimit-Remaining');
+                if (rlRem !== null && rlRem !== '' && Number(rlRem) <= 0) {
+                    this._gw.blockedUntil = Math.max(this._gw.blockedUntil, Date.now() + 2000);
+                }
                 if (res.status === 429) {
-                    const ra = parseInt(res.headers && res.headers.get ? (res.headers.get('Retry-After') || '') : '', 10);
-                    const blockMs = Math.min(Math.max(isNaN(ra) ? 2000 : ra * 1000, 0), this._gw.maxBlockMs);
+                    const raRaw = headerGet('Retry-After');
+                    const ra = parseInt(raRaw || '', 10);
+                    const sec = (!isNaN(ra) && ra > 0) ? Math.min(300, Math.max(1, ra)) : 60;
+                    const blockMs = sec * 1000;
                     this._gw.blockedUntil = Date.now() + blockMs;
-                    const err = new Error('AniList 429'); err.status = 429; err._retryMs = blockMs; err.retryAfterMs = blockMs; err.blockedUntil = this._gw.blockedUntil; lastErr = err;
+                    const err = new Error('AniList 429'); err.status = 429; err.retryAfter = String(sec); err._retryMs = blockMs; err.retryAfterMs = blockMs; err.blockedUntil = this._gw.blockedUntil; err.provider = 'AniList'; lastErr = err;
                     if (attempt + 1 < maxAttempts) continue;
                     throw err;
                 }
                 if (res.status >= 500) { if (attempt + 1 >= maxAttempts) this._gwNoteFailure(); } else this._gw.failures = 0;
                 if (!res.ok) {
                     let detail = '';
-                    try { const j = await res.json(); if (j && j.errors && j.errors[0]) detail = ': ' + j.errors[0].message; } catch (e) {}
-                    const err = new Error('AniList ' + res.status + detail); err.status = res.status; err._retryMs = null; lastErr = err;
+                    let errs = null;
+                    try { const j = await res.json(); if (j && Array.isArray(j.errors) && j.errors[0]) { detail = ': ' + j.errors[0].message; errs = j.errors; } } catch (e) {}
+                    const err = new Error('AniList ' + res.status + detail); err.status = res.status; err.graphqlErrors = errs; err.provider = 'AniList'; err._retryMs = null; lastErr = err;
                     if (res.status >= 500 && attempt + 1 < maxAttempts) continue;
                     throw err;
                 }
                 const json = await res.json();
-                if (json.errors) throw new Error('AniList: ' + ((json.errors[0] && json.errors[0].message) || 'query error'));
+                const gqlErr = this._gwParseGqlError(json, res.status);
+                if (gqlErr) {
+                    if (gqlErr.status === 429) {
+                        const raRaw = headerGet('Retry-After');
+                        const ra = parseInt(raRaw || '', 10);
+                        const sec = (!isNaN(ra) && ra > 0) ? Math.min(300, Math.max(1, ra)) : 60;
+                        gqlErr.retryAfter = String(sec);
+                        gqlErr.retryAfterMs = sec * 1000;
+                        this._gw.blockedUntil = Date.now() + gqlErr.retryAfterMs;
+                    }
+                    throw gqlErr;
+                }
                 return json.data;
             }
             throw lastErr || new Error('AniList request failed');
@@ -666,25 +718,41 @@ const Trackers = {
     SIMKL_API: 'https://api.simkl.com',
 
     async simklStartPin(clientId) {
-        const r = await fetch(this.SIMKL_API + '/oauth/pin?client_id=' + encodeURIComponent(clientId), { method: 'POST', signal: AbortSignal.timeout(12000) });
+        const r = await fetch(this.SIMKL_API + '/oauth/pin?client_id=' + encodeURIComponent(clientId), { method: 'POST', signal: AniList._gwTimeoutSignal(12000) });
         const j = await r.json().catch(() => null);
-        if (!r.ok || !j || !j.user_code) throw new Error('Simkl did not return a PIN — check your Client ID.');
+        if (!r.ok || !j || !j.user_code) {
+            if (r.status === 400 && j && j.error === 'unauthorized_client') {
+                throw new Error('This Simkl Client ID is not enabled for the legacy PIN/device flow (unauthorized_client). Use one-tap browser OAuth on https://ganime.pages.dev or enter a separate device-flow Client ID.');
+            }
+            throw new Error((j && (j.error_description || j.error)) || 'Simkl did not return a PIN — check your Client ID.');
+        }
         return j;
     },
 
     async simklCheckPin(clientId, userCode) {
-        const r = await fetch(this.SIMKL_API + '/oauth/pin/' + encodeURIComponent(userCode) + '?client_id=' + encodeURIComponent(clientId), { signal: AbortSignal.timeout(12000) });
+        const full = await this.simklCheckPinFull(clientId, userCode);
+        return full ? full.access_token : null;
+    },
+
+    async simklCheckPinFull(clientId, userCode) {
+        const r = await fetch(this.SIMKL_API + '/oauth/pin/' + encodeURIComponent(userCode) + '?client_id=' + encodeURIComponent(clientId), { signal: AniList._gwTimeoutSignal(12000) });
         const j = await r.json().catch(() => null);
-        if (j && j.result === 'OK' && j.access_token) return j.access_token;
+        if (j && j.result === 'OK' && j.access_token) {
+            return {
+                access_token: j.access_token,
+                refresh_token: j.refresh_token || '',
+                expires_in: j.expires_in || 0,
+                scope: j.scope || ''
+            };
+        }
         return null;
     },
 
     /* Simkl Phase 1: one shared helper for every AUTHENTICATED
        Simkl call — identification query params, token header,
        JSON parse, and a structured error ({status, error,
-       message}) so callers can report Simkl's own words instead
-       of a bare status code. The PIN endpoints stay on their own
-       calls: they carry no token. */
+       message, retryAfter, rateLimitRemaining}) so callers can
+       report Simkl's own words and enforce rate-limit policy. */
     async _simklFetch(path, opts) {
         opts = opts || {};
         const sep = path.indexOf('?') !== -1 ? '&' : '?';
@@ -692,20 +760,23 @@ const Trackers = {
         const headers = { 'Authorization': 'Bearer ' + opts.token };
         if (opts.clientId) headers['simkl-api-key'] = opts.clientId;
         if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
-        const r = await fetch(url, { method: opts.method || 'GET', headers: headers, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined, signal: AbortSignal.timeout(12000) });
+        const r = await fetch(url, { method: opts.method || 'GET', headers: headers, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined, signal: AniList._gwTimeoutSignal(12000) });
+        const headerGet = (name) => {
+            try { return (r.headers && typeof r.headers.get === 'function') ? r.headers.get(name) : null; } catch (e) { return null; }
+        };
+        const retryAfter = headerGet('Retry-After');
+        const rlRemRaw = headerGet('X-RateLimit-Remaining');
+        const rateLimitRemaining = (rlRemRaw !== null && rlRemRaw !== '' && !isNaN(Number(rlRemRaw))) ? Number(rlRemRaw) : null;
+        if (rateLimitRemaining !== null && rateLimitRemaining <= 0) {
+            this._simklCooldownUntil = Math.max(this._simklCooldownUntil || 0, Date.now() + 2000);
+        }
         const data = (r && typeof r.json === 'function') ? await r.json().catch(() => ({})) : {};
         if (!r.ok) {
             const err = new Error('Simkl request failed (' + r.status + ') - ' + (data.error || 'error') + ': ' + (data.message || ''));
-            /* Simkl Phase 4: Retry-After rides along for the
-               limit errors, so the queue can quote it instead
-               of guessing. Header access is guarded — stubs
-               and old responses may not carry headers. */
-            let retryAfter = null;
-            try { retryAfter = (r.headers && typeof r.headers.get === 'function') ? r.headers.get('Retry-After') : null; } catch (e) {}
-            err.simkl = { status: r.status, error: data.error || null, message: data.message || null, retryAfter: retryAfter };
+            err.simkl = { status: r.status, error: data.error || null, message: data.message || null, retryAfter: retryAfter, rateLimitRemaining: rateLimitRemaining };
             throw err;
         }
-        return { status: r.status, data: data };
+        return { status: r.status, data: data, rateLimitRemaining: rateLimitRemaining, retryAfter: retryAfter };
     },
 
     async simklViewer(clientId, token) {
@@ -947,17 +1018,45 @@ const Trackers = {
        production defaults. */
     _simklPostGapMs: 1100,
     _simklBatchWindowMs: 100,
-    _simklRetryMs: { rateLimit: 1200, rateLimit400: 2000, backoff: [1000, 2000, 4000] },
-    _simklWriteStopMs: 600000,
+    _simklRetryMs: { rateLimit: 2000, rateLimit400: 2000, backoff: [1000, 2000, 4000] },
+    _simklWriteStopMs: 15 * 60 * 1000,
+    _simklCooldownUntil: 0,
     _simklWriteQueue: [],
     _simklWriteTimer: null,
     _simklLastPostAt: 0,
     _simklWriteStoppedUntil: 0,
     _simklSleep(ms) { return new Promise(r => setTimeout(r, ms)); },
+    _simklClampLimitMs(retryAfter, fallbackMs) {
+        const raw = retryAfter == null ? '' : String(retryAfter).trim();
+        let ms = NaN;
+        if (raw && /^\d+$/.test(raw)) ms = Number(raw) * 1000;
+        else if (raw) {
+            const dt = Date.parse(raw);
+            if (!isNaN(dt)) ms = dt - Date.now();
+        }
+        if (!isFinite(ms) || ms <= 0) ms = fallbackMs;
+        return Math.max(60 * 1000, Math.min(24 * 60 * 60 * 1000, ms));
+    },
+    _simklMatchNotFound(jobShow, notFoundShows) {
+        if (!jobShow || !Array.isArray(notFoundShows) || !notFoundShows.length) return false;
+        const jIds = jobShow.ids || {};
+        const jTitle = String(jobShow.title || '').trim().toLowerCase();
+        return notFoundShows.some(nf => {
+            if (!nf || typeof nf !== 'object') return false;
+            const nIds = nf.ids || {};
+            if (jIds.mal != null && nIds.mal != null && String(jIds.mal) === String(nIds.mal)) return true;
+            if (jIds.anilist != null && nIds.anilist != null && String(jIds.anilist) === String(nIds.anilist)) return true;
+            if (jIds.simkl != null && nIds.simkl != null && String(jIds.simkl) === String(nIds.simkl)) return true;
+            if (jTitle && nf.title && String(nf.title).trim().toLowerCase() === jTitle) return true;
+            return false;
+        });
+    },
     _simklEnqueueWrite(job) {
         if (this._simklWriteStoppedUntil > Date.now()) {
             const mins = Math.ceil((this._simklWriteStoppedUntil - Date.now()) / 60000);
-            job.reject(new Error('Simkl writes paused for ' + mins + ' more minute(s) (rate limit 412) — retry later'));
+            const err = new Error('Simkl writes paused for ' + mins + ' more minute(s) — retry later');
+            err.simkl = { status: 429, error: 'paused', pausedUntil: this._simklWriteStoppedUntil, retryAfter: String(Math.ceil((this._simklWriteStoppedUntil - Date.now()) / 1000)) };
+            job.reject(err);
             return;
         }
         this._simklWriteQueue.push(job);
@@ -966,9 +1065,6 @@ const Trackers = {
     async _simklDrainWrites() {
         this._simklWriteTimer = null;
         if (!this._simklWriteQueue.length) return;
-        /* One POST, one credential: jobs on a different token
-           wait for the next drain instead of riding a call
-           they can't authenticate. */
         const first = this._simklWriteQueue[0];
         const batch = [];
         const rest = [];
@@ -977,10 +1073,13 @@ const Trackers = {
         if (rest.length && !this._simklWriteTimer) this._simklWriteTimer = setTimeout(() => this._simklDrainWrites(), this._simklBatchWindowMs);
         if (this._simklWriteStoppedUntil > Date.now()) {
             const mins = Math.ceil((this._simklWriteStoppedUntil - Date.now()) / 60000);
-            batch.forEach(j => j.reject(new Error('Simkl writes paused for ' + mins + ' more minute(s) (rate limit 412) — retry later')));
+            const err = new Error('Simkl writes paused for ' + mins + ' more minute(s) — retry later');
+            err.simkl = { status: 429, error: 'paused', pausedUntil: this._simklWriteStoppedUntil, retryAfter: String(Math.ceil((this._simklWriteStoppedUntil - Date.now()) / 1000)) };
+            batch.forEach(j => j.reject(err));
             return;
         }
-        const gapWait = this._simklPostGapMs - (Date.now() - this._simklLastPostAt);
+        const coolWait = Math.max(0, (this._simklCooldownUntil || 0) - Date.now());
+        const gapWait = Math.max(this._simklPostGapMs - (Date.now() - this._simklLastPostAt), coolWait);
         if (gapWait > 0) await this._simklSleep(gapWait);
         const failAll = (err) => batch.forEach(j => j.reject(err));
         const historyErr = (s) => {
@@ -993,38 +1092,58 @@ const Trackers = {
             this._simklLastPostAt = Date.now();
             try {
                 const res = await this._simklFetch('/sync/history', { clientId: first.clientId, token: first.token, method: 'POST', body: { shows: batch.map(j => j.show) } });
-                /* A 200 that could not match is a failure, not
-                   a success (Phase 1 behaviour). With a batch
-                   the unmatched entry can't be mapped back to
-                   one job reliably, so only a lone job takes
-                   the could-not-match error; a mixed batch
-                   resolves (the call landed). */
-                const nf = res.data && res.data.not_found;
-                if (nf && nf.shows && nf.shows.length && batch.length === 1) { failAll(new Error('Simkl could not match this title')); return; }
+                // Simkl reports unresolved entries under not_found.shows even when sent under anime[].
+                // Dequeue succeeded items and reject only the unmatched item(s).
+                const nfShows = (res.data && res.data.not_found && Array.isArray(res.data.not_found.shows)) ? res.data.not_found.shows : [];
+                if (nfShows.length) {
+                    let matchedAny = false;
+                    batch.forEach(j => {
+                        if (this._simklMatchNotFound(j.show, nfShows)) {
+                            matchedAny = true;
+                            const nfErr = new Error('Simkl could not match this title');
+                            nfErr.simkl = { status: 404, error: 'not_found', message: 'Title not found on Simkl' };
+                            j.reject(nfErr);
+                        } else {
+                            j.resolve();
+                        }
+                    });
+                    if (!matchedAny && batch.length === 1) {
+                        const nfErr = new Error('Simkl could not match this title');
+                        nfErr.simkl = { status: 404, error: 'not_found', message: 'Title not found on Simkl' };
+                        batch[0].reject(nfErr);
+                    }
+                    return;
+                }
                 batch.forEach(j => j.resolve());
                 return;
             } catch (e) {
                 const s = e && e.simkl;
+                if (s && s.status === 409 && (!s.error || s.error === 'already_watched' || /already.?watched/i.test(String(s.message || '')))) {
+                    batch.forEach(j => j.resolve({ alreadyWatched: true }));
+                    return;
+                }
                 if (s && s.status === 429 && s.error === 'rate_limit') {
+                    // IGNORE Retry-After on Simkl rate_limit (contains daily reset timestamp).
                     if (attempt === 0) { await this._simklSleep(this._simklRetryMs.rateLimit); attempt++; continue; }
-                    failAll(historyErr(s)); return;
+                    failAll(historyErr({ ...s, retryAfter: null })); return;
                 }
                 if (s && s.status === 429 && (s.error === 'user_limit_exceeded' || s.error === 'app_limit_exceeded')) {
-                    /* Never retried: the account/app quota is
-                       gone, and hammering would only extend it. */
-                    const ra = s.retryAfter ? ' (Retry-After ' + s.retryAfter + 's)' : '';
-                    failAll(new Error('Simkl rate limit (' + s.error + ')' + ra + ': ' + (s.message || ''))); return;
+                    const pauseMs = this._simklClampLimitMs(s.retryAfter, this._simklWriteStopMs);
+                    this._simklWriteStoppedUntil = Date.now() + pauseMs;
+                    const err = new Error('Simkl rate limit (' + s.error + ') — paused for ' + Math.ceil(pauseMs / 60000) + 'm');
+                    err.simkl = { ...s, pausedUntil: this._simklWriteStoppedUntil, pauseMs };
+                    failAll(err); return;
                 }
                 if (s && s.status === 400 && s.error === 'RATE_LIMIT') {
                     if (attempt === 0) { await this._simklSleep(this._simklRetryMs.rateLimit400); attempt++; continue; }
                     failAll(historyErr(s)); return;
                 }
                 if (s && s.status === 412) {
-                    /* Stop writes for 10 minutes: the queue
-                       rejects new saves at the door until then,
-                       and the outbox retries after the window. */
-                    this._simklWriteStoppedUntil = Date.now() + this._simklWriteStopMs;
-                    failAll(new Error('Simkl writes paused for 10 minutes (rate limit 412) — retry later')); return;
+                    const pauseMs = this._simklClampLimitMs(s.retryAfter, this._simklWriteStopMs);
+                    this._simklWriteStoppedUntil = Date.now() + pauseMs;
+                    const err = new Error('Simkl paused (' + (s.error || 'client_id_failed') + ', HTTP 412) for ' + Math.ceil(pauseMs / 60000) + 'm');
+                    err.simkl = { ...s, pausedUntil: this._simklWriteStoppedUntil, pauseMs };
+                    failAll(err); return;
                 }
                 if (s && s.status >= 500) {
                     if (attempt < 3) { await this._simklSleep(this._simklRetryMs.backoff[attempt] || 1000); attempt++; continue; }

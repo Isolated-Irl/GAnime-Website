@@ -59,14 +59,28 @@ Object.assign(App, {
     /* Relay POST wrapper shared by the MAL read + write paths:
        always { ok, status, data }, never throws — a dead relay is
        a null/failure, never a crash (the local save is the truth). */
+    _trackerTimeoutSignal(ms) {
+        try {
+            if (typeof FirebaseAuth !== 'undefined' && FirebaseAuth._createTimeoutSignal) return FirebaseAuth._createTimeoutSignal(ms);
+        } catch (e) {}
+        const c = new AbortController();
+        setTimeout(() => { try { c.abort(); } catch (e) {} }, ms);
+        return c.signal;
+    },
+
     async _malRelayPost(path, body) {
         const relay = (Config.OAUTH && Config.OAUTH.RELAY_URL) || '';
-        if (!relay) return { ok: false, status: 0, data: {} };
+        if (!relay) return { ok: false, status: 0, data: {}, retryAfter: null, rateLimitRemaining: null };
         try {
-            const res = await fetch(relay + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(12000) });
+            const res = await fetch(relay + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: this._trackerTimeoutSignal(12000) });
+            const headerGet = (name) => {
+                try { return (res.headers && typeof res.headers.get === 'function') ? res.headers.get(name) : null; } catch (e) { return null; }
+            };
             const data = await res.json().catch(() => ({}));
-            return { ok: res.ok, status: res.status, data };
-        } catch (e) { return { ok: false, status: 0, data: {} }; }
+            const rlRemRaw = headerGet('X-RateLimit-Remaining');
+            const rateLimitRemaining = (rlRemRaw !== null && rlRemRaw !== '' && !isNaN(Number(rlRemRaw))) ? Number(rlRemRaw) : null;
+            return { ok: res.ok, status: res.status, data, retryAfter: headerGet('Retry-After'), rateLimitRemaining };
+        } catch (e) { return { ok: false, status: 0, data: {}, retryAfter: null, rateLimitRemaining: null }; }
     },
 
     /* MAL token refresh via the relay (secret stays in the worker).
@@ -93,28 +107,26 @@ Object.assign(App, {
         return run;
     },
 
-    /* Simkl Phase 2: token refresh, mirroring _malRefreshAccess.
-       One refresh at a time (single-flight): Simkl rotates the
-       refresh token, so two parallel refreshes with the same old
-       token would make the second fail invalid_grant. Returns
-       the fresh token, null on a dead refresh (marks the
-       connection needsReconnect + fires the prompt once per
-       session — never silent), or false when the relay itself
-       is too old to have /simkl/refresh (404): that is a deploy
-       skew, not a dead login, so callers fall back to the
-       stored token with no flag and no prompt. */
+    /* Simkl Phase 2: per-pid single-flight token refresh (Map).
+       Simkl rotates the refresh token, so parallel refreshes
+       for the same profile share one flight while distinct
+       profiles refresh independently. Returns fresh token,
+       null on a dead refresh (marks needsReconnect + prompts
+       once per session), or false if relay returns 404. */
     async _simklRefreshAccess(sk, pid) {
         if (!sk || !sk.refreshToken) return null;
-        if (this._simklRefreshing) return this._simklRefreshing;
+        if (!(this._simklRefreshing instanceof Map)) this._simklRefreshing = new Map();
+        const key = pid || '__active__';
+        if (this._simklRefreshing.has(key)) return this._simklRefreshing.get(key);
         const relay = (Config.OAUTH && Config.OAUTH.RELAY_URL) || '';
-        this._simklRefreshing = (async () => {
+        const run = (async () => {
             try {
-                const res = await fetch(relay + '/simkl/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: sk.refreshToken }), signal: AbortSignal.timeout(12000) });
+                const res = await fetch(relay + '/simkl/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: sk.refreshToken }), signal: this._trackerTimeoutSignal(12000) });
                 const data = await res.json().catch(() => ({}));
                 if (res.status === 404) return false;
                 if (!res.ok || !data.access_token) throw new Error((data && (data.error_description || data.error)) || 'Simkl refresh failed');
                 const fresh = Storage.getSimklConn(pid) || sk;
-                Storage.saveSimklConn({ ...fresh, accessToken: data.access_token, refreshToken: data.refresh_token || fresh.refreshToken, expiresAt: data.expires_in ? Date.now() + data.expires_in * 1000 : fresh.expiresAt || 0, needsReconnect: false }, pid);
+                Storage.saveSimklConn({ ...fresh, accessToken: data.access_token, refreshToken: data.refresh_token || fresh.refreshToken, expiresAt: data.expires_in ? Date.now() + data.expires_in * 1000 : fresh.expiresAt || 0, scope: (data.scope != null && data.scope !== '') ? String(data.scope) : (fresh.scope || ''), needsReconnect: false }, pid);
                 return data.access_token;
             } catch (e) {
                 const cur = Storage.getSimklConn(pid) || sk;
@@ -122,10 +134,13 @@ Object.assign(App, {
                 this._simklReconnectPrompt();
                 return null;
             } finally {
-                this._simklRefreshing = null;
+                if (this._simklRefreshing instanceof Map && this._simklRefreshing.get(key) === run) {
+                    this._simklRefreshing.delete(key);
+                }
             }
         })();
-        return this._simklRefreshing;
+        this._simklRefreshing.set(key, run);
+        return run;
     },
 
     /* Simkl Phase 2: the reconnect prompt — once per session, so
@@ -140,14 +155,7 @@ Object.assign(App, {
         } catch (e2) { /* boot too early for a modal: the flag still shows in Settings */ }
     },
 
-    /* Simkl Phase 2: proactive refresh — when the token dies
-       within the hour, renew it before the call instead of
-       letting the call 401 first. Deliberately NOT async: the
-       fast path returns the stored token as a plain value, so
-       _simklCall invokes the call synchronously (the Library's
-       stale-refresh test asserts the refresh is kicked on the
-       same render tick); only the proactive path returns a
-       promise. A failed renewal resolves null (prompt fired). */
+    /* Simkl Phase 2: proactive refresh — fast path stays sync. */
     _simklFreshToken(sk, pid) {
         if (!sk || !sk.accessToken) return null;
         if (sk.expiresAt && sk.expiresAt - Date.now() < 3600 * 1000) {
@@ -156,19 +164,23 @@ Object.assign(App, {
         return sk.accessToken;
     },
 
-    /* Simkl Phase 2: every Simkl call rides this — proactive
-       refresh first, then one 401 retry after a refresh. The
-       call itself is fn(token), so lists, saves and the outbox
-       share one retry rule instead of four copies. */
+    /* Simkl Phase 2: proactive refresh first, then one 401 retry
+       (handling both V1 user_token_failed and V2 invalid_token). */
     async _simklCall(sk, fn, pid) {
         let token = this._simklFreshToken(sk, pid);
         if (token && typeof token.then === 'function') token = await token;
         if (token === false) token = sk.accessToken; // relay too old: stored token, no flag
-        if (!token) throw new Error('Simkl needs reconnect');
+        if (!token) {
+            const err = new Error('Simkl needs reconnect');
+            err.simkl = { status: 401, error: 'invalid_token', message: 'Simkl needs reconnect' };
+            throw err;
+        }
         try {
             return await fn(token);
         } catch (e) {
-            if (e && e.simkl && e.simkl.status === 401) {
+            const s = e && e.simkl;
+            const isAuth401 = !!(s && s.status === 401 && (!s.error || s.error === 'user_token_failed' || s.error === 'invalid_token'));
+            if (isAuth401) {
                 const fresh = await this._simklRefreshAccess(Storage.getSimklConn(pid) || sk, pid);
                 if (fresh && fresh !== false) return await fn(fresh);
             }
@@ -262,7 +274,9 @@ Object.assign(App, {
                     if (token && fresh && fresh.user) lists = await AniList.myLists(token, fresh.user.id);
                     else if (fresh && fresh.accessToken) this.trackingError = 'AniList session expired — reconnect in Settings → Tracking.';
                 } else if (active === 'Simkl') {
-                    const sk = Storage.getSimklConn();
+                    const targetPid = profileId;
+                    const sk = Storage.getSimklConn(targetPid);
+                    const startAccountId = (Storage.getTrackerAccount ? Storage.getTrackerAccount('Simkl', targetPid).accountId : ((sk && sk.user && sk.user.id != null) ? String(sk.user.id) : '')) || '';
                     if (sk && sk.accessToken) {
                         /* Phase 3: fallback cards render now; the
                            background hydration upgrades them via
@@ -278,7 +292,7 @@ Object.assign(App, {
                         let cachedLists = (this.trackingCache['Simkl'] || {}).lists || null;
                         if (!cachedLists && typeof TrackStore !== 'undefined') {
                             try {
-                                const stored = await TrackStore.getList('Simkl', Storage.getActiveProfileId());
+                                const stored = await TrackStore.getList('Simkl', targetPid);
                                 if (stored) cachedLists = TrackStore.expandLists(stored.lists);
                             } catch (e) {}
                         }
@@ -286,8 +300,15 @@ Object.assign(App, {
                             cursor: sk.simklActivitiesAt || null,
                             cachedLists: cachedLists,
                             force: !!force,
-                            onCursor: (c) => { const fresh = Storage.getSimklConn(); if (fresh) Storage.saveSimklConn({ ...fresh, simklActivitiesAt: c }); }
-                        }));
+                            onCursor: (c) => {
+                                const fresh = Storage.getSimklConn(targetPid);
+                                if (!fresh || !fresh.accessToken) return;
+                                const curAccountId = (Storage.getTrackerAccount ? Storage.getTrackerAccount('Simkl', targetPid).accountId : ((fresh.user && fresh.user.id != null) ? String(fresh.user.id) : '')) || '';
+                                if (startAccountId !== curAccountId) return;
+                                if (fresh.accessToken !== sk.accessToken && !fresh.refreshToken && !sk.refreshToken) return;
+                                Storage.saveSimklConn({ ...fresh, simklActivitiesAt: c }, targetPid);
+                            }
+                        }), targetPid);
                     }
                 } else if (active === 'MyAnimeList') {
                     const mal = Storage.getMalConn();
@@ -530,6 +551,7 @@ Object.assign(App, {
             const sk = Storage.getSimklConn(pid);
             const ml = Storage.getMalConn(pid);
             const reasons = {};
+            const errors = {};
             /* Per-provider read-compare-write: known state comes
                from the pre-optimistic snapshot when given, else
                RAM/TrackStore. Scope is re-checked after every
@@ -554,10 +576,16 @@ Object.assign(App, {
                 if (d.action === 'hold') { reasons.AniList = 'Tracker list not loaded yet — held to avoid regressing AniList'; return false; }
                 try {
                     const token = await this.anilistAccessToken(pid);
-                    if (!token) return false;
+                    if (!token) {
+                        const err = new Error('AniList session expired — reconnect in Settings → Tracking.');
+                        err.status = 401; err.provider = 'AniList';
+                        errors.AniList = err;
+                        reasons.AniList = err.message;
+                        return false;
+                    }
                     await AniList.saveProgress(token, t.anilistId, d.progress, d.status);
                     return true;
-                } catch (e) { reasons.AniList = (e && e.message) || 'save failed'; return false; }
+                } catch (e) { errors.AniList = e; reasons.AniList = (e && e.message) || 'save failed'; return false; }
             };
             const pushSk = async () => {
                 if (!(sk && sk.accessToken && (progress > 0 || explicit))) return 'skipped';
@@ -574,7 +602,7 @@ Object.assign(App, {
                         await this._simklCall(sk, tok => Trackers.simklSaveProgress(sk.clientId, tok, t, d.progress, d.status), pid);
                     }
                     return true;
-                } catch (e) { reasons.Simkl = (e && e.message) || 'save failed'; return false; }
+                } catch (e) { errors.Simkl = e; reasons.Simkl = (e && e.message) || 'save failed'; return false; }
             };
             const pushMl = async () => {
                 if (!(ml && ml.accessToken && t.malId)) return 'skipped';
@@ -589,9 +617,13 @@ Object.assign(App, {
                         const fresh = await this._malRefreshAccess(ml, pid);
                         if (fresh) r = await this._malRelayPost('/mal/update', { access_token: fresh, anime_id: t.malId, status: malStatus, num_watched_episodes: d.progress });
                     }
-                    if (!r.ok) reasons.MyAnimeList = (r.data && (r.data.error || r.data.message)) || 'save failed';
+                    if (!r.ok) {
+                        const msg = (r.data && (r.data.error_description || r.data.error || r.data.message)) || ('MAL HTTP ' + (r.status || 'error'));
+                        reasons.MyAnimeList = msg;
+                        errors.MyAnimeList = { status: r.status, data: r.data, retryAfter: r.retryAfter, rateLimitRemaining: r.rateLimitRemaining, message: msg, provider: 'MyAnimeList' };
+                    }
                     return !!r.ok;
-                } catch (e) { reasons.MyAnimeList = (e && e.message) || 'save failed'; return false; }
+                } catch (e) { errors.MyAnimeList = e; reasons.MyAnimeList = (e && e.message) || 'save failed'; return false; }
             };
             const settled = await Promise.allSettled([pushAl(), pushSk(), pushMl()]);
             const vals = settled.map(x => (x.status === 'fulfilled' ? x.value : false));
@@ -602,7 +634,7 @@ Object.assign(App, {
                 this.trackingListsAt = 0;
                 Object.values(this.trackingCache).forEach(e => { e.at = 0; });
             }
-            return { attempted: attempted.length, ok, results: { AniList: vals[0], Simkl: vals[1], MyAnimeList: vals[2] }, reasons: reasons };
+            return { attempted: attempted.length, ok, results: { AniList: vals[0], Simkl: vals[1], MyAnimeList: vals[2] }, reasons: reasons, errors: errors };
         };
         const entry = { queued: null, promise: null };
         entry.promise = (async () => {
