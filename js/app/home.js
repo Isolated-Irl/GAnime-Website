@@ -5,52 +5,58 @@ Object.assign(App, {
         return Config.HERO_IDS.map(id => this.titleById(id));
     },
 
-    posterArt(t, cls, inner) {
-        const bg = `background:linear-gradient(155deg, hsl(${t.hue} 65% 44%), hsl(${t.hue + 45} 72% 24%))`;
-        const _poster = this._safeImgUrl(t.poster);
-        if (_poster) {
-            /* Tracker layer Phase 4: a failed poster used to sit
-               as a blank gradient forever. onerror now retries
-               ONCE with a cache-busted URL (a stale edge cache
-               serving a 404 is the common transient failure), then
-               swaps to the letter tile. decoding="async" keeps
-               image decode off the scroll path; loading="lazy"
-               was already there. The tile already reserves its
-               shape via .poster-art { aspect-ratio: 2/3 }, so no
-               layout jump while the image loads. */
-            const letter = this.esc((t.title || '?').charAt(0));
-            return `<div class="poster-art ${cls || ''}" style="${bg}">${inner || ''}<img class="poster-img" src="${_poster}" alt="" loading="lazy" decoding="async" data-letter="${this.esc(letter)}" onerror="App._posterImgError(this)"></div>`;
+    /* Shared artwork: reserved geometry, immediate color/initial, async sharp
+       image, optional ambient fill only after a portrait image has loaded.
+       Never fetch a second thumbnail solely for the placeholder. */
+    artworkHTML(t, {landscape=false, eager=false, cls='', preferred='', fallback=''}={}) {
+        const poster=this._safeImgUrl(t.poster||t.posterXL), cover=this._safeImgUrl(t.cover);
+        const first=this._safeImgUrl(preferred)||(landscape?cover||poster:poster||cover);
+        const second=this._safeImgUrl(fallback)||(first===poster?cover:poster);
+        const letter=this.esc(String(t.title||'?').charAt(0));
+        const hue=Number.isFinite(Number(t.hue))?((Number(t.hue)%360)+360)%360:220;
+        return '<span class="ga-artwork '+(landscape?'ga-art-wide ':'')+cls+'" style="--art-hue:'+hue+'" aria-hidden="true"><span class="ga-art-letter">'+letter+'</span>'+
+            (first?'<img class="ga-art-img" src="'+this.esc(first)+'" data-fallback="'+this.esc(second&&second!==first?second:'')+'" alt="" loading="'+(eager?'eager':'lazy')+'" decoding="async" '+(eager?'fetchpriority="high" ':'')+'onload="App.artworkLoaded(this)" onerror="App.artworkFailed(this)">':'')+'</span>';
+    },
+    artworkLoaded(img) {
+        const slot=img.parentElement;if(!slot||!img.naturalHeight)return;
+        if(slot.classList.contains('ga-art-wide')){
+            const portrait=img.naturalWidth/img.naturalHeight<1.3;
+            slot.classList.toggle('ga-art-contain',portrait);
+            if(portrait){const url=this._safeImgUrl(img.currentSrc||img.src);if(url)slot.style.setProperty('--art-fill','url("'+url+'")');}
+            else slot.style.removeProperty('--art-fill');
         }
-        return `<div class="poster-art ${cls || ''}" style="${bg}">${inner || ''}<span>${this.esc(String(t.title||'?').charAt(0))}</span></div>`;
+        slot.classList.add('ga-art-ready');
+    },
+    artworkFailed(img) {
+        const slot=img.parentElement;if(!slot)return;
+        slot.classList.remove('ga-art-ready','ga-art-contain');slot.style.removeProperty('--art-fill');
+        const next=this._safeImgUrl(img.dataset.fallback);
+        if(next&&next!==img.src){img.dataset.fallback='';img.src=next;return;}
+        img.remove();
+    },
+    posterArt(t, cls, inner) {
+        const landscape=Storage.getSettings().globalCatalogOrientation==='landscape';
+        return '<div class="poster-art '+(cls||'')+'">'+this.artworkHTML(t,{landscape})+(inner||'')+'</div>';
     },
 
-    /* Poster failure handler for posterArt tiles (Phase 4).
-       First failure: one cache-busted retry, same URL + a query
-       flag (new cache key, so a stale edge 404 doesn't repeat).
-       Second failure: drop the broken img and append the letter
-       span — exactly the no-poster tile, badge (if any) intact.
-       The tile's lettered flag stops any duplicate span. */
+    /* Compatibility for older cached markup. */
     _posterImgError(img) {
         if (!img || !img.parentElement) return;
         const tile = img.parentElement;
         if (!img.dataset.retried) {
             img.dataset.retried = '1';
-            img.src = img.src + (img.src.indexOf('?') !== -1 ? '&' : '?') + 'ganime-retry=1';
+            img.src += (img.src.indexOf('?') !== -1 ? '&' : '?') + 'ganime-retry=1';
             return;
         }
         if (tile.dataset.lettered) return;
         tile.dataset.lettered = '1';
-        if (img.remove) img.remove();
-        else img.style.display = 'none';
-        const s = document.createElement('span');
-        s.textContent = (img.dataset && img.dataset.letter) || '?';
-        tile.appendChild(s);
+        img.remove();
+        const letter=document.createElement('span');letter.textContent=img.dataset.letter||'?';tile.appendChild(letter);
     },
 
     posterCardHTML(t, badgeHTML) {
         const s=Storage.getSettings(),landscape=s.globalCatalogOrientation==='landscape';
-        const art=landscape&&t.cover?{...t,poster:t.cover}:t;
-        const artClass=landscape&&!t.cover?'mh-landscape-fallback':'';
+        const artClass=landscape?'mh-art-wide-card':'';
         const meta=[Number(t.score)>0?'★ '+t.score:'',t.year&&t.year!=='—'?t.year:''].filter(Boolean).join(' · ');
         const entry=s.homeLibraryBadge!==false&&Storage.getLocalEntry(t.id);
         const badge=badgeHTML|| (entry&&entry.status?'<span class="mh-library-badge" aria-label="In library">'+this.npIcon('check')+'</span>':'');
@@ -58,7 +64,7 @@ Object.assign(App, {
             <div class="poster-card" data-tid="${this._sid(t.id)}" onclick="App.openDetails('${this._sid(t.id)}')"
                 tabindex="0" role="button" onkeydown="if(event.key==='Escape'){App.hoverOut();event.stopPropagation();}else if(event.key==='Enter'||event.key===' '){event.preventDefault();App.hoverOut();App.openDetails('${this._sid(t.id)}');}"
                 onmouseenter="App.hoverIn(this,'${this._sid(t.id)}')" onmouseleave="App.hoverOut()" onfocus="if(this.matches(':focus-visible'))App.hoverIn(this,'${this._sid(t.id)}',true)" onblur="App.hoverOut()">
-                ${this.posterArt(art, artClass, badge)}
+                ${this.posterArt(t, artClass, badge)}
                 <div class="poster-title">${this.esc(t.title)}</div>
                 ${meta?`<div class="poster-meta">${this.esc(meta)}</div>`:''}
             </div>`;
@@ -674,7 +680,7 @@ Object.assign(App, {
                         return `
                         <div class="cw-card${hidden ? ' cw-card-hidden' : ''}" onclick="App.openStreams('${sid}', ${e.resume ? e.resume.ep : next})"
                             ${cached ? `onmouseenter="App.hoverIn(this,'${sid}')" onmouseleave="App.hoverOut()"` : ''}>
-                            <div class="cw-art" style="${art}"><button type="button" class="cw-play" aria-label="Open sources for ${escFn(name)}" onclick="event.stopPropagation(); App.openStreams('${sid}', ${e.resume ? e.resume.ep : next})">▶</button><button class="cw-dismiss" title="${hidden ? 'Restore to Continue Watching' : 'Hide from Continue Watching'}" aria-label="${hidden ? 'Restore' : 'Hide'} ${escFn(name)}" onclick="event.stopPropagation(); App.${hidden ? 'restoreCw' : 'dismissCw'}('${sid}')">${hidden ? '↩' : '✕'}</button><button class="cw-more" title="More actions" aria-label="More actions for ${escFn(name)}" aria-haspopup="menu" aria-expanded="${menuOpen}" onclick="event.stopPropagation(); App.toggleCwMenu('${sid}', event)">⋯</button></div>
+                            <div class="cw-art">${this.artworkHTML({title:name,poster:meta.poster||t.poster,cover:meta.cover||t.cover,hue:meta.hue||t.hue},{landscape:prefs.continueWatchingStyle!=='poster',preferred:prefs.continueWatchingStyle==='poster'?'':this._safeImgUrl(nextEp?.img)})}<button type="button" class="cw-play" aria-label="Open sources for ${escFn(name)}" onclick="event.stopPropagation(); App.openStreams('${sid}', ${e.resume ? e.resume.ep : next})">▶</button><button class="cw-dismiss" title="${hidden ? 'Restore to Continue Watching' : 'Hide from Continue Watching'}" aria-label="${hidden ? 'Restore' : 'Hide'} ${escFn(name)}" onclick="event.stopPropagation(); App.${hidden ? 'restoreCw' : 'dismissCw'}('${sid}')">${hidden ? '↩' : '✕'}</button><button class="cw-more" title="More actions" aria-label="More actions for ${escFn(name)}" aria-haspopup="menu" aria-expanded="${menuOpen}" onclick="event.stopPropagation(); App.toggleCwMenu('${sid}', event)">⋯</button></div>
                             <div class="cw-info">
                                 <div class="cw-title">${escFn(name)}</div>
                                 <div class="setting-desc">${sub}</div>
@@ -1286,7 +1292,7 @@ Object.assign(App, {
             const mobile = mode === 'banner' ? banner : poster;
             const desktop = mode === 'poster' ? poster : banner;
             const isActive = i === this.heroIndex;
-            return `<picture class="mh-hero-slide ${isActive ? 'active' : ''}" aria-hidden="${isActive ? 'false' : 'true'}"><source media="(min-width:768px)" srcset="${desktop}"><img src="${mobile}" alt="" decoding="async" loading="${isActive ? 'eager' : 'lazy'}" ${isActive ? 'fetchpriority="high"' : ''} onerror="this.onerror=null;this.closest('picture').hidden=true"></picture>`;
+            return `<div class="mh-hero-slide ${isActive ? 'active' : ''}" aria-hidden="${isActive ? 'false' : 'true'}">${this.artworkHTML(h,{landscape:true,eager:isActive,preferred:mode==='poster'?poster:banner,fallback:poster})}</div>`;
         }).join('');
         const dots = heroes.map((h, i) => `<button class="hero-dot ${i === this.heroIndex ? 'active' : ''}" aria-label="Featured anime ${i + 1}" aria-pressed="${i === this.heroIndex ? 'true' : 'false'}" onclick="App.heroGo(${i})"></button>`).join('');
         box.innerHTML = `<div class="hero mh-hero" data-artwork="${mode}"

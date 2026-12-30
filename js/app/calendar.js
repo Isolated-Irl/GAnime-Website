@@ -87,33 +87,58 @@ Object.assign(App, {
         } catch (e) {}
         this.renderCalendar();
     },
-    _calTickUpdate() {
-        const root = document.getElementById('calendarRoot');
-        if (!root) return;
-        const now = new Date();
-        const todayKey = this._calDateKey(now);
-        // Only rebuild if the local day boundary actually flipped.
-        if (this._calSeenDay && this._calSeenDay !== todayKey) {
-            this.renderCalendar();
-            return;
-        }
-        const nowMs = now.getTime();
-        const filter = this._calFilterValue();
-        root.querySelectorAll('.cal2-row[data-airing-at]').forEach(row => {
-            const airingAt = Number(row.dataset.airingAt);
-            if (!airingAt) return;
-            const st = this._calEntryStatus({ airingAt }, nowMs);
-            row.classList.toggle('cal2-aired', st.kind === 'aired');
-            if (filter !== 'all') {
-                const match = filter === 'upcoming' ? st.kind === 'upcoming' : (st.kind === 'aired' || st.kind === 'airing');
-                row.hidden = !match;
-            }
-            const pill = row.querySelector('.cal2-pill');
-            if (pill && st.label) {
-                if (pill.textContent !== st.label) pill.textContent = st.label;
-                pill.className = 'cal2-pill cal2-pill-' + st.kind;
-            }
+    _calMatches(filter,kind) {
+        return filter==='all'||(filter==='upcoming'?kind==='upcoming':kind==='aired'||kind==='airing');
+    },
+    _calCounts(entries,nowMs) {
+        const out={all:entries.length,upcoming:0,aired:0};
+        for(const e of entries){const kind=this._calEntryStatus(e,nowMs).kind;if(kind==='upcoming')out.upcoming++;else if(kind==='aired'||kind==='airing')out.aired++;}
+        return out;
+    },
+    _calApplyVisible(root) {
+        const filter=this._calFilterValue(), counts={all:0,upcoming:0,aired:0};
+        root.querySelectorAll('[data-cal-entry]').forEach(row=>{
+            const kind=row.dataset.calKind;
+            counts.all++;if(kind==='upcoming')counts.upcoming++;else if(kind==='aired'||kind==='airing')counts.aired++;
+            row.hidden=!this._calMatches(filter,kind);
         });
+        root.querySelectorAll('.mh-cal-time-group').forEach(group=>{group.hidden=!group.querySelector('[data-cal-entry]:not([hidden])');});
+        root.querySelectorAll('[data-cal-filter]').forEach(btn=>{
+            const span=btn.querySelector('.mh-cal-filter-count');if(span&&this.calPool)span.textContent=String(counts[btn.dataset.calFilter]||0);
+        });
+        const empty=root.querySelector('.mh-cal-filter-empty');if(empty)empty.hidden=counts[filter]>0;
+    },
+    _calTickUpdate() {
+        const root=document.getElementById('calendarRoot');if(!root)return;
+        const now=new Date(),todayKey=this._calDateKey(now);
+        if(this._calSeenDay&&this._calSeenDay!==todayKey){this.renderCalendar();return;}
+        root.querySelectorAll('[data-cal-entry][data-airing-at]').forEach(row=>{
+            const airingAt=Number(row.dataset.airingAt);if(!airingAt)return;
+            const st=this._calEntryStatus({airingAt},now.getTime());
+            row.dataset.calKind=st.kind;
+            row.classList.toggle('cal2-aired',st.kind==='aired');
+            const pill=row.querySelector('.cal2-pill');
+            if(pill&&st.label){if(pill.textContent!==st.label)pill.textContent=st.label;pill.className='cal2-pill cal2-pill-'+st.kind;}
+        });
+        this._calApplyVisible(root);
+    },
+    openCalDatePicker(ev) {
+        const anchor=ev?.currentTarget;if(!anchor)return;
+        const selected=this._calWeekMonday();selected.setDate(selected.getDate()+(this.calSelectedIdx||0));
+        this._calPickerSelected=this._calDateKey(selected);
+        this._calPickerDate=new Date(selected.getFullYear(),selected.getMonth(),1);
+        this.openPopover({anchor,id:'calDatePopover',ariaLabel:'Choose date',role:'dialog',className:'ga-cal-date-popover',contentHTML:this._calPickerHTML()});
+    },
+    _calPickerHTML() {
+        const m=this._calPickerDate,y=m.getFullYear(),month=m.getMonth(),first=(new Date(y,month,1).getDay()+6)%7,days=new Date(y,month+1,0).getDate();
+        const cells=Array.from({length:first},()=>'<span aria-hidden="true"></span>');
+        for(let n=1;n<=days;n++){const key=this._calDateKey(new Date(y,month,n));cells.push('<button type="button" class="ga-cal-pick-day" aria-label="'+key+'" aria-pressed="'+(key===this._calPickerSelected)+'" data-date="'+key+'" onclick="App.closePopover(false);App.calJumpDate(this.dataset.date)">'+n+'</button>');}
+        return '<div class="ga-cal-picker"><div class="ga-cal-picker-head"><button type="button" aria-label="Previous month" onclick="App.calPickerMove(-1)">‹</button><strong>'+this.esc(m.toLocaleDateString('en-US',{month:'long',year:'numeric'}))+'</strong><button type="button" aria-label="Next month" onclick="App.calPickerMove(1)">›</button></div><div class="ga-cal-picker-grid">'+['M','T','W','T','F','S','S'].map(v=>'<span class="ga-cal-weekday">'+v+'</span>').join('')+cells.join('')+'</div><button type="button" class="ga-cal-pick-today" onclick="App.closePopover(false);App.calToday()">Today</button></div>';
+    },
+    calPickerMove(delta) {
+        if(!this._calPickerDate||this._activePopover?.id!=='calDatePopover')return;
+        this._calPickerDate=new Date(this._calPickerDate.getFullYear(),this._calPickerDate.getMonth()+delta,1);
+        const state=this._activePopover;state.el.querySelector('.ui-popover-body').innerHTML=this._calPickerHTML();state.reposition?.();
     },
     _calStartTick() {
         if (this._calTickTimer) return;
@@ -266,7 +291,6 @@ Object.assign(App, {
                 <button class="cal2-day ${i === this.calSelectedIdx ? 'selected' : ''} ${isToday ? 'is-today' : ''}" aria-pressed="${i===this.calSelectedIdx}" onclick="App.calSelect(${i})">
                     <span class="cal2-day-name">${name}</span>
                     <span class="cal2-day-date">${date.getDate()}</span>
-                    <span class="cal2-day-count">${!this.calPool ? '-' : (count ? String(count) : '—')}</span>
                 </button>`;
         }).join('');
 
@@ -275,12 +299,8 @@ Object.assign(App, {
         const calFilter = this._calFilterValue();
         const nowMs = Date.now();
         const entries = (pool[this._calDateKey(selectedDate)] || []).slice()
-            .sort((a, b) => (Number(a.airingAt) || 0) - (Number(b.airingAt) || 0) || (a.minutes || 0) - (b.minutes || 0))
-            .filter(e => {
-                if (calFilter === 'all') return true;
-                const kind = this._calEntryStatus(e, nowMs).kind;
-                return calFilter === 'upcoming' ? kind === 'upcoming' : (kind === 'aired'||kind==='airing');
-            });
+            .sort((a,b)=>(Number(a.airingAt)||0)-(Number(b.airingAt)||0)||(a.minutes||0)-(b.minutes||0));
+        const counts=this._calCounts(entries,nowMs);
         /* Layout Phase 3: no fake titles, ever. No pool + no
            failure = still loading -> skeletons. No pool +
            failure = no rows (the footer carries the error +
@@ -294,7 +314,7 @@ Object.assign(App, {
             const card=e=>{ const st = this._calEntryStatus(e, nowMs);
                 const sub = e.episode ? 'Episode '+e.episode : 'Episode not specified';
                 return `
-            <div class="cal2-row ${st.kind === 'aired' ? 'cal2-aired' : ''}" ${e.airingAt ? `data-airing-at="${Number(e.airingAt)}"` : ''} ${e.id ? `role="button" tabindex="0" onclick="App.openDetails('${this._sid(e.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();App.openDetails('${this._sid(e.id)}')}"` : ''}>
+            <div class="cal2-row ${st.kind === 'aired' ? 'cal2-aired' : ''}" data-cal-entry data-cal-kind="${st.kind}" ${this._calMatches(calFilter,st.kind)?'':'hidden'} ${e.airingAt ? `data-airing-at="${Number(e.airingAt)}"` : ''} ${e.id ? `role="button" tabindex="0" onclick="App.openDetails('${this._sid(e.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();App.openDetails('${this._sid(e.id)}')}"` : ''}>
                 <div class="cal2-thumb" ${e.id ? `onmouseenter="App.hoverIn(this,'${this._sid(e.id)}')" onmouseleave="App.hoverOut()"` : ''}
                     style="background:linear-gradient(150deg, hsl(${e.hue} 65% 42%), hsl(${e.hue + 40} 70% 26%))">${this._safeImgUrl(e.poster) ? `<img class="cal-poster-img" src="${this._safeImgUrl(e.poster)}" alt="" loading="lazy" decoding="async">` : `<span>${this.esc(String(e.name||'?').charAt(0))}</span>`}</div>
                 <div class="cal2-info">
@@ -319,16 +339,17 @@ Object.assign(App, {
         const busy=this.calLoading||this._calCooldownActive();
         const notice=this.calFailed?'Refresh failed · '+(this.calPool?'Showing saved schedule':'Schedule unavailable'):this.calLoading?'Refreshing…':this._calPartial?'Partial schedule':this._calStale?'Saved schedule':this.calPool?'AniList schedule':'Loading schedule';
         root.innerHTML = `
-        <div class="mh-cal-heading"><h1>Calendar</h1><div class="mh-cal-mobile-date"><input type="date" aria-label="Jump to date" title="Jump to date" value="${this._calDateKey(selectedDate)}" onchange="App.calJumpDate(this.value)"></div><button class="mh-cal-action" aria-label="Refresh schedule" ${busy?'disabled':''} onclick="App.refreshCalendar()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 7v5h-5M20 12a8 8 0 1 0-2 5"/></svg></button></div>
-        <div class="mh-cal-layout"><aside class="mh-cal-sidebar"><div class="mh-cal-nav"><button class="mh-cal-action" aria-label="Previous week" onclick="App.calNav(-1)">‹</button><div class="mh-cal-range"><strong>${rangeLabel}</strong><small>${this.calWeekOffset===0?'This week':this.calWeekOffset===-1?'Last week':this.calWeekOffset===1?'Next week':'Weekly schedule'}</small></div><button class="mh-cal-action" aria-label="Next week" onclick="App.calNav(1)">›</button>${isTodaySelected?'':'<button class="mh-cal-today" onclick="App.calToday()">Today</button>'}</div>
-        <div class="cal2-strip">${strip}</div><div class="mh-cal-date-tools"><label class="mh-cal-date-label">Jump to date<input type="date" aria-label="Jump to date" value="${this._calDateKey(selectedDate)}" onchange="App.calJumpDate(this.value)"></label></div>
-        <div class="mh-cal-tools"><div class="cal2-filters">${['all','upcoming','aired'].map(f=>`<button aria-pressed="${calFilter===f}" class="cal2-filter ${calFilter===f?'active':''}" onclick="App.calSetFilter('${f}')">${f==='all'?'All':f==='upcoming'?'Upcoming':'Aired'}</button>`).join('')}</div><span class="mh-cal-zone">${this.esc(zone.replaceAll('_',' '))}</span></div></aside><section class="mh-cal-agenda" aria-label="Daily release agenda">
-        <div class="mh-cal-day-heading"><h2>${this._calDateKey(selectedDate)===todayKey?'Today · ':''}${selectedDate.toLocaleString('en-US',{weekday:'long',month:'short',day:'numeric'})}</h2><span>${this.calPool?entries.length+' releases':''}</span></div>
+        <div class="mh-cal-heading"><h1>Calendar</h1><div class="mh-cal-mobile-date"><button type="button" class="mh-cal-date-trigger" aria-label="Jump to date" aria-haspopup="dialog" aria-expanded="false" onclick="App.openCalDatePicker(event)">${selectedDate.toLocaleDateString('en-GB',{day:'numeric',month:'short'})} ▾</button></div><button class="mh-cal-action" aria-label="Refresh schedule" ${busy?'disabled':''} onclick="App.refreshCalendar()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 7v5h-5M20 12a8 8 0 1 0-2 5"/></svg></button></div>
+        <div class="mh-cal-layout"><aside class="mh-cal-sidebar"><div class="mh-cal-nav"><button class="mh-cal-action" aria-label="Previous week" onclick="App.calNav(-1)">‹</button><div class="mh-cal-range"><strong>${rangeLabel}</strong><small>${this.calWeekOffset===0?'This week':this.calWeekOffset===-1?'Last week':this.calWeekOffset===1?'Next week':'Weekly schedule'}</small></div><button class="mh-cal-action" aria-label="Next week" onclick="App.calNav(1)">›</button></div>
+        <div class="cal2-strip">${strip}</div><div class="mh-cal-date-tools"><button type="button" class="mh-cal-date-trigger" aria-haspopup="dialog" aria-expanded="false" onclick="App.openCalDatePicker(event)">Jump to date · ${selectedDate.toLocaleDateString('en-GB',{day:'numeric',month:'short'})} ▾</button></div>${isTodaySelected?'':'<div class="mh-cal-today-row"><button class="mh-cal-today" onclick="App.calToday()">Today</button></div>'}
+        <div class="mh-cal-tools"><div class="cal2-filters">${['all','upcoming','aired'].map(f=>`<button data-cal-filter="${f}" aria-pressed="${calFilter===f}" class="cal2-filter ${calFilter===f?'active':''}" onclick="App.calSetFilter('${f}')"><span>${f==='all'?'All':f==='upcoming'?'Upcoming':'Aired'}</span><span class="mh-cal-filter-count">${this.calPool?counts[f]:'–'}</span></button>`).join('')}</div></div></aside><section class="mh-cal-agenda" aria-label="Daily release agenda">
+        <div class="mh-cal-day-heading"><h2>${this._calDateKey(selectedDate)===todayKey?'Today · ':''}${selectedDate.toLocaleString('en-US',{weekday:'long',month:'short',day:'numeric'})}</h2></div>
         <div class="mh-cal-notice" role="status">${this.esc(notice)}${this._calPartial&&notice!=='Partial schedule'?' · Partial schedule':''}${this._calCooldownActive()?' · Retry shortly':''}</div>
-        <div class="cal2-rows">${rows}</div>
+        <div class="cal2-rows">${rows}</div>${this.calPool&&entries.length?`<div class="mh-cal-empty mh-cal-filter-empty" ${counts[calFilter]?'hidden':''}><strong>No matching releases</strong><p>Try another filter or date.</p></div>`:''}
         ${!this.calPool&&(this.calFailed||this._calCooldownActive())?'<div class="mh-cal-empty"><strong>Schedule unavailable</strong><p>Unable to load AniList schedule.</p><button class="mh-cal-today" '+(busy?'disabled':'')+' onclick="App.retryCalendar()">Retry</button></div>':''}</section></div>`;
         const agenda=root.querySelector?.('.mh-cal-agenda');
         if(agenda&&agendaScroll)agenda.scrollTop=agendaScroll;
+        this._calApplyVisible(root);
 
         if (this.currentScreen==='screen-calendar'&&(!this.calPool || this._calStale) && !this.calLoading && !this._calCooldownActive()) {
             this.loadLiveCalendar();
