@@ -547,7 +547,7 @@ const Storage = {
         }
         const k = String(rawId || (anilistId ? 'a' + anilistId : (malId ? 'mal_' + malId : ''))).trim();
         if (!k) return null;
-        const addedAt = (typeof item.addedAt === 'number' && isFinite(item.addedAt) && item.addedAt > 0) ? item.addedAt : Date.now();
+        const addedAt = (typeof item.addedAt === 'number' && isFinite(item.addedAt) && item.addedAt > 0) ? item.addedAt : 0;
         // Legacy full title snapshot: seed device-local meta cache once
         if (seedList && item.title && !('k' in item && Object.keys(item).length <= 4)) {
             seedList.push({
@@ -583,12 +583,11 @@ const Storage = {
         if (!Array.isArray(folders)) return [];
         const seedCache = !!(opts && opts.seedCache);
         const seedList = seedCache ? [] : null;
-        const now = Date.now();
         const out = folders.filter(f => f && typeof f === 'object' && String(f.name || '').trim()).map((f, idx) => {
             const name = String(f.name).trim();
             const id = String(f.id || ('col_' + idx + '_' + name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')));
             const order = (typeof f.order === 'number' && isFinite(f.order)) ? f.order : idx;
-            const updatedAt = (typeof f.updatedAt === 'number' && isFinite(f.updatedAt) && f.updatedAt > 0) ? f.updatedAt : now;
+            const updatedAt = (typeof f.updatedAt === 'number' && isFinite(f.updatedAt) && f.updatedAt > 0) ? f.updatedAt : 0;
             const items = (Array.isArray(f.items) ? f.items : [])
                 .map(it => this._slimCollectionItem(it, seedList))
                 .filter(Boolean);
@@ -664,6 +663,22 @@ const Storage = {
         const uw = this.getUnwatched(pid);
         if (titleId in uw) {
             this.setUnwatched(titleId, false, pid);
+        }
+        const cwKey = 'ganime_cw_dismissed_' + pid;
+        const cwMap = this._read(cwKey, {}) || {};
+        if (titleId in cwMap) {
+            delete cwMap[titleId];
+            try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('cwDismissed', pid, titleId); } catch (e) {}
+            this._write(cwKey, cwMap);
+        }
+        const myList = this.getMyList(pid);
+        if (Array.isArray(myList) && myList.includes(titleId)) {
+            const nextList = myList.filter(id => id !== titleId);
+            const tsKey = 'ganime_mylist_ts_' + pid;
+            const myTs = this._read(tsKey, {}) || {};
+            if (titleId in myTs) { delete myTs[titleId]; this._write(tsKey, myTs); }
+            try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('mylist', pid, titleId); } catch (e) {}
+            this._write('ganime_mylist_' + pid, nextList);
         }
         this._emitCwDirty('library-remove');
     },

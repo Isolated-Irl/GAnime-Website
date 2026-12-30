@@ -408,20 +408,55 @@ test('websiteCollections slims legacy snapshots, seeds meta cache, and supports 
     assert.deepStrictEqual(Object.keys(slim[0].items[0]).sort(), ['addedAt', 'anilistId', 'k', 'malId']);
     assert.strictEqual(ctx.Storage.getCachedMeta('a501').data.title, 'Legacy Title');
 
-    // Firestore collectLocal also slims legacy snapshots
+    // collectLocal preserves legacy snapshots until user edits (no silent boot overwrite/loop for older clients)
     const collected = ctx.Sync.collectLocal();
-    const colItem = collected.byProfile.p1.settings.websiteCollections[0].items[0];
-    assert.strictEqual('synopsis' in colItem, false);
-    assert.strictEqual('title' in colItem, false);
+    const legacyItem = collected.byProfile.p1.settings.websiteCollections[0].items[0];
+    assert.strictEqual(legacyItem.title, 'Legacy Title');
 
-    // Rename, reorder, delete
+    // Deterministic _slimCollections (missing timestamps default to 0, not Date.now())
+    const s1 = ctx.Storage._slimCollections([{ name: 'Det', items: [{ id: 'a1' }] }]);
+    const s2 = ctx.Storage._slimCollections([{ name: 'Det', items: [{ id: 'a1' }] }]);
+    assert.strictEqual(s1[0].updatedAt, 0);
+    assert.strictEqual(s1[0].items[0].addedAt, 0);
+    assert.strictEqual(ctx.Sync.canonicalEqual(s1, s2), true);
+
+    // Rename, reorder, delete — user edit writes slim refs cleanly
     assert.strictEqual(ctx.App.renameCollection(0, 'Top Picks', null), true);
+    const savedColItem = ctx.Storage.getSettings().websiteCollections[0].items[0];
+    assert.strictEqual('synopsis' in savedColItem, false);
+    assert.strictEqual('title' in savedColItem, false);
     assert.strictEqual(ctx.App._collectionsNormalized()[0].name, 'Top Picks');
     assert.strictEqual(ctx.App.moveCollection(0, 1, null), true);
     assert.strictEqual(ctx.App._collectionsNormalized()[1].name, 'Top Picks');
     assert.strictEqual(await ctx.App.deleteCollection(0, null), true);
     assert.strictEqual(ctx.App._collectionsNormalized().length, 1);
     assert.strictEqual(ctx.App._collectionsNormalized()[0].name, 'Top Picks');
+});
+
+test('removeFromLibraryAndReset records tombstones for all synced buckets and manual checkmarks bypass clip guard', () => {
+    const { ctx } = makeSandbox();
+    const id = 'a812';
+    ctx.Storage.setLocalStatus(id, 'Watching', { title: 'Remove Me', total: 12 });
+    ctx.Storage.setWatchedEps(id, [1, 2], { title: 'Remove Me', total: 12 });
+    ctx.Storage.saveResume({ id, title: 'Remove Me', duration: 24 }, 3, 300, 1440);
+    ctx.Storage.setUnwatched(id, true, 'p1');
+    ctx.App.dismissCw(id);
+    ctx.Storage.toggleMyList(id, 'p1');
+
+    ctx.Storage.removeFromLibraryAndReset(id, 'p1');
+    const del = ctx.Sync._getDeleted();
+    assert(del.resumes && del.resumes.p1 && del.resumes.p1[id] > 0, 'resumes tombstone recorded');
+    assert(del.watched && del.watched.p1 && del.watched.p1[id] && del.watched.p1[id][1] > 0 && del.watched.p1[id][2] > 0, 'watched tombstones recorded');
+    assert(del.locallib && del.locallib.p1 && del.locallib.p1[id] > 0, 'locallib tombstone recorded');
+    assert(del.unwatched && del.unwatched.p1 && del.unwatched.p1[id] > 0, 'unwatched tombstone recorded');
+    assert(del.cwDismissed && del.cwDismissed.p1 && del.cwDismissed.p1[id] > 0, 'cwDismissed tombstone recorded');
+    assert(del.mylist && del.mylist.p1 && del.mylist.p1[id] > 0, 'mylist tombstone recorded');
+    assert(!ctx.Storage.getMyList('p1').includes(id));
+    assert(!(id in ctx.App._cwDismissed()));
+
+    // Manual episode checkmark (no opts.seconds) is never blocked by shouldTrackClip
+    ctx.Tracker.setProgress({ id: 'a813', title: 'Unknown Dur' }, 1, undefined, { epsSet: [1], push: false });
+    assert.deepStrictEqual([...ctx.Storage.getWatched('p1').a813.eps], [1]);
 });
 
 test('ganime-cw-dirty refreshes CW, Hide triggers Undo toast, and SW is ganime-shell-v73', () => {
