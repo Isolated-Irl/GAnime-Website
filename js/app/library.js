@@ -192,7 +192,7 @@ Object.assign(App, {
     },
     _libRemoteRecords(lists){
         const seen=new Set(),entries=[];
-        for(const [key,g] of Object.entries(lists||{}))for(const e of g.entries||[]){
+        for(const [key,g] of Object.entries(lists||{}))for(const e of g?.entries||[]){
             if(!e?.media?.id)continue;
             const m=e.media,k=m.anilistId?'a'+m.anilistId:m.malId?'m'+m.malId:m.id;
             if(seen.has(k))continue;seen.add(k);

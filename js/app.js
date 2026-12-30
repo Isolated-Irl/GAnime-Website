@@ -314,7 +314,7 @@ const App = {
     },
 
     openPopover({ anchor, id = '', items = [], selected = null, ariaLabel = 'Menu', role = 'menu', align = 'auto', onSelect = null, onClose = null, className = '', contentHTML = '' } = {}) {
-        if (!anchor || typeof document === 'undefined') return null;
+        if (!anchor || !anchor.isConnected || typeof document === 'undefined') return null;
         if (this._activePopover && this._activePopover.anchor === anchor && (!id || this._activePopover.id === id)) {
             this.closePopover(true);
             return null;

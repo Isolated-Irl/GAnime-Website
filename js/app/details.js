@@ -523,6 +523,8 @@ Object.assign(App, {
         <div class="mh-d-tools">${t.trailerId?'<button type="button" class="mh-d-sec-btn" onclick="App.openTrailer()">Trailer</button>':''}<button type="button" class="mh-d-sec-btn" onclick="App.openTrackingEditor('\''+id+'\')">Tracking</button><button type="button" class="mh-d-icon mh-d-more-btn" aria-label="More anime actions" aria-haspopup="menu" aria-expanded="false" onclick="App.toggleDetailsMore(event, ${!!allWatchedLocal})">⋯</button></div>
         ${progress}</aside><section id="mhEpisodeSection" class="mh-d-episodes">${this.episodesSectionHtml(t)}</section></div></div>`;
         if(searchFocused){const el=box.querySelector('#mhEpSearch');el?.focus({preventScroll:true});try{el?.setSelectionRange(searchStart,searchEnd);}catch(e){}}
+        const bImg=box.querySelector?.('.mh-d-banner-img');
+        if(bImg&&bImg.complete&&bImg.naturalHeight&&bImg.naturalWidth/bImg.naturalHeight<1.25)bImg.closest?.('.mh-d-banner')?.classList.add('is-ambient');
         this._mhSyncOverview(box);
     },
     toggleDetailsMore(ev, allWatchedLocal){
