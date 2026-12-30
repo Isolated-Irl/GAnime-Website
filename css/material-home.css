@@ -1702,3 +1702,25 @@ body.glass-off .ui-popover{backdrop-filter:none;-webkit-backdrop-filter:none}
 body:has(:is(#screen-home,#screen-search,#screen-seeall,#screen-library,#screen-calendar,#screen-details,#screen-streams).active-screen) #floatingNav{box-shadow:none;border:1px solid #ffffff26}
 @media(max-width:360px){body:has(:is(#screen-home,#screen-search,#screen-seeall,#screen-library,#screen-calendar,#screen-details,#screen-streams).active-screen) #floatingNav .nav-tab.active{padding-inline:11px}}
 @media(prefers-reduced-motion:reduce){.ga-artwork>.ga-art-picture>.ga-art-img{transition:none}}
+
+/* Shared artwork and Library/Search presentation. */
+:is(#screen-home,#screen-search,#screen-seeall,#screen-library,#screen-calendar) :is(.result-thumb,.mh-lib-thumb,.cal2-thumb){position:relative;overflow:hidden;border-radius:12px}
+:is(#screen-home,#screen-search,#screen-seeall,#screen-library,#screen-calendar) :is(.result-thumb,.mh-lib-thumb,.cal2-thumb) .ga-art-letter{font-size:22px}
+#screen-search .search-toprow{gap:8px}
+#screen-search .search-clear{width:44px;height:44px;right:3px}
+#screen-search .tag-filter-input{border-radius:999px}
+#screen-library .mh-lib-sources{width:100%;max-width:none;margin-bottom:16px}
+#screen-library .mh-lib-search{max-width:none;margin-bottom:12px}
+#screen-library .mh-lib-search button{min-width:44px;height:44px}
+#screen-library .mh-lib-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:none}
+#screen-library .mh-lib-toolbar .mh-lib-status{display:none}
+#screen-library .mh-lib-toolbar .mh-lib-select:not(.mh-lib-status){flex:1 1 148px;max-width:300px}
+#screen-library .mh-lib-toolbar .mh-lib-views{margin-left:auto}
+#screen-library .mh-lib-status-chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:4px 2px;margin-top:12px;overscroll-behavior-inline:contain}
+#screen-library .mh-lib-status-chips::-webkit-scrollbar{display:none}
+#screen-library .mh-lib-status-chips button{flex:none;min-height:44px;border:var(--ui-border);border-radius:999px;background:var(--ui-surface);padding:8px 14px;color:var(--text-secondary);white-space:nowrap;font-size:13px}
+#screen-library .mh-lib-status-chips button.on{background:var(--accent);color:var(--on-accent)}
+#screen-library .mh-lib-list-card{border-radius:20px;padding:12px;background:var(--ui-surface)}
+#screen-library .lib-ep-badge{border-radius:999px;padding:4px 8px}
+#screen-library .lib-prog .wavy-track{height:5px}
+#screen-library .mh-lib-summary{margin:16px 0}

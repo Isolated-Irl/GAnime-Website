@@ -316,7 +316,7 @@ Object.assign(App, {
                 return `
             <div class="cal2-row ${st.kind === 'aired' ? 'cal2-aired' : ''}" data-cal-entry data-cal-kind="${st.kind}" ${this._calMatches(calFilter,st.kind)?'':'hidden'} ${e.airingAt ? `data-airing-at="${Number(e.airingAt)}"` : ''} ${e.id ? `role="button" tabindex="0" onclick="App.openDetails('${this._sid(e.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();App.openDetails('${this._sid(e.id)}')}"` : ''}>
                 <div class="cal2-thumb" ${e.id ? `onmouseenter="App.hoverIn(this,'${this._sid(e.id)}')" onmouseleave="App.hoverOut()"` : ''}
-                    style="background:linear-gradient(150deg, hsl(${e.hue} 65% 42%), hsl(${e.hue + 40} 70% 26%))">${this._safeImgUrl(e.poster) ? `<img class="cal-poster-img" src="${this._safeImgUrl(e.poster)}" alt="" loading="lazy" decoding="async">` : `<span>${this.esc(String(e.name||'?').charAt(0))}</span>`}</div>
+                    >${this.artworkHTML({title:e.name,poster:e.poster,hue:e.hue})}</div>
                 <div class="cal2-info">
                     <div class="cal2-title">${this.esc(e.name)}</div>
                     <div class="cal2-sub">${this.esc(sub)}</div>

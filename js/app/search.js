@@ -246,12 +246,22 @@ Object.assign(App, {
     },
     togglePanel(name){
         if(!this.searchState.filtersOpen)return;
+        const labels={year:'Year',season:'Season',format:'Format',status:'Airing status',country:'Country of origin'};
+        if(Object.prototype.hasOwnProperty.call(labels,name)&&typeof this.openPopover==='function'){
+            if(this.searchState.panel){this.searchState.panel=null;this._syncSearchToolbar();}
+            const anchor=document.querySelector('#searchBar [data-filter-key="'+name+'"]');if(!anchor)return;
+            const pairs=name==='year'?Array.from({length:Math.max(1,new Date().getFullYear()+4-1940)},(_,i)=>{const y=String(new Date().getFullYear()+3-i);return [y,y];}):name==='season'?this.SEASONS:name==='format'?this.FORMATS:name==='country'?this.COUNTRIES:this.STATUSES;
+            this.openPopover({anchor,id:'searchFilter-'+name,ariaLabel:labels[name],role:'listbox',selected:this.searchState[name]||'',items:[{value:'',label:'Any'},...pairs.map(([value,label])=>({value,label}))],onSelect:v=>this.setSingleFilter(name,v)});
+            return;
+        }
+        if(this._activePopover?.id?.startsWith('searchFilter-'))this.closePopover(false,true);
         const opening=this.searchState.panel!==name;
         this.searchState.panel=opening?name:null;
         this._syncSearchToolbar({focusKey:name});
         if(opening&&name==='tags'&&!this.tagList.length)this.loadSearchTags();
     },
     toggleFilters(){
+        if(this._activePopover?.id?.startsWith('searchFilter-'))this.closePopover(false,true);
         const s=this.searchState;
         s.filtersOpen=!s.filtersOpen;
         if(!s.filtersOpen)s.panel=null;
@@ -377,6 +387,7 @@ Object.assign(App, {
     },
 
     clearAllFilters() {
+        if(this._activePopover?.id?.startsWith('searchFilter-'))this.closePopover(false,true);
         const {q,view,sort,filtersOpen}=this.searchState;
         this.searchState = Object.assign(this.defaultSearchState(), { q,view,sort,filtersOpen });
         this._syncSearchToolbar();
@@ -435,9 +446,9 @@ Object.assign(App, {
 
     resultRowHTML(t) {
         return `
-            <div class="result-row" role="button" tabindex="0" onkeydown="if(event.key==='Escape'){App.hoverOut();event.stopPropagation();}else if(event.key==='Enter'||event.key===' '){event.preventDefault();App.hoverOut();App.openDetails('${this._sid(t.id)}')}" onclick="App.openDetails('${this._sid(t.id)}')"
+            <div class="result-row" data-tid="${this._sid(t.id)}" role="button" tabindex="0" onkeydown="if(event.key==='Escape'){App.hoverOut();event.stopPropagation();}else if(event.key==='Enter'||event.key===' '){event.preventDefault();App.hoverOut();App.openDetails('${this._sid(t.id)}')}" onclick="App.openDetails('${this._sid(t.id)}')"
                 onmouseenter="App.hoverIn(this,'${this._sid(t.id)}')" onmouseleave="App.hoverOut()" onfocus="if(this.matches(':focus-visible'))App.hoverIn(this,'${this._sid(t.id)}',true)" onblur="App.hoverOut()">
-                <div class="result-thumb" style="background:linear-gradient(150deg, hsl(${t.hue} 65% 42%), hsl(${t.hue + 40} 70% 26%))">${this._safeImgUrl(t.poster) ? `<img class="cal-poster-img" src="${this._safeImgUrl(t.poster)}" alt="" loading="lazy" decoding="async">` : `<span>${this.esc(String(t.title||'?').charAt(0))}</span>`}</div>
+                <div class="result-thumb">${this.artworkHTML(t)}</div>
                 <div class="cal2-info">
                     <div class="cal2-title">${this.esc(t.title)}</div>
                     <div class="cal2-sub">${[Number(t.score)>0?'★ '+t.score:'',t.year&&t.year!=='—'?t.year:'',t.type,t.eps?t.eps+' eps':'',(t.genres||[]).slice(0,3).join(', ')].filter(Boolean).map(v=>this.esc(String(v))).join(' · ')}</div>
