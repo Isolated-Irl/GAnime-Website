@@ -1180,17 +1180,22 @@ const Sync = {
                    key-bearing addons; since 2026-10-28 those
                    sync too, so the merged list holds them.) */
                 try {
-                    const mergedAddons = Array.isArray(s.addons) ? s.addons : [];
+                    const allDeleted = this._mergeDeleted(this._getDeleted(), doc.deleted || {});
+                    const tomb = ((allDeleted.addons || {})[pid]) || {};
+                    const survives = a => {
+                        if (!a) return false;
+                        const key = a.manifestUrl || a.id;
+                        const t = key && tomb[key];
+                        return !t || (typeof a.addedAt === 'number' && this._clampTs(a.addedAt) > this._clampTs(t));
+                    };
+                    const mergedAddons = (Array.isArray(s.addons) ? s.addons : []).filter(survives);
                     const mergedUrls = new Set(mergedAddons.map(a => a.manifestUrl || a.id));
-                    const tomb = ((doc.deleted && doc.deleted.addons && doc.deleted.addons[pid]) || {});
                     let existing = [];
                     try { existing = JSON.parse(localStorage.getItem('ganime_addons_' + pid) || '[]') || []; } catch (e) { existing = []; }
                     const kept = (Array.isArray(existing) ? existing : []).filter(a => {
                         const key = a.manifestUrl || a.id;
                         if (!key || mergedUrls.has(key)) return false;
-                        const t = tomb[key];
-                        if (t && (typeof a.addedAt !== 'number' || a.addedAt <= t)) return false;
-                        return true;
+                        return survives(a);
                     });
                     localStorage.setItem('ganime_addons_' + pid, JSON.stringify(mergedAddons.concat(kept)));
                 } catch (e) {}
@@ -1481,7 +1486,9 @@ const Sync = {
             new Set(Object.keys(ls0.settings || {}).concat(Object.keys(cs.settings || {}))).forEach(k => {
                 const lt = this._clampTs(lSetTs[k] || 0) || this._clampTs(lTs.settings || 0);
                 const ct = this._clampTs(cSetTs[k] || 0) || this._clampTs(cTs.settings || 0);
-                const fromCloud = ct > lt;
+                const hasLocal = Object.prototype.hasOwnProperty.call(ls0.settings || {}, k);
+                const hasCloud = Object.prototype.hasOwnProperty.call(cs.settings || {}, k);
+                const fromCloud = hasCloud && (!hasLocal || ct > lt);
                 mergedSettings[k] = fromCloud ? (cs.settings || {})[k] : (ls0.settings || {})[k];
                 const stamp = Math.max(this._clampTs(lSetTs[k] || 0), this._clampTs(cSetTs[k] || 0));
                 if (stamp) mergedSettingsTs[k] = stamp;

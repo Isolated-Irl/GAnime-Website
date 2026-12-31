@@ -5,25 +5,54 @@ Object.assign(App, {
        addons installed before the flag was stored: re-reads the
        manifest in the background and re-renders once it lands.
        Refresh does the same thing manually. */
+    _addonScope() {
+        return { account: Storage._ownerSuffix(), profile: Storage.getActiveProfileId(), owner: Storage.getAddonOwnerId() };
+    },
+    _addonScopeLive(scope) {
+        const now = this._addonScope();
+        return now.account === scope.account && now.profile === scope.profile && now.owner === scope.owner;
+    },
+    _addonKey(a) { return a && (a.manifestUrl || a.id || a.uid); },
+    _addonSame(a, b) {
+        return !!a && !!b && this._addonKey(a) === this._addonKey(b) && (a.addedAt || 0) === (b.addedAt || 0);
+    },
+    _addonTarget(index) {
+        const scope = this._addonScope();
+        const list = Storage.getAddons(scope.owner);
+        if (this._addonView && !this._addonScopeLive(this._addonView.scope)) return null;
+        const shown = this._addonView ? this._addonView.addons[index] : list[index];
+        const idx = list.findIndex(x => this._addonSame(x, shown));
+        return idx < 0 ? null : { scope, list, idx, current: list[idx] };
+    },
+    _saveAddonList(list, scope) {
+        if (!this._addonScopeLive(scope)) return false;
+        if (Storage.saveAddons(list, scope.owner) === false) {
+            this.addonStatus('Could not save changes. Check device storage and try again.');
+            return false;
+        }
+        return true;
+    },
     detectAddonConfig(addons) {
         if (!this._configDetectTried) this._configDetectTried = new Set();
+        const scope = this._addonScope();
         addons.forEach(a => {
-            if (a.configurable !== undefined || this._configDetectTried.has(a.uid)) return;
-            this._configDetectTried.add(a.uid);
+            const attempt = JSON.stringify([scope.account, scope.owner, this._addonKey(a), a.addedAt || 0]);
+            if (a.configurable !== undefined || this._configDetectTried.has(attempt)) return;
+            this._configDetectTried.add(attempt);
             Addons.fetchManifest(a.manifestUrl).then(fresh => {
-                const list = Storage.getAddons();
-                const idx = list.findIndex(x => x.uid === a.uid);
-                if (idx >= 0) {
+                if (!this._addonScopeLive(scope)) return;
+                const list = Storage.getAddons(scope.owner);
+                const idx = list.findIndex(x => this._addonSame(x, a));
+                if (idx >= 0 && list[idx].configurable === undefined) {
                     list[idx].configurable = fresh.configurable;
-                    Storage.saveAddons(list);
-                    if (this.settingsPage === 'addons') this.renderSettings();
+                    if (this._saveAddonList(list, scope) && this.settingsPage === 'addons') this.renderSettings();
                 }
             }).catch(() => { /* stays unknown until next visit / Refresh */ });
         });
     },
 
     openAddonConfigure(index) {
-        const a = (Storage.getAddons() || [])[index];
+        const a = this._addonTarget(index)?.current;
         if (!a) return;
         /* Stremio convention: the configure page lives at the
            addon's base URL + /configure. */
@@ -33,6 +62,7 @@ Object.assign(App, {
 
     pageAddons() {
         const addons = Storage.getAddons();
+        this._addonView = { scope: this._addonScope(), addons };
         this.detectAddonConfig(addons);
         const ownerId = Storage.getAddonOwnerId();
         const sharing = ownerId !== Storage.getActiveProfileId();
@@ -90,10 +120,12 @@ Object.assign(App, {
         const input = document.getElementById('addonUrlInput');
         const url = input ? input.value : '';
         if (!url.trim()) { this.addonStatus('Paste an addon manifest URL first.'); return; }
+        const scope = this._addonScope();
         this.addonStatus('Fetching manifest…');
         try {
             const record = await Addons.fetchManifest(url);
-            const addons = Storage.getAddons();
+            if (!this._addonScopeLive(scope)) return;
+            const addons = Storage.getAddons(scope.owner);
             if (addons.some(a => a.manifestUrl === record.manifestUrl)) {
                 this.addonStatus(record.name + ' is already installed.');
                 return;
@@ -103,19 +135,18 @@ Object.assign(App, {
                only because its addedAt beats the tombstone. */
             record.addedAt = Date.now();
             addons.push(record);
-            Storage.saveAddons(addons);
-            this.openSettingsPage('addons');
+            if (this._saveAddonList(addons, scope) && this.settingsPage === 'addons') this.openSettingsPage('addons');
         } catch (e) {
-            this.addonStatus('Could not install: ' + e.message);
+            if (this._addonScopeLive(scope)) this.addonStatus('Could not install the add-on. Check its URL and connection.');
         }
     },
 
     setAddonEnabled(index, checked, el) {
-        const addons = Storage.getAddons();
-        if (addons[index]) {
-            addons[index].enabled = checked;
-            Storage.saveAddons(addons);
-        }
+        const target = this._addonTarget(index);
+        if (!target) { if (el) el.checked = !checked; return; }
+        const { scope, list, idx } = target;
+        list[idx].enabled = checked;
+        if (!this._saveAddonList(list, scope)) { if (el) el.checked = !checked; return; }
         /* Instant feedback (2026-10-24, card layout 2026-10-27): the
            state pill is rendered text, so before this fix it only
            changed on the next full render (page switch) — the toggle
@@ -132,52 +163,52 @@ Object.assign(App, {
     },
 
     async refreshAddon(index) {
-        const addons = Storage.getAddons();
-        const current = addons[index];
-        if (!current) return;
+        const target = this._addonTarget(index);
+        if (!target) return;
+        const { scope, current } = target;
         this.addonStatus('Refreshing ' + current.name + '…');
         try {
             const fresh = await Addons.fetchManifest(current.manifestUrl);
-            fresh.enabled = current.enabled;
-            /* Keep the original install time: a refresh must not
-               look like a re-install, or it would beat a delete
-               tombstone it should obey. */
-            fresh.addedAt = current.addedAt || 0;
-            addons[index] = fresh;
-            Storage.saveAddons(addons);
-            this.openSettingsPage('addons');
+            if (!this._addonScopeLive(scope)) return;
+            const list = Storage.getAddons(scope.owner);
+            const idx = list.findIndex(x => this._addonSame(x, current));
+            if (idx < 0) return; // Deleted or reinstalled while awaiting the manifest.
+            list[idx] = { ...list[idx], ...fresh, enabled: list[idx].enabled, addedAt: list[idx].addedAt || 0 };
+            if (this._saveAddonList(list, scope) && this.settingsPage === 'addons') this.openSettingsPage('addons');
         } catch (e) {
-            this.addonStatus('Refresh failed: ' + e.message);
+            if (this._addonScopeLive(scope)) this.addonStatus('Refresh failed. Check the connection and try again.');
         }
     },
 
-    removeAddon(index) {
-        const addons = Storage.getAddons();
-        const current = addons[index];
-        if (!current) return;
-        if (!confirm('Remove ' + current.name + '?')) return;
-        /* Sync tombstone (2026-10-26): the list being edited
-           belongs to the addon OWNER (sharing profiles edit the
-           primary's list), so the tombstone is keyed by owner. */
+    async removeAddon(index) {
+        const target = this._addonTarget(index);
+        if (!target) return;
+        const { scope, current } = target;
+        const ok = typeof UI !== 'undefined' && typeof UI.confirm === 'function'
+            ? await UI.confirm({ title: 'Remove add-on?', message: 'Remove ' + current.name + '?', confirmText: 'Remove', cancelText: 'Cancel', danger: true })
+            : confirm('Remove ' + current.name + '?');
+        if (!ok || !this._addonScopeLive(scope)) return;
+        const list = Storage.getAddons(scope.owner);
+        const idx = list.findIndex(x => this._addonSame(x, current));
+        if (idx < 0) return;
+        list.splice(idx, 1);
+        if (!this._saveAddonList(list, scope)) return;
         try {
             if (typeof Sync !== 'undefined' && Sync.recordDeleted) {
-                Sync.recordDeleted('addons', Storage.getAddonOwnerId(), current.manifestUrl || current.id);
+                Sync.recordDeleted('addons', scope.owner, this._addonKey(current));
             }
         } catch (e) {}
-        addons.splice(index, 1);
-        Storage.saveAddons(addons);
-        this.openSettingsPage('addons');
+        if (this.settingsPage === 'addons') this.openSettingsPage('addons');
     },
 
     moveAddon(index, dir) {
-        const addons = Storage.getAddons();
-        const target = index + dir;
-        if (target < 0 || target >= addons.length) return;
-        const tmp = addons[index];
-        addons[index] = addons[target];
-        addons[target] = tmp;
-        Storage.saveAddons(addons);
-        this.openSettingsPage('addons');
+        const item = this._addonTarget(index);
+        if (!item) return;
+        const { scope, list, idx } = item;
+        const target = idx + dir;
+        if (target < 0 || target >= list.length) return;
+        [list[idx], list[target]] = [list[target], list[idx]];
+        if (this._saveAddonList(list, scope) && this.settingsPage === 'addons') this.openSettingsPage('addons');
     },
 
 });

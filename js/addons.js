@@ -42,11 +42,12 @@ const Addons = {
 
     /* Fetch with a timeout (addons cold-start in 15-30s+, so 25s,
        not 10s). AbortError is mapped to a friendly timed-out error. */
-    async _fetchTimeout(url, opts, ms) {
+    async _fetchTimeout(url, opts, ms, consume) {
         const ctrl = new AbortController();
         const t = setTimeout(() => ctrl.abort(), ms || 25000);
         try {
-            return await fetch(url, Object.assign({}, opts || {}, { signal: ctrl.signal }));
+            const res = await fetch(url, Object.assign({}, opts || {}, { signal: ctrl.signal }));
+            return consume ? await consume(res) : res;
         } catch (e) {
             if (e && e.name === 'AbortError') throw new Error('Timed out — the addon did not answer in time');
             throw e;
@@ -65,10 +66,13 @@ const Addons = {
     async fetchManifest(input) {
         const url = this._upgradeHttps(this.normalizeManifestUrl(input));
         if (!url) throw new Error('Paste an addon URL first');
-        const res = await this._fetchTimeout(url, {}, 25000);
-        if (!res.ok) throw new Error('Manifest fetch failed (HTTP ' + res.status + ')');
-        let m;
-        try { m = await res.json(); } catch (e) { throw new Error('That URL did not return JSON'); }
+        const m = await this._fetchTimeout(url, {}, 25000, async res => {
+            if (!res.ok) throw new Error('Manifest fetch failed (HTTP ' + res.status + ')');
+            try { return await res.json(); } catch (e) {
+                if (e && e.name === 'AbortError') throw e;
+                throw new Error('That URL did not return JSON');
+            }
+        });
         if (!m || !m.id || !m.name) throw new Error('Not a valid addon manifest (missing id/name)');
         /* idPrefixes can live at the top level OR inside each
            resource object (Torrentio puts them on the stream

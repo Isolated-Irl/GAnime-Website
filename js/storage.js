@@ -155,7 +155,8 @@ const Storage = {
                the episode cache to save an unrelated write. Log
                and continue — the session stays usable, only this
                write is lost. */
-            try { console.warn('[GAnime] storage write failed for ' + key + ': ' + (e && e.message)); } catch (e2) {}
+            try { console.warn('[GAnime] storage write failed'); } catch (e2) {}
+            return false;
         }
         /* Phase 2 cloud sync (2026-10-26): user-data writes mark
            the store dirty so Sync pushes a batched copy after a
@@ -175,6 +176,7 @@ const Storage = {
         } catch (e) {}
         /* Multi-tab: tell other tabs which store changed. */
         try { this._broadcast(key); } catch (e) {}
+        return true;
     },
 
     /* --- Auth --- */
@@ -406,7 +408,7 @@ const Storage = {
                 return Object.assign({}, a, { updatedAt: now });
             });
         }
-        this._write('ganime_addons_' + this.getAddonOwnerId(profileId), list);
+        return this._write('ganime_addons_' + this.getAddonOwnerId(profileId), list);
     },
 
     /* --- Stream ID map (global: ganime_idmap) ---
