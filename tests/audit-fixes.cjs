@@ -652,9 +652,191 @@ test('Enhancements hero swipe bound once, no duplicate countdown chip, Library n
     assert(settings.includes('movi-player by MrUjjwalG'), 'Historical movi-player credit must remain');
 
     const sw = read('sw.js');
-    assert(sw.includes("const CACHE = 'ganime-shell-v78';"), 'SW must be ganime-shell-v78');
+    assert(sw.includes("const CACHE = 'ganime-shell-v79';"), 'SW must be ganime-shell-v79');
     assert(sw.includes("k.startsWith('ganime-shell-') && k !== CACHE"), 'SW activate must delete only ganime-shell-* caches');
     assert(!/\.then\(\(\) => self\.skipWaiting\(\)\)\s*\.catch\(\(\) => \{\}\)/.test(sw), 'SW install must not silently swallow precache failures');
+});
+
+// ---------------------------------------------------------------------------
+// 9. Follow-up patch regressions: tombstone rollback, meta failures, partial multi-store, DOM churn
+// ---------------------------------------------------------------------------
+test('Successful local deletion rolls back when Sync.recordDeleted returns false or throws', async () => {
+    const { ctx, toasts } = createEnv();
+    ctx.App = { esc: v => String(v || ''), addonStatus(m) { toasts.push({ msg: m, kind: 'status' }); }, openSettingsPage() {}, settingsPage: 'addons', renderContinueWatching() {} };
+    load(ctx, 'js/storage.js', 'Storage');
+    load(ctx, 'js/app/addon-manager.js');
+    load(ctx, 'js/app/home.js');
+    ctx.Storage.saveAuthState({ signedIn: true, isGuest: false, uid: 'u1', idToken: 't', refreshToken: 'r', expiresAt: Date.now() + 3600000 });
+    ctx.Storage.saveProfiles([{ id: 'p1', name: 'Main', isPrimary: true }]);
+    ctx.Storage.setActiveProfileId('p1');
+    ctx.Storage.saveAddons([{ id: 'ad1', name: 'Addon1', manifestUrl: 'https://a.test/manifest.json', enabled: true, addedAt: 1 }], 'p1');
+    ctx.Storage.setLocalStatus('a1', 'Watching', { title: 'Show 1' });
+    ctx.Storage.toggleSavedEp('a2', 1, { title: 'Show 2' });
+    ctx.Storage.setWatchedEps('a1', [1, 2, 3], { title: 'Show 1' });
+    ctx.Storage.saveResume({ id: 'a1', title: 'Show 1', duration: 24 }, 1, 300, 1440);
+    ctx.Storage.setUnwatched('a3', true);
+    ctx.Storage.toggleMyList('a4');
+    ctx.Storage._write('ganime_cw_dismissed_p1', { a5: Date.now() });
+
+    // Mode A: recordDeleted returns false
+    ctx.Sync.recordDeleted = () => false;
+    assert.strictEqual(await ctx.App.removeAddon(0), false);
+    assert.strictEqual(ctx.Storage.getAddons('p1').length, 1, 'addon must roll back when tombstone returns false');
+    assert.strictEqual(ctx.Storage.setLocalStatus('a1', null), false);
+    assert.strictEqual(ctx.Storage.getLocalEntry('a1').status, 'Watching');
+    assert.strictEqual(ctx.Storage.toggleSavedEp('a2', 1), false);
+    assert.deepStrictEqual(ctx.Storage.getLocalEntry('a2').savedEps, [1]);
+    assert.strictEqual(ctx.Storage.setWatchedEps('a1', [1]), false);
+    assert.deepStrictEqual(ctx.Storage.getWatched('p1').a1.eps, [1, 2, 3]);
+    assert.strictEqual(ctx.Storage.toggleWatched('a1', 2), false);
+    assert.deepStrictEqual(ctx.Storage.getWatched('p1').a1.eps, [1, 2, 3]);
+    assert.strictEqual(ctx.Storage.clearResume('a1'), false);
+    assert.strictEqual(ctx.Storage.resumePositions('p1').a1.seconds, 300);
+    assert.strictEqual(ctx.Storage.saveResume({ id: 'a1', title: 'Show 1', duration: 24 }, 1, 0, 1440), false);
+    assert.strictEqual(ctx.Storage.resumePositions('p1').a1.seconds, 300);
+    assert.strictEqual(ctx.Storage.setUnwatched('a3', false), false);
+    assert(ctx.Storage.getUnwatched('p1').a3);
+    assert.strictEqual(ctx.Storage.toggleMyList('a4'), false);
+    assert(ctx.Storage.getMyList('p1').includes('a4'));
+    assert.strictEqual(ctx.App.restoreCw('a5'), false);
+    assert(ctx.App._cwDismissed().a5);
+
+    // Mode B: recordDeleted throws
+    ctx.Sync.recordDeleted = () => { throw new Error('disk full'); };
+    assert.strictEqual(await ctx.App.removeAddon(0), false);
+    assert.strictEqual(ctx.Storage.getAddons('p1').length, 1, 'addon must roll back when tombstone throws');
+    assert.strictEqual(ctx.Storage.setLocalStatus('a1', null), false);
+    assert.strictEqual(ctx.Storage.getLocalEntry('a1').status, 'Watching');
+    assert.strictEqual(ctx.App.restoreCw('a5'), false);
+    assert(ctx.App._cwDismissed().a5);
+});
+
+test('Partial multi-store deletion rolls back only failed store + its partial tombstones and warns caller', async () => {
+    const { ctx, ls, toasts } = createEnv();
+    ctx.App = { esc: v => String(v || ''), renderContinueWatching() {}, renderLibrary() {}, currentScreen: 'screen-home' };
+    load(ctx, 'js/storage.js', 'Storage');
+    load(ctx, 'js/firestore.js', 'Sync');
+    load(ctx, 'js/app/home.js');
+    ctx.Storage.saveAuthState({ signedIn: true, isGuest: false, uid: 'u1', idToken: 't', refreshToken: 'r', expiresAt: Date.now() + 3600000 });
+    ctx.Storage.saveProfiles([{ id: 'p1', name: 'Main', isPrimary: true }]);
+    ctx.Storage.setActiveProfileId('p1');
+    ctx.Storage.setLocalStatus('a9', 'Watching', { title: 'Partial' });
+    ctx.Storage.saveResume({ id: 'a9', title: 'Partial', duration: 24 }, 1, 240, 1440);
+    ctx.Storage.setWatchedEps('a9', [1, 2], { title: 'Partial' });
+
+    // Succeed on resumes + watched ep 1, FAIL on watched ep 2, succeed on locallib
+    const origRec = ctx.Sync.recordDeleted.bind(ctx.Sync);
+    ctx.Sync.recordDeleted = (kind, pid, key, subkey) => {
+        if (kind === 'watched' && subkey === 2) return false;
+        return origRec(kind, pid, key, subkey);
+    };
+
+    const ok = await ctx.App.cwRemoveTitle('a9');
+    assert.strictEqual(ok, false, 'cwRemoveTitle must report partial failure');
+    assert(toasts.some(t => /Some data could not be removed/.test(t.msg)), 'cwRemoveTitle must toast warning');
+    assert.strictEqual(ctx.Storage.resumePositions('p1').a9, undefined, 'succeeded resume delete remains deleted');
+    assert.strictEqual(ctx.Storage.getLocalEntry('a9'), null, 'succeeded locallib delete remains deleted');
+    assert.deepStrictEqual(ctx.Storage.getWatched('p1').a9.eps, [1, 2], 'failed watched delete must roll back completely');
+    const del = JSON.parse(ls.getItem('ganime_deleted_u1') || '{}');
+    assert(del.resumes && del.resumes.p1 && del.resumes.p1.a9, 'resume tombstone must remain');
+    assert(del.locallib && del.locallib.p1 && del.locallib.p1.a9, 'locallib tombstone must remain');
+    assert(!(del.watched && del.watched.p1 && del.watched.p1.a9 && del.watched.p1.a9[1]), 'partial watched ep 1 tombstone must be rolled back');
+});
+
+test('_saveMeta/_touchMeta failures propagate through applyDoc, _pushOnlyInner, and _syncNowInner', async () => {
+    const { ctx, ls } = createEnv();
+    load(ctx, 'js/storage.js', 'Storage');
+    load(ctx, 'js/firestore.js', 'Sync');
+    ctx.FirebaseAuth = { getValidIdToken: async () => 'tok' };
+    ctx.Storage.saveAuthState({ signedIn: true, isGuest: false, uid: 'u1', idToken: 'tok', refreshToken: 'r', expiresAt: Date.now() + 3600000 });
+    ctx.Storage.saveProfiles([
+        { id: 'p1', name: 'Dup', isPrimary: true },
+        { id: 'p2', name: 'Dup', isPrimary: true }
+    ]);
+    ctx.Storage.setActiveProfileId('p1');
+
+    ls.failKeys.add('ganime_sync_meta_u1');
+    assert.strictEqual(ctx.Sync._saveMeta({ profiles: 123, byProfile: {} }), false);
+    assert.strictEqual(ctx.Sync._touchMeta('p1', 'watched', 123), false);
+
+    const applyRes = ctx.Sync.applyDoc({
+        version: 2,
+        _profilesTs: 999,
+        profiles: [{ id: 'p1', name: 'Main', isPrimary: true }],
+        byProfile: { p1: { settings: {}, watched: {}, locallib: {}, mylist: [], addons: [], _ts: { watched: 888 } } },
+        deleted: {}
+    });
+    assert.strictEqual(applyRes.ok, false);
+    assert(applyRes.failures.includes('meta:p1:watched'));
+    assert(applyRes.failures.includes('meta:profiles'));
+
+    // Both _pushOnlyInner and _syncNowInner must catch applyDoc(local) failure after _normalizeProfiles
+    ctx.Sync._getCloudMeta = async () => ({ doc: null, updateTime: null });
+    ctx.Sync._normalizeProfiles = () => true;
+    ctx.Sync.applyDoc = () => ({ ok: false, failures: ['meta:profiles'] });
+    const pushRes = await ctx.Sync._pushOnlyInner({});
+    assert.strictEqual(pushRes.status, 'error');
+    assert.strictEqual(ctx.Sync._dirty, true);
+    const syncRes = await ctx.Sync._syncNowInner({});
+    assert.strictEqual(syncRes.status, 'error');
+    assert.strictEqual(ctx.Sync._dirty, true);
+});
+
+test('Sources incremental render skips redundant appendChild on unchanged card/group nodes', () => {
+    const streamListEl = makeFakeEl('div');
+    streamListEl.id = 'streamList';
+    const box = makeFakeEl('div');
+    box.id = 'screen-streams';
+    const doc = {
+        hidden: false,
+        visibilityState: 'visible',
+        addEventListener() {},
+        getElementById(id) { return id === 'screen-streams' ? box : (id === 'streamList' ? streamListEl : null); },
+        querySelector() { return null; },
+        querySelectorAll() { return []; },
+        createElement: tag => makeFakeEl(tag)
+    };
+    const { ctx } = createEnv({}, { document: doc });
+    ctx.App = {
+        esc: v => String(v ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'),
+        _escEp: v => String(v ?? ''),
+        titleById: () => ({ id: 'a1', title: 'Test Anime', type: 'TV', poster: '' }),
+        _safeImgUrl: u => u || ''
+    };
+    load(ctx, 'js/storage.js', 'Storage');
+    load(ctx, 'js/app/streams.js');
+    ctx.Storage.saveProfiles([{ id: 'p1', name: 'Main', isPrimary: true }]);
+    ctx.Storage.setActiveProfileId('p1');
+
+    const sA = { name: 'AddonA\n1080p', title: 'A\n👤 50 💾 2.0 GB ⚙ SubsPlease', url: 'https://v.test/A.mp4' };
+    const sB = { name: 'AddonA\n720p', title: 'B\n👤 10 💾 0.4 GB ⚙ SubsPlease', url: 'https://v.test/B.mp4' };
+    ctx.App.streamsState = {
+        titleId: 'a1', episode: 1, tab: 'all', supportedOnly: false, loading: true, flat: [],
+        addons: [{ name: 'AddonA' }],
+        groups: [{ idx: 0, addon: { name: 'AddonA', logo: '' }, streams: [sA, sB], done: false }]
+    };
+
+    const gEl = makeFakeEl('div');
+    gEl.className = 'stream-group';
+    gEl.dataset.groupIdx = '0';
+    const cardA = makeFakeEl('div'); cardA.className = 'stream-card'; cardA.dataset.sourceIndex = '0'; cardA.dataset.streamKey = 'url:https://v.test/A.mp4';
+    const cardB = makeFakeEl('div'); cardB.className = 'stream-card'; cardB.dataset.sourceIndex = '1'; cardB.dataset.streamKey = 'url:https://v.test/B.mp4';
+    const head = makeFakeEl('div'); head.className = 'stream-group-head';
+    gEl.appendChild(head); gEl.appendChild(cardA); gEl.appendChild(cardB);
+    streamListEl.appendChild(gEl);
+    box.appendChild(streamListEl);
+    box.dataset.renderKey = 'a1|1|all|0|1';
+
+    let groupAppends = 0, cardAppends = 0;
+    const origListAppend = streamListEl.appendChild.bind(streamListEl);
+    const origGroupAppend = gEl.appendChild.bind(gEl);
+    streamListEl.appendChild = ch => { groupAppends++; return origListAppend(ch); };
+    gEl.appendChild = ch => { cardAppends++; return origGroupAppend(ch); };
+
+    ctx.App.streamsState.groups[0].done = true;
+    ctx.App.renderStreams();
+    assert.strictEqual(groupAppends, 0, 'Unchanged group node must not be re-appended');
+    assert.strictEqual(cardAppends, 0, 'Unchanged card nodes must not be re-appended');
 });
 
 (async () => {

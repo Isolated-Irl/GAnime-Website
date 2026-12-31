@@ -738,13 +738,28 @@ Object.assign(App, {
     },
     restoreCw(id) {
         const pid = Storage.getActiveProfileId() || 'guest';
+        const cwKey = this._cwDismissedKey();
+        let prevRaw = null;
+        try { prevRaw = localStorage.getItem(cwKey); } catch (e) { prevRaw = null; }
         const d = this._cwDismissed();
         delete d[id];
-        if (Storage._write(this._cwDismissedKey(), d) === false) {
+        if (Storage._write(cwKey, d) === false) {
             try { if (typeof UI !== 'undefined' && UI.toast) UI.toast('Could not restore item. Check device storage.', 'error'); } catch (e) {}
             return false;
         }
-        try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('cwDismissed', pid, id); } catch (e) {}
+        let tombOk = true;
+        if (typeof Sync !== 'undefined' && Sync.recordDeleted) {
+            try { tombOk = Sync.recordDeleted('cwDismissed', pid, id) !== false; }
+            catch (e) { tombOk = false; }
+        }
+        if (!tombOk) {
+            try {
+                if (prevRaw === null) localStorage.removeItem(cwKey);
+                else localStorage.setItem(cwKey, prevRaw);
+            } catch (e) {}
+            try { if (typeof UI !== 'undefined' && UI.toast) UI.toast('Could not save restore marker. Check device storage.', 'error'); } catch (e) {}
+            return false;
+        }
         this.renderContinueWatching();
         return true;
     },
@@ -769,8 +784,13 @@ Object.assign(App, {
     },
     cwClearResume(id) {
         this._cwMenuId = null;
-        if (typeof Storage.clearResume === 'function') Storage.clearResume(id);
+        const hadResume = !!(typeof Storage !== 'undefined' && Storage.resumePositions && (id in (Storage.resumePositions() || {})));
+        if (typeof Storage.clearResume === 'function' && hadResume && Storage.clearResume(id) === false) {
+            try { if (typeof UI !== 'undefined' && UI.toast) UI.toast('Could not clear resume. Check device storage.', 'error'); } catch (e) {}
+            return false;
+        }
         this.renderContinueWatching();
+        return true;
     },
     async cwRemoveTitle(id) {
         this._cwMenuId = null;
@@ -792,11 +812,18 @@ Object.assign(App, {
         const targets = new Set([id]);
         const match = [...(this._cwResolvedList || []), ...(this._cwUnresolvedList || [])].find(e => e.id === id);
         if (match && Array.isArray(match.ids)) match.ids.forEach(k => targets.add(k));
+        let anyFailed = false;
         targets.forEach(k => {
-            if (typeof Storage.removeFromLibraryAndReset === 'function') Storage.removeFromLibraryAndReset(k);
+            if (typeof Storage.removeFromLibraryAndReset === 'function' && Storage.removeFromLibraryAndReset(k) === false) {
+                anyFailed = true;
+            }
         });
+        if (anyFailed) {
+            try { if (typeof UI !== 'undefined' && UI.toast) UI.toast('Some data could not be removed. Check device storage and try again.', 'error'); } catch (e) {}
+        }
         this.renderContinueWatching();
         if (this.currentScreen === 'screen-library' && typeof this.renderLibrary === 'function') this.renderLibrary();
+        return !anyFailed;
     },
 
     _collectionsNormalized(opts) {

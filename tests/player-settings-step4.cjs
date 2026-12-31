@@ -314,7 +314,8 @@ test('orphaned defaults cleaned, Step 1/2 settings lines intact, ganime_player_f
 
     // SW v74 & Step 1 bypasses intact
     const sw = read('sw.js');
-    assert(sw.includes("const CACHE = 'ganime-shell-v74';"), 'sw.js must be ganime-shell-v74');
+    const swMatch = sw.match(/const CACHE = 'ganime-shell-v(\d+)';/);
+    assert(swMatch && Number(swMatch[1]) >= 74, 'sw.js must be ganime-shell-v74 or newer');
     assert(sw.includes("'/app-oauth'"));
     assert(sw.includes("'/app-oauth.html'"));
     assert(sw.includes("'/.well-known/'"));

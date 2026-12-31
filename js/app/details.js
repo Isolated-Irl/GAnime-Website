@@ -625,8 +625,12 @@ Object.assign(App, {
     /* Save Episode (bookmark on episode cards) → Local library. */
     toggleSavedEp(titleId, n) {
         const t = this.titleById(titleId);
-        Storage.toggleSavedEp(titleId, n, t ? this.titleMeta(t) : null);
+        if (Storage.toggleSavedEp(titleId, n, t ? this.titleMeta(t) : null) === false) {
+            try { if (typeof UI !== 'undefined' && UI.toast) UI.toast('Could not update saved episode. Check device storage.', 'error'); } catch (e) {}
+            return false;
+        }
         this.renderDetails();
+        return true;
     },
 
     isEpSaved(titleId, n) {

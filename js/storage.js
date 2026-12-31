@@ -630,9 +630,29 @@ const Storage = {
     resumePositions(profileId) {
         return this._read('ganime_resume_web_' + (profileId || this.getActiveProfileId()), {});
     },
+    _rawItem(key) {
+        try { return localStorage.getItem(key); } catch (e) { return null; }
+    },
+    _restoreRaw(key, raw) {
+        try {
+            if (raw === null) localStorage.removeItem(key);
+            else localStorage.setItem(key, raw);
+            return true;
+        } catch (e) { return false; }
+    },
+    _deletedKeySafe() {
+        try { return (typeof Sync !== 'undefined' && typeof Sync._deletedKey === 'function') ? Sync._deletedKey() : null; }
+        catch (e) { return null; }
+    },
+    _recordDeletedSafe(kind, pid, key, subkey) {
+        if (typeof Sync === 'undefined' || !Sync.recordDeleted) return true;
+        try { return Sync.recordDeleted(kind, pid, key, subkey) !== false; }
+        catch (e) { return false; }
+    },
     saveResume(title, ep, seconds, durationSec) {
         if (!title || !title.id) return false;
         const pid = this.getActiveProfileId();
+        const rKey = 'ganime_resume_web_' + pid;
         const entries = this.resumePositions(pid);
         if (seconds > 0) {
             if (!this.shouldTrackClip(title, seconds, durationSec)) return false;
@@ -648,11 +668,15 @@ const Storage = {
             if (title.anilistId) rec.anilistId = title.anilistId;
             if (title.malId) rec.malId = title.malId;
             entries[title.id] = rec;
-            if (this._write('ganime_resume_web_' + pid, entries) === false) return false;
+            if (this._write(rKey, entries) === false) return false;
         } else if (entries[title.id]?.ep === ep) {
+            const prevRaw = this._rawItem(rKey);
             delete entries[title.id];
-            if (this._write('ganime_resume_web_' + pid, entries) === false) return false;
-            try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('resumes', pid, title.id); } catch (e) {}
+            if (this._write(rKey, entries) === false) return false;
+            if (!this._recordDeletedSafe('resumes', pid, title.id)) {
+                this._restoreRaw(rKey, prevRaw);
+                return false;
+            }
         } else return false;
         this._emitCwDirty('resume');
         return true;
@@ -663,9 +687,13 @@ const Storage = {
         const key = 'ganime_resume_web_' + pid;
         const entries = this._read(key, {}) || {};
         if (!(titleId in entries)) return false;
+        const prevRaw = this._rawItem(key);
         delete entries[titleId];
         if (this._write(key, entries) === false) return false;
-        try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('resumes', pid, titleId); } catch (e) {}
+        if (!this._recordDeletedSafe('resumes', pid, titleId)) {
+            this._restoreRaw(key, prevRaw);
+            return false;
+        }
         this._emitCwDirty('resume-clear');
         return true;
     },
@@ -673,64 +701,94 @@ const Storage = {
         if (!titleId) return false;
         const pid = profileId || this.getActiveProfileId();
         let failed = false;
+        let anyChanged = false;
+        const delKey = this._deletedKeySafe();
+
         const rKey = 'ganime_resume_web_' + pid;
         const rMap = this._read(rKey, {}) || {};
         if (titleId in rMap) {
             if (this.clearResume(titleId, pid) === false) failed = true;
+            else anyChanged = true;
         }
+
+        const wKey = this._watchedKey(pid);
         const wMap = this.getWatched(pid);
         if (wMap[titleId]) {
+            const prevWRaw = this._rawItem(wKey);
+            const prevDelRaw = delKey ? this._rawItem(delKey) : null;
             const oldEps = Array.isArray(wMap[titleId].eps) ? wMap[titleId].eps : [];
             delete wMap[titleId];
-            if (this._write(this._watchedKey(pid), wMap) === false) {
+            if (this._write(wKey, wMap) === false) {
                 failed = true;
             } else {
-                try {
-                    if (typeof Sync !== 'undefined' && Sync.recordDeleted) {
-                        oldEps.forEach(ep => Sync.recordDeleted('watched', pid, titleId, ep));
-                    }
-                } catch (e) {}
+                const tombsOk = oldEps.every(ep => this._recordDeletedSafe('watched', pid, titleId, ep));
+                if (!tombsOk) {
+                    if (delKey) this._restoreRaw(delKey, prevDelRaw);
+                    this._restoreRaw(wKey, prevWRaw);
+                    failed = true;
+                } else {
+                    anyChanged = true;
+                }
             }
         }
+
+        const lKey = this._localLibKey(pid);
         const lMap = this.getLocalLibrary(pid);
         if (lMap[titleId]) {
+            const prevLRaw = this._rawItem(lKey);
             delete lMap[titleId];
             if (this.saveLocalLibrary(lMap, pid) === false) {
                 failed = true;
+            } else if (!this._recordDeletedSafe('locallib', pid, titleId)) {
+                this._restoreRaw(lKey, prevLRaw);
+                failed = true;
             } else {
-                try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('locallib', pid, titleId); } catch (e) {}
+                anyChanged = true;
             }
         }
+
         const uw = this.getUnwatched(pid);
         if (titleId in uw) {
             if (this.setUnwatched(titleId, false, pid) === false) failed = true;
+            else anyChanged = true;
         }
+
         const cwKey = 'ganime_cw_dismissed_' + pid;
         const cwMap = this._read(cwKey, {}) || {};
         if (titleId in cwMap) {
+            const prevCwRaw = this._rawItem(cwKey);
             delete cwMap[titleId];
             if (this._write(cwKey, cwMap) === false) {
                 failed = true;
+            } else if (!this._recordDeletedSafe('cwDismissed', pid, titleId)) {
+                this._restoreRaw(cwKey, prevCwRaw);
+                failed = true;
             } else {
-                try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('cwDismissed', pid, titleId); } catch (e) {}
+                anyChanged = true;
             }
         }
+
+        const myListKey = 'ganime_mylist_' + pid;
         const myList = this.getMyList(pid);
         if (Array.isArray(myList) && myList.includes(titleId)) {
+            const prevListRaw = this._rawItem(myListKey);
             const nextList = myList.filter(id => id !== titleId);
             const tsKey = 'ganime_mylist_ts_' + pid;
             const myTs = this._read(tsKey, {}) || {};
-            if (this._write('ganime_mylist_' + pid, nextList) === false) {
+            if (this._write(myListKey, nextList) === false) {
+                failed = true;
+            } else if (!this._recordDeletedSafe('mylist', pid, titleId)) {
+                this._restoreRaw(myListKey, prevListRaw);
                 failed = true;
             } else {
                 if (titleId in myTs) {
                     delete myTs[titleId];
                     this._write(tsKey, myTs);
                 }
-                try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('mylist', pid, titleId); } catch (e) {}
+                anyChanged = true;
             }
         }
-        if (!failed) this._emitCwDirty('library-remove');
+        if (anyChanged) this._emitCwDirty('library-remove');
         return !failed;
     },
     _watchedKey(profileId) {
@@ -748,15 +806,14 @@ const Storage = {
     },
     setWatchedEps(titleId, eps, meta, profileId) {
         const pid = profileId || this.getActiveProfileId();
+        const wKey = this._watchedKey(pid);
+        const prevRaw = this._rawItem(wKey);
+        const delKey = this._deletedKeySafe();
+        const prevDelRaw = delKey ? this._rawItem(delKey) : null;
         const map = this.getWatched(pid);
         const entry = map[titleId] || { eps: [], meta: null, updatedAt: 0 };
         const prevEps = (entry.eps || []).slice();
         const nextEps = (eps || []).slice().sort((a, b) => a - b);
-        /* Per-episode timestamps (item 14): title-level updatedAt
-           advances when ANY episode changes, which used to revive
-           a tombstoned episode on merge. epTs proves which
-           episode was (re)watched when; only an epTs newer than
-           the tombstone resurrects that episode. */
         const nowW = Date.now();
         const epTs = (entry.epTs && typeof entry.epTs === 'object') ? { ...entry.epTs } : {};
         nextEps.forEach(ep => { if (!prevEps.includes(ep) || !epTs[ep]) epTs[ep] = nowW; });
@@ -764,17 +821,15 @@ const Storage = {
         const nextEntry = { ...entry, epTs, eps: nextEps, updatedAt: nowW };
         if (meta) nextEntry.meta = { ...(entry.meta || {}), ...meta };
         map[titleId] = nextEntry;
-        if (this._write(this._watchedKey(pid), map) === false) return false;
-        /* Tombstones for removed episodes (Gemini audit 2026-10-27,
-           verified against _mergeWatched): record ONLY after local
-           write succeeds so a quota failure never deletes in cloud. */
-        try {
-            if (typeof Sync !== 'undefined' && Sync.recordDeleted) {
-                prevEps.forEach(oldEp => {
-                    if (!nextEps.includes(oldEp)) Sync.recordDeleted('watched', pid, titleId, oldEp);
-                });
-            }
-        } catch (e) {}
+        if (this._write(wKey, map) === false) return false;
+        /* Tombstones for removed episodes: roll back BOTH local watched and
+           any partial tombstones if any episode tombstone fails. */
+        const removedEps = prevEps.filter(oldEp => !nextEps.includes(oldEp));
+        if (removedEps.length && !removedEps.every(oldEp => this._recordDeletedSafe('watched', pid, titleId, oldEp))) {
+            if (delKey) this._restoreRaw(delKey, prevDelRaw);
+            this._restoreRaw(wKey, prevRaw);
+            return false;
+        }
         // Any fresh watch clears a local unwatch flag for the title.
         if (eps && eps.length) this.setUnwatched(titleId, false, pid);
         this._emitCwDirty('watched');
@@ -792,19 +847,24 @@ const Storage = {
     },
     setUnwatched(titleId, on, profileId) {
         const pid = profileId || this.getActiveProfileId();
+        const uKey = this._unwatchedKey(pid);
+        const prevRaw = this._rawItem(uKey);
         const map = this.getUnwatched(pid);
         const hadKey = titleId in map;
         if (on) map[titleId] = (typeof Sync !== 'undefined' && Sync._nowTs) ? Sync._nowTs() : Date.now();
         else delete map[titleId];
-        if (this._write(this._unwatchedKey(pid), map) === false) return false;
-        if (!on && hadKey) {
-            try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('unwatched', pid, titleId); } catch (e) {}
+        if (this._write(uKey, map) === false) return false;
+        if (!on && hadKey && !this._recordDeletedSafe('unwatched', pid, titleId)) {
+            this._restoreRaw(uKey, prevRaw);
+            return false;
         }
         this._emitCwDirty('unwatched');
         return true;
     },
     toggleWatched(titleId, ep, meta, profileId) {
         const pid = profileId || this.getActiveProfileId();
+        const wKey = this._watchedKey(pid);
+        const prevRaw = this._rawItem(wKey);
         const map = this.getWatched(pid);
         const entry = map[titleId] || { eps: [], meta: null, updatedAt: 0 };
         const prevEps = (entry.eps || []).slice();
@@ -815,11 +875,10 @@ const Storage = {
         const nextEntry = { ...entry, eps: nextEps, epTs: epTsT, updatedAt: Date.now() };
         if (meta) nextEntry.meta = { ...(entry.meta || {}), ...meta };
         map[titleId] = nextEntry;
-        if (this._write(this._watchedKey(pid), map) === false) return false;
-        if (removing) {
-            /* Sync tombstone (2026-10-26): record ONLY after local
-               write succeeds so a failed write never deletes in cloud. */
-            try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('watched', pid, titleId, ep); } catch (e) {}
+        if (this._write(wKey, map) === false) return false;
+        if (removing && !this._recordDeletedSafe('watched', pid, titleId, ep)) {
+            this._restoreRaw(wKey, prevRaw);
+            return false;
         }
         // Watching an episode again clears a local unwatch flag.
         if (nextEntry.eps.length) this.setUnwatched(titleId, false, pid);
@@ -845,6 +904,8 @@ const Storage = {
     },
     setLocalStatus(titleId, status, meta, profileId) {
         const pid = profileId || this.getActiveProfileId();
+        const lKey = this._localLibKey(pid);
+        const prevRaw = this._rawItem(lKey);
         const map = this.getLocalLibrary(pid);
         const entry = map[titleId] || { status: null, savedEps: [], meta: null, updatedAt: 0 };
         const previousStatus = entry.status;
@@ -857,14 +918,16 @@ const Storage = {
         if (deleting) delete map[titleId];
         else map[titleId] = entry;
         if (this.saveLocalLibrary(map, pid) === false) return false;
-        if (deleting) {
-            /* Sync tombstone (2026-10-26): whole-entry delete, ONLY after save succeeds. */
-            try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('locallib', pid, titleId); } catch (e) {}
+        if (deleting && !this._recordDeletedSafe('locallib', pid, titleId)) {
+            this._restoreRaw(lKey, prevRaw);
+            return false;
         }
         return entry;
     },
     toggleSavedEp(titleId, ep, meta, profileId) {
         const pid = profileId || this.getActiveProfileId();
+        const lKey = this._localLibKey(pid);
+        const prevRaw = this._rawItem(lKey);
         const map = this.getLocalLibrary(pid);
         const entry = map[titleId] || { status: null, savedEps: [], meta: null, updatedAt: 0 };
         const eps = entry.savedEps || [];
@@ -875,9 +938,9 @@ const Storage = {
         if (deleting) delete map[titleId];
         else map[titleId] = entry;
         if (this.saveLocalLibrary(map, pid) === false) return false;
-        if (deleting) {
-            /* Sync tombstone (2026-10-26): whole-entry delete, ONLY after save succeeds. */
-            try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('locallib', pid, titleId); } catch (e) {}
+        if (deleting && !this._recordDeletedSafe('locallib', pid, titleId)) {
+            this._restoreRaw(lKey, prevRaw);
+            return false;
         }
         return entry.savedEps;
     },
@@ -974,6 +1037,8 @@ const Storage = {
     },
     toggleMyList(titleId, profileId) {
         const pid = profileId || this.getActiveProfileId();
+        const mKey = 'ganime_mylist_' + pid;
+        const prevRaw = this._rawItem(mKey);
         let list = this.getMyList(pid);
         /* Per-title add timestamps (item 14): the store-level
            timestamp advances when ANY title is added, which used
@@ -984,12 +1049,14 @@ const Storage = {
         const ts = this._read(tsKey, {}) || {};
         const removing = list.includes(titleId);
         const nextList = removing ? list.filter(id => id !== titleId) : list.concat([titleId]);
-        if (this._write('ganime_mylist_' + pid, nextList) === false) return false;
+        if (this._write(mKey, nextList) === false) return false;
         if (removing) {
+            if (!this._recordDeletedSafe('mylist', pid, titleId)) {
+                this._restoreRaw(mKey, prevRaw);
+                return false;
+            }
             delete ts[titleId];
             this._write(tsKey, ts);
-            /* Sync tombstone (2026-10-26): record ONLY after local write succeeds. */
-            try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('mylist', pid, titleId); } catch (e) {}
         } else {
             ts[titleId] = Date.now();
             this._write(tsKey, ts);

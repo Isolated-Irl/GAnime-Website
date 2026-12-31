@@ -195,17 +195,32 @@ Object.assign(App, {
         const list = Storage.getAddons(scope.owner);
         const idx = list.findIndex(x => this._addonSame(x, current));
         if (idx < 0) return;
+        const addonsKey = 'ganime_addons_' + scope.owner;
+        let prevRaw = null;
+        try { prevRaw = localStorage.getItem(addonsKey); } catch (e) { prevRaw = null; }
         list.splice(idx, 1);
         if (!this._saveAddonList(list, scope)) return;
-        try {
-            if (typeof Sync !== 'undefined' && Sync.recordDeleted) {
-                Sync.recordDeleted('addons', scope.owner, this._addonKey(current));
+        let tombOk = true;
+        if (typeof Sync !== 'undefined' && Sync.recordDeleted) {
+            try { tombOk = Sync.recordDeleted('addons', scope.owner, this._addonKey(current)) !== false; }
+            catch (e) { tombOk = false; }
+        }
+        if (!tombOk) {
+            try {
+                if (prevRaw === null) localStorage.removeItem(addonsKey);
+                else localStorage.setItem(addonsKey, prevRaw);
+            } catch (e) {}
+            if (this.settingsPage === 'addons') {
+                this.openSettingsPage('addons');
+                this.addonStatus('Could not save deletion marker. Add-on was kept.');
             }
-        } catch (e) {}
+            return false;
+        }
         if (this.settingsPage === 'addons') {
             this.openSettingsPage('addons');
             this.addonStatus('Add-on removed.');
         }
+        return true;
     },
 
     moveAddon(index, dir) {

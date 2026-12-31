@@ -805,6 +805,7 @@ Object.assign(App, {
             existingList.querySelectorAll('.stream-group[data-group-idx]').forEach(el=>{
                 if (!keepIdxs.has(el.dataset.groupIdx)) el.remove();
             });
+            const orderedGroups = [];
             shownByGroup.forEach(({ g, shownStreams })=>{
                 const gKey=String(g.idx);
                 const isPinned=pinned.includes(g.addon.name);
@@ -818,21 +819,26 @@ Object.assign(App, {
                     gEl.innerHTML=buildGroupInnerHTML(g,shownStreams);
                     existingList.appendChild(gEl);
                 } else {
-                    gEl.className=`stream-group ${shownStreams.length===1&&!g.note?'mh-source-single':''}`;
+                    const nextCls=`stream-group ${shownStreams.length===1&&!g.note?'mh-source-single':''}`;
+                    if (gEl.className!==nextCls) gEl.className=nextCls;
                     const headEl = gEl.querySelector('.stream-group-head');
                     if (headEl) {
                         const countChip = headEl.querySelector('.version-chip');
-                        if (countChip) countChip.textContent = `${shownStreams.length}${st.supportedOnly ? ' / ' + g.streams.length : ''} ${shownStreams.length===1?'source':'sources'}`;
+                        const nextCount = `${shownStreams.length}${st.supportedOnly ? ' / ' + g.streams.length : ''} ${shownStreams.length===1?'source':'sources'}`;
+                        if (countChip && countChip.textContent !== nextCount) countChip.textContent = nextCount;
                         const pinBtn = headEl.querySelector('.ga-pin-btn');
                         if (pinBtn) {
                             pinBtn.classList.toggle('on', isPinned);
-                            pinBtn.title = isPinned ? 'Unpin source' : 'Pin source to top';
-                            pinBtn.textContent = isPinned ? '📌 Pinned' : 'Pin';
+                            const nextTitle = isPinned ? 'Unpin source' : 'Pin source to top';
+                            const nextLabel = isPinned ? '📌 Pinned' : 'Pin';
+                            if (pinBtn.title !== nextTitle) pinBtn.title = nextTitle;
+                            if (pinBtn.textContent !== nextLabel) pinBtn.textContent = nextLabel;
                         }
                     }
                     // Reconcile cards strictly by stable data-stream-key (never DOM position!).
                     const cardByKey = new Map();
-                    gEl.querySelectorAll('.stream-card[data-stream-key]').forEach(c => {
+                    const prevCards = Array.from(gEl.querySelectorAll('.stream-card[data-stream-key]'));
+                    prevCards.forEach(c => {
                         const k = c.dataset.streamKey;
                         if (k && !cardByKey.has(k)) cardByKey.set(k, c);
                     });
@@ -860,27 +866,42 @@ Object.assign(App, {
                     gEl.querySelectorAll('.stream-card').forEach(c => {
                         if (!orderedCards.includes(c)) c.remove();
                     });
-                    orderedCards.forEach(c => gEl.appendChild(c));
-                    // Reconcile group note / empty message
-                    gEl.querySelectorAll('p.text-secondary').forEach(n => {
-                        if (n.classList?.contains('stream-group-note') || n.parentElement === gEl) n.remove();
-                    });
-                    if (g.note) {
-                        const p = document.createElement('p');
-                        p.className = 'text-secondary stream-group-note';
-                        p.textContent = g.note;
-                        if (headEl && headEl.nextSibling) gEl.insertBefore(p, headEl.nextSibling);
-                        else gEl.appendChild(p);
-                    } else if (!shownStreams.length) {
-                        const tmpN = document.createElement('div');
-                        tmpN.innerHTML = groupEmptyHTML(g);
-                        if (tmpN.firstElementChild) gEl.appendChild(tmpN.firstElementChild);
+                    const currentCards = Array.from(gEl.querySelectorAll('.stream-card'));
+                    const cardsInOrder = currentCards.length === orderedCards.length
+                        && currentCards.every((c, i) => c === orderedCards[i]);
+                    if (!cardsInOrder) {
+                        orderedCards.forEach(c => gEl.appendChild(c));
+                    }
+                    // Reconcile group note / empty message only when changed.
+                    const noteSig = g.note ? ('note:' + g.note) : (!shownStreams.length ? ('empty:' + ((st.supportedOnly || this._streamFilters.size || (st.query && st.query.trim())) && g.streams.length ? 'filtered' : 'none')) : '');
+                    if (gEl.dataset.noteSig !== noteSig) {
+                        gEl.querySelectorAll('p.text-secondary').forEach(n => {
+                            if (n.classList?.contains('stream-group-note') || n.parentElement === gEl) n.remove();
+                        });
+                        if (g.note) {
+                            const p = document.createElement('p');
+                            p.className = 'text-secondary stream-group-note';
+                            p.textContent = g.note;
+                            if (headEl && headEl.nextSibling) gEl.insertBefore(p, headEl.nextSibling);
+                            else gEl.appendChild(p);
+                        } else if (!shownStreams.length) {
+                            const tmpN = document.createElement('div');
+                            tmpN.innerHTML = groupEmptyHTML(g);
+                            if (tmpN.firstElementChild) gEl.appendChild(tmpN.firstElementChild);
+                        }
+                        gEl.dataset.noteSig = noteSig;
                     }
                     gEl.dataset.streamSig = streamSig;
-                    // Move group node into sorted (pinned-first) order.
-                    existingList.appendChild(gEl);
                 }
+                orderedGroups.push(gEl);
             });
+            // Reorder group nodes only when their pinned/index order actually changed.
+            const currentGroups = Array.from(existingList.querySelectorAll('.stream-group[data-group-idx]'));
+            const groupsInOrder = currentGroups.length === orderedGroups.length
+                && currentGroups.every((el, i) => el === orderedGroups[i]);
+            if (!groupsInOrder) {
+                orderedGroups.forEach(el => existingList.appendChild(el));
+            }
             if(previousSourceAnchor&&!previousSourceAnchor.isConnected){this.closePopover(false,true);const card=previousSourceKey&&[...existingList.querySelectorAll('.stream-card[data-stream-key]')].find(c=>c.dataset.streamKey===previousSourceKey);const trigger=card?.querySelector('.ga-source-more-trigger');if(trigger?.getClientRects().length)this.openSourceActions({currentTarget:trigger});}
             return;
         }

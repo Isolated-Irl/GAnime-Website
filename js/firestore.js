@@ -816,7 +816,13 @@ const Sync = {
     },
 
     _saveMeta(meta) {
-        try { localStorage.setItem(this._metaKey(), JSON.stringify(meta)); } catch (e) {}
+        try {
+            localStorage.setItem(this._metaKey(), JSON.stringify(meta));
+            return true;
+        } catch (e) {
+            try { console.warn('[GAnime] sync meta write failed'); } catch (e2) {}
+            return false;
+        }
     },
 
     _metaFor(pid, store) {
@@ -829,7 +835,7 @@ const Sync = {
         if (!m.byProfile) m.byProfile = {};
         if (!m.byProfile[pid]) m.byProfile[pid] = {};
         m.byProfile[pid][store] = ts || this._nowTs();
-        this._saveMeta(m);
+        return this._saveMeta(m);
     },
 
     /* Called from Storage._write for user-data keys only. During a
@@ -1251,11 +1257,15 @@ const Sync = {
                 /* Adopt the cloud store timestamps so the next
                    merge compares correctly. */
                 if (s._ts) {
-                    Object.keys(s._ts).forEach(store => this._touchMeta(pid, store, s._ts[store] || 0));
+                    Object.keys(s._ts).forEach(store => {
+                        if (this._touchMeta(pid, store, s._ts[store] || 0) === false) failures.push('meta:' + pid + ':' + store);
+                    });
                 }
             });
             if (doc._profilesTs) {
-                const m = this._meta(); m.profiles = doc._profilesTs; this._saveMeta(m);
+                const m = this._meta();
+                m.profiles = doc._profilesTs;
+                if (this._saveMeta(m) === false) failures.push('meta:profiles');
             }
             /* Multi-tab (item 14): direct localStorage writes fire
                'storage' in other tabs; also broadcast the profile
@@ -1635,7 +1645,15 @@ const Sync = {
                 const genAtCollect = this._gen;
                 const collectAt = Date.now();
                 const local = this.collectLocal();
-                if (this._normalizeProfiles(local)) this.applyDoc(local);
+                if (this._normalizeProfiles(local)) {
+                    const normRes = this.applyDoc(local);
+                    if (normRes && normRes.ok === false) {
+                        this._dirty = true;
+                        this.lastError = 'Could not finish saving normalized profiles locally (' + normRes.failures.join(', ') + ').';
+                        this._setLast('error', this.lastError);
+                        return { status: 'error', message: this.lastError };
+                    }
+                }
                 let toPut = local;
                 if (meta.doc) {
                     this._normalizeProfiles(meta.doc);
@@ -1712,7 +1730,15 @@ const Sync = {
                 const genAtCollect = this._gen;
                 const collectAt = Date.now();
                 const local = this.collectLocal();
-                if (this._normalizeProfiles(local)) this.applyDoc(local);
+                if (this._normalizeProfiles(local)) {
+                    const normRes = this.applyDoc(local);
+                    if (normRes && normRes.ok === false) {
+                        this._dirty = true;
+                        this.lastError = 'Could not finish saving normalized profiles locally (' + normRes.failures.join(', ') + ').';
+                        this._setLast('error', this.lastError);
+                        return { status: 'error', message: this.lastError };
+                    }
+                }
                 const localHasProfiles = (local.profiles || []).length > 0;
                 let cloudCleaned = false;
                 if (cloud) cloudCleaned = this._normalizeProfiles(cloud);
