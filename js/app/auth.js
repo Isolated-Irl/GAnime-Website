@@ -7,21 +7,37 @@ Object.assign(App, {
         const pw = this._authEl('authPassword');
         if (pw) { pw.value = ''; pw.type = 'password'; }
         const reveal = this._authEl('authReveal');
-        if (reveal) { reveal.textContent = 'Show'; reveal.setAttribute('aria-label', 'Show password'); reveal.setAttribute('aria-pressed', 'false'); }
+        if (reveal) { reveal.setAttribute('aria-label', 'Show password'); reveal.setAttribute('aria-pressed', 'false'); }
     },
     toggleAuthPassword() {
         if (this._authPending) return;
         const pw = this._authEl('authPassword'), reveal = this._authEl('authReveal');
         const visible = pw.type === 'password';
         pw.type = visible ? 'text' : 'password';
-        reveal.textContent = visible ? 'Hide' : 'Show';
         reveal.setAttribute('aria-label', visible ? 'Hide password' : 'Show password');
         reveal.setAttribute('aria-pressed', String(visible));
+    },
+    _authFeedback(state = '') {
+        const form = this._authEl('authForm');
+        if (state) form.setAttribute('data-feedback', state);
+        else form.removeAttribute('data-feedback');
+    },
+    _authAnimateMode() {
+        const gate = this._authEl('authGateScreen');
+        if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        if (gate.classList.contains('hidden')) return;
+        const targets = gate.querySelectorAll('.auth-heading,.auth-field,.auth-switch,#authGuestArea');
+        for (const el of targets) {
+            if (el.hidden || !el.animate) continue;
+            el.getAnimations?.().forEach(a => a.cancel());
+            el.animate([{opacity:0,transform:'translateY(7px)'},{opacity:1,transform:'none'}],{duration:240,easing:'cubic-bezier(.2,.8,.2,1)'});
+        }
     },
     _authMessage(message = '', success = false) {
         const el = this._authEl('authMessage');
         el.textContent = message; el.hidden = !message;
         el.classList.toggle('is-success', success);
+        this._authFeedback(message ? (success ? 'success' : 'error') : '');
     },
     /* Entry-form presentation: preserve native constraints, expose errors
        in the page, and stop invalid requests before contacting Firebase. */
@@ -48,6 +64,12 @@ Object.assign(App, {
     _authFieldEdited(field) {
         const input = this._authEl(field === 'email' ? 'authEmail' : 'authPassword');
         if (input.getAttribute('aria-invalid') === 'true') this._authFieldError(field, this._authFieldProblem(field));
+        const form = this._authEl('authForm');
+        if (['credentials','error','success'].includes(form.getAttribute('data-feedback'))) {
+            this._authMessage();
+            this._authEl('authSubmit').textContent = this._authMode === 'reset' ? 'Send reset link' : this._authMode === 'signup' ? 'Create account' : 'Sign in';
+        } else if (form.getAttribute('data-feedback') === 'invalid' &&
+            !['authEmail','authPassword'].some(id => this._authEl(id).getAttribute('aria-invalid') === 'true')) this._authFeedback();
     },
     _authValidate() {
         const email = this._authFieldProblem('email');
@@ -55,6 +77,7 @@ Object.assign(App, {
         this._authFieldError('email', email);
         this._authFieldError('password', password);
         if (email || password) {
+            this._authFeedback('invalid');
             this._authEl(email ? 'authEmail' : 'authPassword').focus();
             return false;
         }
@@ -68,7 +91,7 @@ Object.assign(App, {
         this._authFieldError('email'); this._authFieldError('password');
         this._authEl('authEyebrow').textContent = reset ? 'ACCOUNT RECOVERY' : signup ? 'MAKE IT YOURS' : 'YOUR ANIME SPACE';
         this._authEl('authHeading').textContent = reset ? 'Reset password' : signup ? 'Create your account' : 'Welcome back';
-        this._authEl('authSubtitle').textContent = reset ? 'Enter your email to receive a reset link.' : signup ? 'Keep your library and progress together.' : 'Sign in to pick up where you left off.';
+        this._authEl('authSubtitle').textContent = reset ? 'Enter your email to receive a reset link.' : signup ? 'Keep your library and progress together.' : 'Sign in to continue your anime journey.';
         const pw = this._authEl('authPassword');
         pw.required = !reset; pw.disabled = reset; pw.autocomplete = signup ? 'new-password' : 'current-password';
         if (signup) pw.minLength = 6; else pw.removeAttribute('minlength');
@@ -79,7 +102,7 @@ Object.assign(App, {
         this._authEl('authSwitchText').textContent = reset ? 'Remember your password?' : signup ? 'Already have an account?' : 'New to GAnime?';
         this._authEl('authSwitch').textContent = mode === 'signin' ? 'Create account' : 'Back to sign in';
         this._authEl('authGuestArea').hidden = reset;
-        if (focus) { this._authEl('authHeading').setAttribute('tabindex', '-1'); this._authEl('authHeading').focus(); }
+        if (focus) { this._authEl('authHeading').setAttribute('tabindex', '-1'); this._authEl('authHeading').focus(); this._authAnimateMode(); }
     },
     _authBusy(busy) {
         this._authPending = busy;
@@ -87,7 +110,10 @@ Object.assign(App, {
         for (const id of ['authEmail','authPassword','authReveal','authForgot','authSubmit','authSwitch','authGuest']) {
             this._authEl(id).disabled = busy || (id === 'authPassword' && this._authMode === 'reset');
         }
-        this._authEl('authSubmit').textContent = busy ? 'Please wait…' : this._authMode === 'reset' ? 'Send reset link' : this._authMode === 'signup' ? 'Create account' : 'Sign in';
+        const success = this._authEl('authForm').getAttribute('data-feedback') === 'success';
+        this._authEl('authSubmit').textContent = success ? (this._authMode === 'reset' ? 'Request received' : this._authMode === 'signup' ? 'Account created' : 'Welcome back') :
+            busy ? (this._authMode === 'reset' ? 'Sending…' : this._authMode === 'signup' ? 'Creating account…' : 'Signing in…') :
+            this._authMode === 'reset' ? 'Send reset link' : this._authMode === 'signup' ? 'Create account' : 'Sign in';
     },
     _authError(err, mode) {
         const code = String(err && err.code || '');
@@ -127,8 +153,14 @@ Object.assign(App, {
                 this._authMessage('Could not save your session. Check device storage and try again.');
                 return;
             }
+            // Show confirmation while the existing cloud pull runs; never delay routing for animation.
+            this._authFeedback('success');
+            this._authEl('authSubmit').textContent = mode === 'signup' ? 'Account created' : 'Welcome back';
             await this._pullThenRoute();
-        } catch (err) { this._authMessage(this._authError(err, mode)); }
+        } catch (err) {
+            this._authMessage(this._authError(err, mode));
+            if (mode === 'signin' && /INVALID_LOGIN|INVALID_PASSWORD|EMAIL_NOT_FOUND|USER_DISABLED/.test(String(err && err.code || ''))) this._authFeedback('credentials');
+        }
         finally { this._authBusy(false); }
     },
 
