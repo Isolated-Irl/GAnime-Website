@@ -500,74 +500,8 @@ const GAnimePlus = {
             `);
         };
 
-        // 3) Replace native dialogs in syncNowManual & removeAddon
-        App.syncNowManual = async () => {
-            if (typeof Sync === 'undefined') { UI.toast('Cloud sync is not loaded in this build.', 'warn'); return; }
-            UI.toast('Syncing with cloud…', 'info', { duration: 1800 });
-            const r = await Sync.syncNow({ manual: true });
-            UI.toast(r.message || ('Sync: ' + r.status), r.status === 'error' ? 'error' : 'success');
-            try { App.renderSettings(); } catch (e) {}
-        };
-
-        const origRemoveAddon = App.removeAddon.bind(App);
-        App.removeAddon = async (uid) => {
-            const list = Storage.getAddons() || [];
-            const cur = list.find(a => a.uid === uid);
-            if (!cur) return;
-            const ok = await UI.confirm({
-                title: 'Remove addon?',
-                message: `Remove "${cur.name}" from this profile?`,
-                confirmText: 'Remove',
-                danger: true
-            });
-            if (!ok) return;
-            const next = list.filter(a => a.uid !== uid);
-            Storage.saveAddons(next);
-            UI.toast(`Removed ${cur.name}`, 'info');
-            App.renderSettings();
-        };
-
-        // 4) Restore concise 1-line descriptions on Settings rows for clarity
-        App.sToggle = (key, label, desc) => {
-            const s = Storage.getSettings();
-            return `
-                <div class="setting-row">
-                    <div class="setting-text">
-                        <div class="setting-label">${UI.esc(label)}</div>
-                        ${desc ? `<div class="setting-desc">${UI.esc(desc)}</div>` : ''}
-                    </div>
-                    <label class="switch">
-                        <input type="checkbox" ${s[key] ? 'checked' : ''} onchange="App.updateSetting('${UI.esc(key)}', this.checked)" aria-label="${UI.esc(label)}">
-                        <span class="switch-track"></span>
-                    </label>
-                </div>`;
-        };
-        App.sSelect = (key, label, options, desc) => {
-            const s = Storage.getSettings();
-            const opts = options.map(o => `<option value="${UI.esc(o)}" ${String(s[key]) === String(o) ? 'selected' : ''}>${UI.esc(({full_bleed:"Full bleed",card:"Card",bottom:"Bottom",top:"Top",auto:"Auto",minimal:"Grid",details:"Detailed",grid:"Grid",list:"List",portrait:"Portrait",landscape:"Landscape",adaptive:"Adaptive",large:"Large",dense:"Dense",compact:"Compact",standard:"Standard",expanded:"Expanded",off:"Off",dark:"Dark",balanced:"Balanced",vivid:"Vivid",cinema:"Cinema",wide:"Wide",poster:"Poster",banner:"Banner"})[o]||o)}</option>`).join('');
-            return `
-                <div class="setting-row">
-                    <div class="setting-text">
-                        <div class="setting-label">${UI.esc(label)}</div>
-                        ${desc ? `<div class="setting-desc">${UI.esc(desc)}</div>` : ''}
-                    </div>
-                    <select class="setting-select" aria-label="${UI.esc(label)}" onchange="App.updateSetting('${UI.esc(key)}', this.value)">${opts}</select>
-                </div>`;
-        };
-        App.sSlider = (key, label, min, max, unit, desc) => {
-            const s = Storage.getSettings();
-            const val = s[key] != null ? s[key] : min;
-            return `
-                <div class="setting-row">
-                    <div class="setting-text">
-                        <div class="setting-label">${UI.esc(label)}</div>
-                        ${desc ? `<div class="setting-desc">${UI.esc(desc)}</div>` : ''}
-                    </div>
-                    <input type="range" class="setting-range" min="${min}" max="${max}" value="${val}" aria-label="${UI.esc(label)}"
-                        oninput="App.updateSetting('${UI.esc(key)}', parseFloat(this.value)); document.getElementById('sliderVal-${UI.esc(key)}').textContent = this.value + '${UI.esc(unit)}'">
-                    <span class="slider-value" id="sliderVal-${UI.esc(key)}">${val}${UI.esc(unit)}</span>
-                </div>`;
-        };
+        // Settings and addon mutations are owned by js/app/settings.js and
+        // js/app/addon-manager.js. Do not override their handlers here.
 
         // 5) Preserve scroll positions across screens
         const origNavTo = App.navTo.bind(App);

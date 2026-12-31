@@ -84,7 +84,7 @@ Object.assign(App, {
                     <button class="addon-icobtn" title="Move down" ${i === addons.length - 1 ? 'disabled' : ''} onclick="App.moveAddon(${i},1)">↓</button>
                     <button class="addon-icobtn" title="Refresh" onclick="App.refreshAddon(${i})">↻</button>
                     ${a.configurable ? `<button class="addon-icobtn" title="Configure" onclick="App.openAddonConfigure(${i})">⚙</button>` : ''}
-                    <button class="addon-icobtn" title="Remove" onclick="App.removeAddon(${i})">${trashIco}</button>
+                    <button type="button" class="addon-icobtn" title="Remove" aria-label="Remove ${this.esc(a.name)}" onclick="App.removeAddon(${i})">${trashIco}</button>
                 </div>
                 <div class="addon-pills">
                     <span class="addon-pill">${a.enabled ? 'Active' : 'Disabled'}</span>
@@ -182,7 +182,11 @@ Object.assign(App, {
 
     async removeAddon(index) {
         const target = this._addonTarget(index);
-        if (!target) return;
+        if (!target) {
+            if (this.settingsPage === 'addons') this.renderSettings();
+            this.addonStatus('The add-on list changed. Please select the add-on again.');
+            return;
+        }
         const { scope, current } = target;
         const ok = typeof UI !== 'undefined' && typeof UI.confirm === 'function'
             ? await UI.confirm({ title: 'Remove add-on?', message: 'Remove ' + current.name + '?', confirmText: 'Remove', cancelText: 'Cancel', danger: true })
@@ -198,7 +202,10 @@ Object.assign(App, {
                 Sync.recordDeleted('addons', scope.owner, this._addonKey(current));
             }
         } catch (e) {}
-        if (this.settingsPage === 'addons') this.openSettingsPage('addons');
+        if (this.settingsPage === 'addons') {
+            this.openSettingsPage('addons');
+            this.addonStatus('Add-on removed.');
+        }
     },
 
     moveAddon(index, dir) {
