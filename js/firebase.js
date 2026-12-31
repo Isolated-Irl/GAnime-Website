@@ -169,7 +169,39 @@ const FirebaseAuth = {
     // (e.g. revoked token). Network errors do NOT clear the session:
     // the caller keeps the old token and retries later.
     _refreshPromise: null,
+    _refreshPromises: null,
+    _authEpoch: 0,
     _lastRefreshPermanent: false,
+
+    invalidateSession() {
+        this._authEpoch = (this._authEpoch || 0) + 1;
+        this._refreshPromise = null;
+        this._lastRefreshPermanent = false;
+        if (this._refreshPromises && typeof this._refreshPromises.clear === 'function') {
+            this._refreshPromises.clear();
+        }
+    },
+
+    _readAuth() {
+        try { return (typeof Storage !== 'undefined' && Storage.getAuthState()) || null; }
+        catch (e) { return null; }
+    },
+
+    _sessionKey(auth) {
+        if (!auth || !auth.signedIn || auth.isGuest) return '';
+        return String(auth.uid || 'default') + '|' + String(auth.refreshToken || '');
+    },
+
+    _sameAccount(a, b) {
+        if (!a || !b || !a.signedIn || !b.signedIn || a.isGuest || b.isGuest) return false;
+        return String(a.uid || '') === String(b.uid || '')
+            && String(a.email || '') === String(b.email || '');
+    },
+
+    _sameSessionState(a, b) {
+        return this._sameAccount(a, b)
+            && String(a.refreshToken || '') === String(b.refreshToken || '');
+    },
 
     async _withRefreshLock(name, fn) {
         try {
@@ -184,45 +216,81 @@ const FirebaseAuth = {
     },
 
     async getValidIdToken() {
-        /* Deduplicate concurrent refreshes: one in-flight promise,
-           cleared on settle so a failure is never cached forever. */
-        if (this._refreshPromise) return this._refreshPromise;
-        this._refreshPromise = this._getValidIdTokenInner();
-        try { return await this._refreshPromise; }
-        finally { this._refreshPromise = null; }
+        /* Deduplicate concurrent refreshes per session epoch + account so
+           sign-out, account switch, or same-account re-login never shares
+           a stale in-flight refresh promise. */
+        const auth = this._readAuth();
+        if (!auth || !auth.signedIn || auth.isGuest) return null;
+        if (auth.idToken && auth.expiresAt && auth.expiresAt > Date.now() + 60000) return auth.idToken;
+        if (!(this._refreshPromises instanceof Map)) this._refreshPromises = new Map();
+        const epoch = this._authEpoch || 0;
+        const mapKey = epoch + ':' + this._sessionKey(auth);
+        const existing = this._refreshPromises.get(mapKey);
+        if (existing) return existing;
+        const p = this._getValidIdTokenInner(epoch, auth);
+        this._refreshPromises.set(mapKey, p);
+        this._refreshPromise = p;
+        try { return await p; }
+        finally {
+            if (this._refreshPromises.get(mapKey) === p) this._refreshPromises.delete(mapKey);
+            if (this._refreshPromise === p) this._refreshPromise = null;
+        }
     },
 
-    async _getValidIdTokenInner() {
+    async _getValidIdTokenInner(expectedEpoch, initialAuth) {
         this._lastRefreshPermanent = false;
-        let auth = null;
-        try { auth = (typeof Storage !== 'undefined' && Storage.getAuthState()) || null; } catch (e) { auth = null; }
+        const startEpoch = typeof expectedEpoch === 'number' ? expectedEpoch : (this._authEpoch || 0);
+        const auth = initialAuth || this._readAuth();
         if (!auth || !auth.signedIn || auth.isGuest) return null;
         if (auth.idToken && auth.expiresAt && auth.expiresAt > Date.now() + 60000) return auth.idToken;
         /* Bug 5 (2026-10-26 audit): never hand back an already-expired
            token — it only produces 401s and a misleading "rules are
            blocking" message. A still-valid token is still returned. */
         if (!auth.refreshToken || !this.isConfigured()) return (auth.expiresAt && auth.expiresAt > Date.now()) ? auth.idToken : null;
-        const lockName = 'ganime-refresh-firebase-' + (auth.uid || 'default');
+        const startUid = String(auth.uid || '');
+        const lockName = 'ganime-refresh-firebase-' + (startUid || 'default');
         return this._withRefreshLock(lockName, async () => {
+            if ((this._authEpoch || 0) !== startEpoch) return null;
             /* Re-read from localStorage inside the lock: another tab may
-               have refreshed while we waited. */
-            let latest = null;
-            try { latest = (typeof Storage !== 'undefined' && Storage.getAuthState()) || null; } catch (e) { latest = null; }
+               have refreshed (and rotated refreshToken) while we waited.
+               Match account (uid+email) + local epoch so valid cross-tab
+               token rotation is reused, while sign-out / account switch /
+               same-account re-login in this tab aborts cleanly. */
+            const latest = this._readAuth();
             if (!latest || !latest.signedIn || latest.isGuest) return null;
+            if (String(latest.uid || '') !== startUid || !this._sameAccount(auth, latest)) return null;
             if (latest.idToken && latest.expiresAt && latest.expiresAt > Date.now() + 60000) return latest.idToken;
             if (!latest.refreshToken || !this.isConfigured()) return (latest.expiresAt && latest.expiresAt > Date.now()) ? latest.idToken : null;
             try {
                 const r = await this._refresh(latest.refreshToken);
-                const next = Object.assign({}, latest, { idToken: r.idToken, refreshToken: r.refreshToken, expiresAt: r.expiresAt });
-                try { Storage.saveAuthState(next); } catch (e) {}
+                /* Re-verify session identity and epoch AFTER the network call
+                   so sign-out, account switch, or same-account re-login never
+                   gets overwritten by a stale refresh response. */
+                if ((this._authEpoch || 0) !== startEpoch) return null;
+                const after = this._readAuth();
+                if (!after || !after.signedIn || after.isGuest) return null;
+                if (String(after.uid || '') !== startUid || !this._sameSessionState(latest, after)) return null;
+                if ((after.idToken || '') !== (latest.idToken || '') || Number(after.expiresAt || 0) !== Number(latest.expiresAt || 0)) {
+                    return (after.idToken && after.expiresAt && after.expiresAt > Date.now()) ? after.idToken : null;
+                }
+                const next = Object.assign({}, after, { idToken: r.idToken, refreshToken: r.refreshToken, expiresAt: r.expiresAt });
+                try {
+                    const saved = Storage.saveAuthState(next, { internalRefresh: true });
+                    if (saved === false) console.warn('[GAnime] could not persist refreshed auth token');
+                } catch (e) {}
                 return r.idToken;
             } catch (e) {
+                if ((this._authEpoch || 0) !== startEpoch) return null;
+                const after = this._readAuth();
+                if (!after || !after.signedIn || after.isGuest || String(after.uid || '') !== startUid || !this._sameSessionState(latest, after)) {
+                    return null;
+                }
                 const code = String(e.code || '');
                 if (code.indexOf('INVALID_REFRESH_TOKEN') !== -1 || code.indexOf('TOKEN_EXPIRED') !== -1 || code.indexOf('USER_DISABLED') !== -1 || code.indexOf('USER_NOT_FOUND') !== -1) {
                     this._lastRefreshPermanent = true;
                     return null;
                 }
-                return (latest.expiresAt && latest.expiresAt > Date.now()) ? latest.idToken : null;
+                return (after.expiresAt && after.expiresAt > Date.now()) ? after.idToken : null;
             }
         });
     }

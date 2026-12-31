@@ -36,7 +36,7 @@ Object.assign(App, {
                 </div>
                 <div class="setting-row" data-setting-key="customBgUrl">
                     <div class="setting-text"><div class="setting-label">Custom Background URL</div><div class="setting-desc">Optional https:// image URL behind screens.</div></div>
-                    <input type="url" class="app-input ga-inline-inp" aria-label="Custom Background URL" placeholder="https://…" value="${this.esc(s.customBgUrl || '')}" onchange="App.updateSetting('customBgUrl', this.value.trim())">
+                    <input type="url" class="app-input ga-inline-inp" aria-label="Custom Background URL" placeholder="https://…" value="${this.esc(s.customBgUrl || '')}" onchange="if(App.updateSetting('customBgUrl', this.value.trim())===false)this.value=Storage.getSettings().customBgUrl||''">
                 </div>
             </div>`;
     },
@@ -68,7 +68,13 @@ Object.assign(App, {
             <div class="settings-group">
                 ${this.sSelect('epDesign', 'Episode layout', [['minimal', 'Grid'], ['list', 'List'], ['details', 'Detailed']], 'Choose how episodes appear on Details.', {
                     value: Storage.getEpDesign(),
-                    onChange: (val) => Storage.saveEpDesign(val)
+                    onChange: (val) => {
+                        if (Storage.saveEpDesign(val) === false) {
+                            try { if (typeof UI !== 'undefined' && UI.toast) UI.toast('Could not save episode layout. Check device storage.', 'error'); } catch (e) {}
+                            return false;
+                        }
+                        return true;
+                    }
                 })}
                 ${this.sToggle('spoilerSafe', 'Spoiler-safe mode', 'Hide unwatched episode metadata.')}
             </div>`;

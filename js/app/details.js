@@ -322,7 +322,8 @@ Object.assign(App, {
     toggleEpFilter(){this.detailsUi.filterOpen=!this.detailsUi.filterOpen;this.refreshEpisodeSection();},
     setEpDesign(design){
         if(!['minimal','list','details'].includes(design))return;
-        this.detailsUi.design=design;this.detailsUi.filterOpen=false;Storage.saveEpDesign(design);this.refreshEpisodeSection();
+        if(Storage.saveEpDesign(design)===false){try{if(typeof UI!=='undefined'&&UI.toast)UI.toast('Could not save episode layout. Check device storage.','error');}catch(e){}return;}
+        this.detailsUi.design=design;this.detailsUi.filterOpen=false;this.refreshEpisodeSection();
     },
     setEpQuery(q){this.detailsUi.query=String(q);this.refreshEpisodeSection();},
     setEpSort(v){if(!['asc','desc','unwatched'].includes(v))return;this.detailsUi.sort=v;this.refreshEpisodeSection();},
@@ -590,7 +591,10 @@ Object.assign(App, {
     setLibraryStatus(status) {
         const t = this.titleById(this.currentTitleId);
         if (!t) return;
-        Storage.setLocalStatus(t.id, status, this.titleMeta(t));
+        if (Storage.setLocalStatus(t.id, status, this.titleMeta(t)) === false) {
+            try { if (typeof UI !== 'undefined' && UI.toast) UI.toast('Could not update Library. Check device storage.', 'error'); } catch (e) {}
+            return false;
+        }
         const menu = document.getElementById('libMenu');
         if (menu) menu.classList.add('hidden');
         this.renderDetails();

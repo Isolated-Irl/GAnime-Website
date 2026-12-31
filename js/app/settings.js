@@ -608,8 +608,8 @@ Object.assign(App, {
                 ${card('AniList GraphQL API', 'Provides comprehensive anime metadata, rankings, airing schedules, and cover imagery.')}
                 ${card('ani.zip API', 'Cross-database mappings between AniList, MyAnimeList, TVDb, and IMDb IDs.')}
                 ${card('AniSkip Service', 'Crowdsourced timestamp intervals for opening (OP) and ending (ED) skip buttons.')}
-                ${card('movi-player', 'Modern WebCodecs/WASM playback engine supporting HLS, MPEG-DASH, and direct file playback.')}
-                ${card('movi-player by MrUjjwalG', 'Creator of movi-player — the player engine behind GAnime, credited here and in the GitHub About. Without a player, the app would be just a fancy showcase.')}
+                ${card('Libmedia (patched)', 'Active WebCodecs/WASM playback engine supporting HLS, MPEG-DASH, and direct file playback inside GAnime.')}
+                ${card('movi-player by MrUjjwalG', 'Creator of movi-player — the foundational player architecture behind GAnime, credited here and in the GitHub About. Without it, the app would be just a fancy showcase.')}
                 ${card('Built with Muse & Gemini', 'Designed and built by Isolated in a three-way collaboration — Muse (build & verification) and Gemini (analysis & benchmarking).')}
             </div>
             <div class="credit-card wide">
@@ -620,7 +620,7 @@ Object.assign(App, {
     },
 
     setCwSource(value) {
-        Storage.updateSetting('continueWatchingSource', value);
+        if (this.updateSetting('continueWatchingSource', value) === false) return;
         this.renderSettings();
         this.renderContinueWatching();
     },

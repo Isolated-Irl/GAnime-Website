@@ -430,6 +430,51 @@ const UI = {
         }
     },
 
+    _validateBackupRecord(k, profileKey, value) {
+        const isFiniteNum = v => typeof v === 'number' && Number.isFinite(v);
+        if (k === profileKey) {
+            return Array.isArray(value) && value.every(p => p && typeof p === 'object' && typeof p.id === 'string' && p.id.length > 0
+                && (p.name === undefined || typeof p.name === 'string')
+                && (p.avatarName === undefined || typeof p.avatarName === 'string')
+                && (p.avatarUrl === undefined || typeof p.avatarUrl === 'string')
+                && (p.isPrimary === undefined || typeof p.isPrimary === 'boolean')
+                && (p.usePrimaryAddons === undefined || typeof p.usePrimaryAddons === 'boolean'));
+        }
+        if (k.startsWith('ganime_addons_')) {
+            return Array.isArray(value) && value.every(a => a && typeof a === 'object'
+                && ((typeof a.manifestUrl === 'string' && a.manifestUrl.length > 0) || (typeof a.id === 'string' && a.id.length > 0))
+                && (a.enabled === undefined || typeof a.enabled === 'boolean'));
+        }
+        if (k.startsWith('ganime_mylist_') && !k.startsWith('ganime_mylist_ts_')) {
+            return Array.isArray(value) && value.every(id => typeof id === 'string' && id.length > 0);
+        }
+        if (k.startsWith('ganime_mylist_ts_') || k.startsWith('ganime_settings_ts_') || k.startsWith('ganime_cw_dismissed_') || k.startsWith('ganime_unwatched_')) {
+            return value && typeof value === 'object' && !Array.isArray(value)
+                && Object.values(value).every(v => isFiniteNum(v) && v >= 0);
+        }
+        if (k.startsWith('ganime_watched_')) {
+            return value && typeof value === 'object' && !Array.isArray(value)
+                && Object.values(value).every(v => Array.isArray(v)
+                    ? v.every(isFiniteNum)
+                    : (!!v && typeof v === 'object' && Array.isArray(v.eps) && v.eps.every(isFiniteNum)));
+        }
+        if (k.startsWith('ganime_locallib_')) {
+            return value && typeof value === 'object' && !Array.isArray(value)
+                && Object.values(value).every(v => !!v && typeof v === 'object'
+                    && (v.status === undefined || v.status === null || typeof v.status === 'string')
+                    && (v.savedEps === undefined || (Array.isArray(v.savedEps) && v.savedEps.every(isFiniteNum))));
+        }
+        if (k.startsWith('ganime_resume_web_')) {
+            return value && typeof value === 'object' && !Array.isArray(value)
+                && Object.values(value).every(v => !!v && typeof v === 'object'
+                    && isFiniteNum(v.ep) && v.ep >= 1 && isFiniteNum(v.seconds) && v.seconds >= 0);
+        }
+        if (k.startsWith('ganime_settings_')) {
+            return !!value && typeof value === 'object' && !Array.isArray(value);
+        }
+        return true;
+    },
+
     importBackup() {
         const inp = document.createElement('input');
         inp.type = 'file';
@@ -467,8 +512,9 @@ const UI = {
                         if (data[k] && !scope.ids.has(data[k])) throw new Error('Invalid active profile');
                     } else {
                         const value = JSON.parse(data[k]);
-                        const arrayStore = k === profileKey || /^ganime_(addons|mylist)_/.test(k) && !k.startsWith('ganime_mylist_ts_');
+                        const arrayStore = k === profileKey || (/^ganime_(addons|mylist)_/.test(k) && !k.startsWith('ganime_mylist_ts_'));
                         if (!value || typeof value !== 'object' || Array.isArray(value) !== arrayStore) throw new Error('Invalid saved data');
+                        if (!this._validateBackupRecord(k, profileKey, value)) throw new Error('Invalid record schema: ' + k);
                     }
                 }
                 const ok = await this.confirm({

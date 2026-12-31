@@ -379,32 +379,54 @@ Object.assign(App, {
 
     _doDeleteProfile(id) {
         const profiles = Storage.getProfiles();
-        if (profiles.length <= 1) return;
+        if (profiles.length <= 1) return false;
         const target = profiles.find(p => p.id === id);
-        if (!target) return;
-        /* Sync tombstone (2026-10-26): without this, the union
-           merge resurrects the deleted profile from the other
-           device's copy on the next sync. */
-        try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('profiles', id, id); } catch (e) {}
-        const remaining = profiles.filter(p => p.id !== id);
+        if (!target) return false;
+        const fail = (msg) => {
+            try { if (typeof UI !== 'undefined' && UI.toast) UI.toast(msg || 'Could not delete profile. Check device storage.', 'error'); } catch (e) {}
+            return false;
+        };
+        const profilesKey = typeof Storage._profilesKey === 'function' ? Storage._profilesKey() : null;
+        let beforeProfilesRaw = null;
+        if (profilesKey) {
+            try { beforeProfilesRaw = localStorage.getItem(profilesKey); } catch (e) { beforeProfilesRaw = null; }
+        }
+        const beforeProfiles = profiles.map(p => ({ ...p }));
+        const remaining = profiles.filter(p => p.id !== id).map(p => ({ ...p }));
         const wasPrimary = !!target.isPrimary;
         const wasActive = Storage.getActiveProfileId() === id;
-        /* Read the primary's addon list BEFORE deleting anything.
-           For a primary, getAddonOwnerId returns itself, so this
-           is its own live list. For a non-primary it is unused. */
+        const next = (wasPrimary && remaining.length) ? remaining[0] : null;
         let primaryAddons = null;
+        let beforeNextAddonsRaw = null;
+        let transferredAddons = false;
         if (wasPrimary) {
             try { primaryAddons = Storage.getAddons(id) || []; } catch (e) { primaryAddons = []; }
         }
+        if (next) {
+            try { beforeNextAddonsRaw = localStorage.getItem('ganime_addons_' + next.id); } catch (e) { beforeNextAddonsRaw = null; }
+        }
+        const restoreNextAddons = () => {
+            if (!next || !transferredAddons) return;
+            try {
+                if (beforeNextAddonsRaw === null) localStorage.removeItem('ganime_addons_' + next.id);
+                else localStorage.setItem('ganime_addons_' + next.id, beforeNextAddonsRaw);
+            } catch (e) {}
+        };
+        const rollback = () => {
+            restoreNextAddons();
+            if (profilesKey && beforeProfilesRaw !== null) {
+                try { localStorage.setItem(profilesKey, beforeProfilesRaw); return; } catch (e) {}
+            }
+            try { Storage.saveProfiles(beforeProfiles); } catch (e) {}
+        };
         /* Promote first remaining to primary (flag + sharing off)
            BEFORE writing its addon list, so saveAddons resolves
            to its own key, not the old primary's. */
-        if (wasPrimary && remaining.length) {
-            const next = remaining[0];
+        if (wasPrimary && next) {
             const wasSharing = !!next.usePrimaryAddons;
             next.isPrimary = true;
             next.usePrimaryAddons = false;
-            Storage.saveProfiles(remaining);
+            if (Storage.saveProfiles(remaining) === false) return fail('Could not update profiles. Nothing was deleted.');
             if (primaryAddons && primaryAddons.length) {
                 let own = [];
                 if (!wasSharing) {
@@ -416,37 +438,48 @@ Object.assign(App, {
                     const key = a.manifestUrl || a.id;
                     if (key && !seen.has(key)) { seen.add(key); merged.push(a); }
                 });
-                Storage.saveAddons(merged, next.id);
+                if (Storage.saveAddons(merged, next.id) === false) {
+                    rollback();
+                    return fail('Could not transfer primary add-ons. Delete cancelled.');
+                }
+                transferredAddons = true;
             }
         } else {
-            Storage.saveProfiles(remaining);
+            if (Storage.saveProfiles(remaining) === false) return fail('Could not update profiles. Nothing was deleted.');
         }
-        for (const key of ['ganime_settings_', 'ganime_addons_', 'ganime_watched_', 'ganime_locallib_', 'ganime_tracking_', 'ganime_mylist_', 'ganime_resume_web_', 'ganime_unwatched_']) {
-            localStorage.removeItem(key + id);
+        /* Sync tombstone (2026-10-26): record ONLY after required
+           writes succeed, and roll back if the tombstone itself
+           cannot be persisted so the profile never silently
+           resurrects on the next cloud sync. */
+        if (typeof Sync !== 'undefined' && Sync.recordDeleted) {
+            let tombOk = false;
+            try { tombOk = Sync.recordDeleted('profiles', id, id) !== false; } catch (e) { tombOk = false; }
+            if (!tombOk) {
+                rollback();
+                return fail('Could not save deletion marker. Delete cancelled.');
+            }
+        }
+        for (const key of ['ganime_settings_', 'ganime_addons_', 'ganime_watched_', 'ganime_locallib_', 'ganime_tracking_', 'ganime_mylist_', 'ganime_resume_web_', 'ganime_unwatched_', 'ganime_cw_dismissed_', 'ganime_settings_ts_', 'ganime_mylist_ts_']) {
+            try { localStorage.removeItem(key + id); } catch (e) {}
         }
         /* Purge this profile's TrackStore rows + queued tracker
            pushes (scoped by pid; other profiles untouched). */
         try { if (typeof TrackStore !== 'undefined' && TrackStore.deleteProfileData) TrackStore.deleteProfileData(id, (typeof Tracker !== 'undefined' && Tracker._scope) ? Tracker._scope().uid : null).catch(() => {}); } catch (e) {}
         try { if (typeof Tracker !== 'undefined' && Tracker.dropProfileOutbox) Tracker.dropProfileOutbox(id).catch(() => {}); } catch (e) {}
-        /* Delete-done rule (2026-10-26 fix): a delete isn't done
-           until its tombstone is in the cloud. Push right now
-           instead of waiting for the 3s debounce — if it fails,
-           the dirty flag plus the next sign-in pull send it.
-           Guest deletes skip (pushOnly is signed-in-only). */
+        /* Delete-done rule (2026-10-26 fix): push immediately so
+           the tombstone reaches the cloud right away. */
         try { if (typeof Sync !== 'undefined' && Sync.pushOnly) Sync.pushOnly().catch(() => {}); } catch (e) {}
         if (wasActive) {
-            /* You deleted the profile you were using — back to
-               the picker (the landing rule's home base), not a
-               silent switch to somebody else's profile. */
             Storage.clearActiveProfileId();
             this.closeModal();
             const left = Storage.getProfiles();
-            if (!left.length) { this.openAddProfile(); return; }
+            if (!left.length) { this.openAddProfile(); return true; }
             this.showProfilePicker();
-            return;
+            return true;
         }
         this.renderProfiles();
         this.openManageProfilesModal();
+        return true;
     },
 
     returnToProfilePicker() {

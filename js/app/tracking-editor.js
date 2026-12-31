@@ -290,8 +290,8 @@ Object.assign(App, {
                        rewriting watched as a flat range. */
                     const epsSet = new Set(((Storage.getWatched()[t.id] || {}).eps || []).filter(n => n > d.anilist.progress));
                     for (let n = 1; n <= d.anilist.progress; n++) epsSet.add(n);
-                    Storage.setWatchedEps(t.id, [...epsSet].sort((a, b) => a - b), this.titleMeta(t));
-                    d.results.anilist = { ok: true, msg: 'AniList — saved ✓' };
+                    const localOk = Storage.setWatchedEps(t.id, [...epsSet].sort((a, b) => a - b), this.titleMeta(t)) !== false;
+                    d.results.anilist = { ok: true, msg: localOk ? 'AniList — saved ✓' : 'AniList — saved ✓ (local cache write failed)' };
                     d.anilist.dirty = false;
                     /* Phase 5: the confirmed save updates the cached
                        entry + visible card right now (the timestamp

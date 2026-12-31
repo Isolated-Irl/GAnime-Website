@@ -379,39 +379,68 @@ Object.assign(App, {
        record benefits the next open. */
     _healAddonsInBackground(addons) {
         const WEEK = 7 * 24 * 60 * 60 * 1000;
-        const stale = (addons || []).filter(a => !(a.idPrefixes || []).length
+        const stale = (addons || []).filter(a => a && a.manifestUrl && !(a.idPrefixes || []).length
             && (!a.healedAt || (Date.now() - a.healedAt) > WEEK));
         if (!stale.length) return;
+        const getScope = () => this._addonScope
+            ? this._addonScope()
+            : { account: Storage._ownerSuffix ? Storage._ownerSuffix() : 'guest', profile: Storage.getActiveProfileId ? Storage.getActiveProfileId() : '', owner: Storage.getAddonOwnerId ? Storage.getAddonOwnerId() : (Storage.getActiveProfileId ? Storage.getActiveProfileId() : '') };
+        const scopeLive = (sc) => {
+            if (this._addonScopeLive) return this._addonScopeLive(sc);
+            const now = getScope();
+            return now.account === sc.account && now.profile === sc.profile && now.owner === sc.owner;
+        };
+        const sameAddon = (a, b) => {
+            if (this._addonSame) return this._addonSame(a, b);
+            const keyOf = x => x && (x.manifestUrl || x.id || x.uid);
+            return !!a && !!b && keyOf(a) === keyOf(b) && (a.addedAt || 0) === (b.addedAt || 0);
+        };
+        const scope = getScope();
         this._addonHealInFlight = this._addonHealInFlight || new Set();
-        const todo = stale.filter(a => !this._addonHealInFlight.has(a.manifestUrl));
+        const flightKey = a => scope.account + '|' + scope.owner + '|' + a.manifestUrl + '|' + (a.addedAt || 0);
+        const todo = stale.filter(a => !this._addonHealInFlight.has(flightKey(a)));
         if (!todo.length) return;
-        todo.forEach(a => this._addonHealInFlight.add(a.manifestUrl));
+        const tracked = todo.map(a => ({ key: flightKey(a), orig: Object.assign({}, a) }));
+        tracked.forEach(t => this._addonHealInFlight.add(t.key));
         (async () => {
-            const results = await Promise.allSettled(todo.map(async (s) => {
-                try {
-                    const fresh = await Addons.fetchManifest(s.manifestUrl);
-                    fresh.enabled = s.enabled;
-                    fresh.addedAt = s.addedAt || 0;
-                    fresh.healedAt = Date.now();
-                    return { url: s.manifestUrl, record: fresh };
-                } catch (e) {
-                    return { url: s.manifestUrl, record: null };
-                }
-            }));
             try {
-                const all = Storage.getAddons();
-                let changed = false;
-                for (const r of results) {
-                    if (r.status !== 'fulfilled') continue;
-                    const at = all.findIndex(x => x.manifestUrl === r.value.url);
-                    if (at < 0) continue;
-                    if (r.value.record) all[at] = r.value.record;
-                    else all[at] = Object.assign({}, all[at], { healedAt: Date.now() });
-                    changed = true;
-                }
-                if (changed) Storage.saveAddons(all);
-            } catch (e) { /* healing is best-effort */ }
-            todo.forEach(a => this._addonHealInFlight.delete(a.manifestUrl));
+                const results = await Promise.allSettled(tracked.map(async (item) => {
+                    const s = item.orig;
+                    try {
+                        const fresh = await Addons.fetchManifest(s.manifestUrl);
+                        fresh.healedAt = Date.now();
+                        return { orig: s, record: fresh };
+                    } catch (e) {
+                        return { orig: s, record: null };
+                    }
+                }));
+                if (!scopeLive(scope)) return;
+                try {
+                    const all = Storage.getAddons(scope.owner);
+                    if (!Array.isArray(all)) return;
+                    let changed = false;
+                    for (const r of results) {
+                        if (r.status !== 'fulfilled') continue;
+                        const at = all.findIndex(x => sameAddon(x, r.value.orig));
+                        if (at < 0) continue;
+                        const live = all[at];
+                        if (r.value.record) {
+                            all[at] = Object.assign({}, r.value.record, {
+                                enabled: live.enabled,
+                                addedAt: live.addedAt || 0,
+                                updatedAt: live.updatedAt || 0,
+                                healedAt: r.value.record.healedAt
+                            });
+                        } else {
+                            all[at] = Object.assign({}, live, { healedAt: Date.now() });
+                        }
+                        changed = true;
+                    }
+                    if (changed && scopeLive(scope)) Storage.saveAddons(all, scope.owner);
+                } catch (e) { /* healing is best-effort */ }
+            } finally {
+                tracked.forEach(t => this._addonHealInFlight.delete(t.key));
+            }
         })();
     },
 
@@ -542,20 +571,146 @@ Object.assign(App, {
         return !/\b(eac3|e-ac-3|ac3|ac-3|dts|truehd|atmos|5\.1|7\.1)\b/i.test(fullText);
     },
 
+    _pinnedSourcesKey: 'ganime_pinned_sources',
+    _lastUsedKey: 'ganime_last_used_streams',
+    _streamSort: 'best',
+    _streamFilters: new Set(),
+
+    _pinnedSources() {
+        try {
+            const v = (typeof Storage !== 'undefined' && Storage._read) ? Storage._read(this._pinnedSourcesKey, []) : JSON.parse(localStorage.getItem(this._pinnedSourcesKey) || '[]');
+            return Array.isArray(v) ? v : [];
+        } catch (e) { return []; }
+    },
+    togglePinSource(name) {
+        if (!name || this.streamsState?.titleId === 'ganime_demo') return;
+        const list = this._pinnedSources().slice();
+        const idx = list.indexOf(name);
+        const removing = idx >= 0;
+        if (removing) list.splice(idx, 1);
+        else list.push(name);
+        let ok = true;
+        try {
+            if (typeof Storage !== 'undefined' && Storage._write) ok = Storage._write(this._pinnedSourcesKey, list) !== false;
+            else localStorage.setItem(this._pinnedSourcesKey, JSON.stringify(list));
+        } catch (e) { ok = false; }
+        if (!ok) {
+            try { if (typeof UI !== 'undefined' && UI.toast) UI.toast('Could not save pinned source. Check device storage.', 'error'); } catch (e) {}
+            return;
+        }
+        try { if (typeof UI !== 'undefined' && UI.toast) UI.toast(removing ? `Unpinned "${name}"` : `Pinned "${name}" to top`, removing ? 'info' : 'success'); } catch (e) {}
+        this.renderStreams();
+    },
+    _lastUsedMap() {
+        try {
+            const v = (typeof Storage !== 'undefined' && Storage._read) ? Storage._read(this._lastUsedKey, {}) : JSON.parse(localStorage.getItem(this._lastUsedKey) || '{}');
+            return (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
+        } catch (e) { return {}; }
+    },
+    recordLastUsed(titleId, streamKey, label) {
+        if (!titleId || !streamKey || titleId === 'ganime_demo') return;
+        const map = Object.assign({}, this._lastUsedMap());
+        map[titleId] = { key: streamKey, label: label || '', at: Date.now() };
+        const keys = Object.keys(map);
+        if (keys.length > 120) {
+            keys.sort((a, b) => (map[a].at || 0) - (map[b].at || 0)).slice(0, keys.length - 120).forEach(k => delete map[k]);
+        }
+        try {
+            if (typeof Storage !== 'undefined' && Storage._write) Storage._write(this._lastUsedKey, map);
+            else localStorage.setItem(this._lastUsedKey, JSON.stringify(map));
+        } catch (e) {}
+    },
+    setStreamSort(value) {
+        const mode = ['best', 'quality', 'smallest', 'largest'].includes(value) ? value : 'best';
+        this._streamSort = mode;
+        if (this.streamsState) this.streamsState.sort = mode;
+        this.renderStreams();
+    },
+    toggleStreamFilterChip(chip) {
+        if (!chip) return;
+        if (!(this._streamFilters instanceof Set)) this._streamFilters = new Set();
+        if (this._streamFilters.has(chip)) this._streamFilters.delete(chip);
+        else this._streamFilters.add(chip);
+        this.renderStreams();
+    },
+    _streamSearchText(addon, s) {
+        return (((addon && addon.name) || '') + ' ' + ((s && s.name) || '') + ' ' + ((s && s.title) || '') + ' ' + ((s && s.description) || '') + ' ' + ((s && (s.filename || s.behaviorHints?.filename)) || '')).toLowerCase();
+    },
+    _streamMatchesFilters(addon, s, filters, query) {
+        const txt = this._streamSearchText(addon, s);
+        if (filters && filters.size) {
+            for (const f of filters) {
+                const fl = String(f).toLowerCase();
+                if (fl === '4k') { if (!/(?:^|[^a-z0-9])(4k|2160p?|3840x2160|uhd)(?=$|[^a-z0-9])/.test(txt)) return false; }
+                else if (fl === 'multi') { if (!/multi|dual/.test(txt)) return false; }
+                else if (fl === 'aac') { if (!/aac|opus|subsplease|erai-raws/.test(txt)) return false; }
+                else if (!txt.includes(fl)) return false;
+            }
+        }
+        const needle = String(query || '').trim().toLowerCase();
+        if (needle && !txt.includes(needle)) return false;
+        return true;
+    },
+    _sortStreamsForView(list, mode) {
+        const items = (list || []).map((s, seq) => ({ s, seq }));
+        if (mode === 'quality') {
+            items.sort((a, b) => (this._streamResolution(b.s) - this._streamResolution(a.s)) || (a.seq - b.seq));
+        } else if (mode === 'smallest') {
+            const sizeOf = s => this._streamSizeBytes(s) || Number.MAX_SAFE_INTEGER;
+            items.sort((a, b) => (sizeOf(a.s) - sizeOf(b.s)) || (a.seq - b.seq));
+        } else if (mode === 'largest') {
+            items.sort((a, b) => (this._streamSizeBytes(b.s) - this._streamSizeBytes(a.s)) || (a.seq - b.seq));
+        } else {
+            return this._rankStreams(list || []);
+        }
+        return items.map(x => x.s);
+    },
+    playBestStream() {
+        const st = this.streamsState;
+        const idx = (st && Array.isArray(st.flat)) ? st.flat.findIndex(x => x && x.stream && this.isStreamSupported(x.stream)) : -1;
+        if (idx >= 0) this.playStreamAt(idx);
+        else { try { if (typeof UI !== 'undefined' && UI.toast) UI.toast('No browser-ready stream found — try External Player.', 'warn'); } catch (e) {} }
+    },
     _mhSourceIcon(name){const paths={back:'<path d="m14 5-7 7 7 7"/>',refresh:'<path d="M20 7v5h-5M20 12a8 8 0 1 0-2 5"/>',filter:'<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="currentColor"/><circle cx="15" cy="17" r="2" fill="currentColor"/>',more:'<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>'};return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(paths[name]||'')+'</svg>';},
+    _updateStreamCardIdentity(card, flatIndex, s, isLastUsed) {
+        if (!card) return;
+        const unsupported = !!(s.behaviorHints || {}).notWebReady || !s.url;
+        if (card.dataset.sourceIndex !== String(flatIndex)) {
+            card.dataset.sourceIndex = String(flatIndex);
+            card.setAttribute('onclick', unsupported ? `App.openStreamChoice(${flatIndex})` : `App.playStreamAt(${flatIndex})`);
+            const playBtn = card.querySelector('.sc-play-btn');
+            if (playBtn) playBtn.setAttribute('onclick', `event.stopPropagation(); App.playStreamAt(${flatIndex})`);
+        }
+        const badges = card.querySelector('.stream-badges');
+        if (badges) {
+            const existing = badges.querySelector('.ga-last-badge');
+            if (isLastUsed && !existing) badges.insertAdjacentHTML('afterbegin', '<span class="stream-badge ga-last-badge">★ Last used</span>');
+            else if (!isLastUsed && existing) existing.remove();
+        }
+    },
     renderStreams() {
         const box = document.getElementById('screen-streams');
         const st = this.streamsState;
         if (!box || !st) return;
         const t = this.titleById(st.titleId);
         if(!t)return;
+        if (!(this._streamFilters instanceof Set)) this._streamFilters = new Set();
+        const sortMode = ['best', 'quality', 'smallest', 'largest'].includes(st.sort || this._streamSort) ? (st.sort || this._streamSort) : 'best';
+        st.sort = sortMode;
+        const pinned = this._pinnedSources();
+        const lastEntry = this._lastUsedMap()[st.titleId] || null;
+        const lastKey = lastEntry && lastEntry.key ? String(lastEntry.key) : '';
         const filtersOpen=!!box.querySelector?.('.mh-source-filter[open]');
         const previousSourceAnchor=this._activePopover?.id==='sourceActionsPopover'?this._activePopover.anchor:null;
         const previousSourceKey=previousSourceAnchor?.closest('.stream-card')?.dataset.streamKey||'';
-        const rawGroups = st.groups.slice().sort((a, b) => a.idx - b.idx);
+        const rawGroups = st.groups.slice().sort((a, b) => {
+            const ap = pinned.includes(a.addon.name) ? 1 : 0;
+            const bp = pinned.includes(b.addon.name) ? 1 : 0;
+            return (bp - ap) || (a.idx - b.idx);
+        });
         /* Cross-addon dedupe: identical stream (same URL, or same
            infoHash+fileIdx) shows once, under the earliest addon
-           in the user's order. */
+           in the displayed order. */
         const _seenGlobal = new Set();
         const groups = rawGroups.map(g => Object.assign({}, g, {
             streams: (g.streams || []).filter(s => {
@@ -570,22 +725,51 @@ Object.assign(App, {
         const supportedTotal = groups.reduce((n, g) => n + g.streams.filter(s => this.isStreamSupported(s)).length, 0);
         st.flat = [];
         const visible = st.tab === 'all' ? groups : groups.filter(g => g.idx === st.tab);
-        // The inline empty state is the only no-addons notice.
-        const buildGroupInnerHTML = (g, shownStreams) => `
+        const filterGroupStreams = (g) => {
+            let list = g.streams;
+            if (st.supportedOnly) list = list.filter(s => this.isStreamSupported(s));
+            if (this._streamFilters.size || (st.query && String(st.query).trim())) {
+                list = list.filter(s => this._streamMatchesFilters(g.addon, s, this._streamFilters, st.query));
+            }
+            return this._sortStreamsForView(list, sortMode);
+        };
+        const pinBtnHTML = (g) => (st.titleId !== 'ganime_demo' && g.addon && g.addon.name)
+            ? `<button type="button" class="ga-pin-btn ${pinned.includes(g.addon.name) ? 'on' : ''}" title="${pinned.includes(g.addon.name) ? 'Unpin source' : 'Pin source to top'}" onclick="event.stopPropagation(); App.togglePinSource(${this.esc(JSON.stringify(g.addon.name))})">${pinned.includes(g.addon.name) ? '📌 Pinned' : 'Pin'}</button>`
+            : '';
+        const groupHeadHTML = (g, shownLen) => `
                 <div class="stream-group-head">
                     ${(g.addon.logo && /^https?:\/\//i.test(g.addon.logo)) ? `<img class="stream-group-logo" src="${this.esc(g.addon.logo)}" alt="" loading="lazy" decoding="async">` : ''}
                     <span>${this.esc(g.addon.name)}</span>
-                    <span class="version-chip">${shownStreams.length}${st.supportedOnly ? ' / ' + g.streams.length : ''} ${shownStreams.length===1?'source':'sources'}</span>
+                    <span class="version-chip">${shownLen}${st.supportedOnly ? ' / ' + g.streams.length : ''} ${shownLen===1?'source':'sources'}</span>
+                    ${pinBtnHTML(g)}
+                </div>`;
+        const groupEmptyHTML = (g) => g.note
+            ? `<p class="text-secondary stream-group-note">${this.esc(g.note)}</p>`
+            : `<p class="text-secondary stream-group-note">${(st.supportedOnly || this._streamFilters.size || (st.query && st.query.trim())) && g.streams.length ? 'No matching streams here — adjust filters to see all.' : 'No streams found for this title.'}</p>`;
+        const buildGroupInnerHTML = (g, shownStreams) => `
+                ${groupHeadHTML(g, shownStreams.length)}
+                ${g.note ? `<p class="text-secondary stream-group-note">${this.esc(g.note)}</p>` : ''}
+                ${shownStreams.map(s => this.streamCardHTML(g.addon, s, st, lastKey)).join('')}
+                ${!g.note && !shownStreams.length ? groupEmptyHTML(g) : ''}`;
+        const smartChips = ['4K', '1080p', '720p', 'AAC', 'HEVC', 'Sub', 'Dub', 'Multi'];
+        const sortChoices = [['best','Best match'],['quality','Highest quality'],['smallest','Smallest file'],['largest','Largest file']];
+        const smartHTML = `
+            <div class="ga-stream-smartbar">
+                <span class="mh-filter-label">Sort by</span>
+                <div class="mh-source-sort-options" role="group" aria-label="Sort streams">
+                    ${sortChoices.map(([value,label])=>`<button type="button" class="ftab ${sortMode===value?'active':''}" data-source-sort="${value}" aria-pressed="${sortMode===value}" onclick="App.setStreamSort('${value}')">${label}</button>`).join('')}
                 </div>
-                ${g.note ? `<p class="text-secondary">${this.esc(g.note)}</p>` : ''}
-                ${shownStreams.map(s => this.streamCardHTML(g.addon, s, st)).join('')}
-                ${!g.note && !shownStreams.length ? `<p class="text-secondary">${st.supportedOnly && g.streams.length ? 'No browser-supported streams here — turn off the Supported filter to see all.' : 'No streams found for this title.'}</p>` : ''}`;
-        const shownCount=visible.reduce((n,g)=>n+(st.supportedOnly?g.streams.filter(x=>this.isStreamSupported(x)).length:g.streams.length),0);
-        const browserReadyCount=visible.reduce((n,g)=>n+g.streams.filter(x=>this.isStreamSupported(x)).length,0);
+                <span class="mh-filter-label">Format & language</span>
+                <div class="ga-filter-chips">${smartChips.map(c => `<button type="button" class="ftab ${this._streamFilters.has(c) ? 'active' : ''}" data-sf="${c}" aria-pressed="${this._streamFilters.has(c)}" onclick="App.toggleStreamFilterChip('${c}')">${c}</button>`).join('')}</div>
+            </div>
+            <button type="button" id="gaPlayBestBtn" class="btn-primary btn-xs mh-source-best" onclick="App.playBestStream()">Play best</button>`;
+        const shownByGroup = visible.map(g => ({ g, shownStreams: filterGroupStreams(g) }));
+        const shownCount = shownByGroup.reduce((n, x) => n + x.shownStreams.length, 0);
+        const browserReadyCount = shownByGroup.reduce((n, x) => n + x.shownStreams.filter(s => this.isStreamSupported(s)).length, 0);
         const choices=[{key:'all',name:'All sources',count:st.supportedOnly?supportedTotal:total},...st.addons.map((addon,i)=>{const g=groups.find(g=>g.idx===i&&g.done!==false);return {key:i,name:addon.name,count:g?(st.supportedOnly?g.streams.filter(x=>this.isStreamSupported(x)).length:g.streams.length):null};})];
         const renderKey=`${st.titleId}|${st.episode||1}|${st.tab}|${st.supportedOnly?1:0}|${st.addons.length>0?1:0}`;
         const existingList=box.querySelector?.('#streamList');
-        // Incremental path: keep scroll, tabs, filter drawer, and open card menus intact during progressive addon loads.
+        // Incremental path: keep scroll, tabs, filter drawer, and open card menus intact during progressive addon loads, sorting, pinning, and filtering.
         if (existingList && box.dataset?.renderKey === renderKey && st.addons.length && visible.length) {
             const refreshBtn=box.querySelector('.mh-source-refresh');
             if (refreshBtn) {
@@ -605,17 +789,27 @@ Object.assign(App, {
             });
             const compatBtn=box.querySelectorAll('.mh-source-compat .ftab')[1];
             if (compatBtn) compatBtn.textContent=`Compatible · ${supportedTotal}`;
+            box.querySelectorAll('[data-source-sort]').forEach(btn => {
+                const active = btn.dataset.sourceSort === sortMode;
+                btn.classList.toggle('active', active);
+                btn.setAttribute('aria-pressed', String(active));
+            });
+            box.querySelectorAll('[data-sf]').forEach(btn => {
+                const active = this._streamFilters.has(btn.dataset.sf);
+                btn.classList.toggle('active', active);
+                btn.setAttribute('aria-pressed', String(active));
+            });
             // Remove initial "Fetching streams…" placeholder once groups arrive.
             if (!existingList.querySelector('.stream-group')) existingList.innerHTML='';
             const keepIdxs=new Set(visible.map(g=>String(g.idx)));
             existingList.querySelectorAll('.stream-group[data-group-idx]').forEach(el=>{
                 if (!keepIdxs.has(el.dataset.groupIdx)) el.remove();
             });
-            visible.forEach(g=>{
-                const shownStreams=st.supportedOnly?g.streams.filter(s=>this.isStreamSupported(s)):g.streams;
+            shownByGroup.forEach(({ g, shownStreams })=>{
                 const gKey=String(g.idx);
+                const isPinned=pinned.includes(g.addon.name);
                 let gEl=existingList.querySelector(`.stream-group[data-group-idx="${gKey}"]`);
-                const streamSig=shownStreams.map(s=>this._streamKey(s)||s.name||'').join('|')+'::'+(g.note||'')+'::'+(g.done!==false?1:0);
+                const streamSig=shownStreams.map(s=>this._streamKey(s)||s.name||'').join('|')+'::'+(g.note||'')+'::'+(g.done!==false?1:0)+'::'+(isPinned?1:0)+'::'+sortMode+'::'+lastKey;
                 if (!gEl) {
                     gEl=document.createElement('div');
                     gEl.className=`stream-group ${shownStreams.length===1&&!g.note?'mh-source-single':''}`;
@@ -624,37 +818,69 @@ Object.assign(App, {
                     gEl.innerHTML=buildGroupInnerHTML(g,shownStreams);
                     existingList.appendChild(gEl);
                 } else {
-                    const prevOpenKeys=new Set([...gEl.querySelectorAll('.mh-source-more[open]')].map(d=>d.closest('.stream-card')?.dataset?.streamKey).filter(Boolean));
-                    if (gEl.dataset.streamSig!==streamSig) {
-                        gEl.className=`stream-group ${shownStreams.length===1&&!g.note?'mh-source-single':''}`;
-                        gEl.dataset.streamSig=streamSig;
-                        gEl.innerHTML=buildGroupInnerHTML(g,shownStreams);
-                        if (prevOpenKeys.size) {
-                            gEl.querySelectorAll('.stream-card[data-stream-key]').forEach(c=>{
-                                if (prevOpenKeys.has(c.dataset.streamKey)) {
-                                    const d=c.querySelector('.mh-source-more');
-                                    if (d) d.open=true;
-                                }
-                            });
+                    gEl.className=`stream-group ${shownStreams.length===1&&!g.note?'mh-source-single':''}`;
+                    const headEl = gEl.querySelector('.stream-group-head');
+                    if (headEl) {
+                        const countChip = headEl.querySelector('.version-chip');
+                        if (countChip) countChip.textContent = `${shownStreams.length}${st.supportedOnly ? ' / ' + g.streams.length : ''} ${shownStreams.length===1?'source':'sources'}`;
+                        const pinBtn = headEl.querySelector('.ga-pin-btn');
+                        if (pinBtn) {
+                            pinBtn.classList.toggle('on', isPinned);
+                            pinBtn.title = isPinned ? 'Unpin source' : 'Pin source to top';
+                            pinBtn.textContent = isPinned ? '📌 Pinned' : 'Pin';
                         }
-                    } else {
-                        // Unchanged group: just advance st.flat indices & data-source-index in place without replacing DOM!
-                        shownStreams.forEach((s,i)=>{
-                            const flatIndex=st.flat.length;
-                            st.flat.push({ addon: g.addon, stream: s });
-                            const card=gEl.querySelectorAll('.stream-card')[i];
-                            if (card && card.dataset.sourceIndex!==String(flatIndex)) {
-                                card.dataset.sourceIndex=String(flatIndex);
-                                const unsupported=!!(s.behaviorHints||{}).notWebReady||!s.url;
-                                card.setAttribute('onclick',unsupported?`App.openStreamChoice(${flatIndex})`:`App.playStreamAt(${flatIndex})`);
-                                const playBtn=card.querySelector('.sc-play-btn');
-                                if (playBtn) playBtn.setAttribute('onclick',`event.stopPropagation(); App.playStreamAt(${flatIndex})`);
-                            }
-                        });
                     }
+                    // Reconcile cards strictly by stable data-stream-key (never DOM position!).
+                    const cardByKey = new Map();
+                    gEl.querySelectorAll('.stream-card[data-stream-key]').forEach(c => {
+                        const k = c.dataset.streamKey;
+                        if (k && !cardByKey.has(k)) cardByKey.set(k, c);
+                    });
+                    const nextCardKeys = new Set();
+                    const orderedCards = [];
+                    shownStreams.forEach(s => {
+                        const key = this._streamKey(s) || '';
+                        const existingCard = key ? cardByKey.get(key) : null;
+                        if (existingCard && !nextCardKeys.has(key)) {
+                            const flatIndex = st.flat.length;
+                            st.flat.push({ addon: g.addon, stream: s });
+                            this._updateStreamCardIdentity(existingCard, flatIndex, s, !!(lastKey && key === lastKey));
+                            nextCardKeys.add(key);
+                            orderedCards.push(existingCard);
+                        } else {
+                            const tmp = document.createElement('div');
+                            tmp.innerHTML = this.streamCardHTML(g.addon, s, st, lastKey);
+                            const freshCard = tmp.firstElementChild;
+                            if (freshCard) {
+                                if (key) nextCardKeys.add(key);
+                                orderedCards.push(freshCard);
+                            }
+                        }
+                    });
+                    gEl.querySelectorAll('.stream-card').forEach(c => {
+                        if (!orderedCards.includes(c)) c.remove();
+                    });
+                    orderedCards.forEach(c => gEl.appendChild(c));
+                    // Reconcile group note / empty message
+                    gEl.querySelectorAll('p.text-secondary').forEach(n => {
+                        if (n.classList?.contains('stream-group-note') || n.parentElement === gEl) n.remove();
+                    });
+                    if (g.note) {
+                        const p = document.createElement('p');
+                        p.className = 'text-secondary stream-group-note';
+                        p.textContent = g.note;
+                        if (headEl && headEl.nextSibling) gEl.insertBefore(p, headEl.nextSibling);
+                        else gEl.appendChild(p);
+                    } else if (!shownStreams.length) {
+                        const tmpN = document.createElement('div');
+                        tmpN.innerHTML = groupEmptyHTML(g);
+                        if (tmpN.firstElementChild) gEl.appendChild(tmpN.firstElementChild);
+                    }
+                    gEl.dataset.streamSig = streamSig;
+                    // Move group node into sorted (pinned-first) order.
+                    existingList.appendChild(gEl);
                 }
             });
-            if (st.query && Storage.getSettings().streamsSearchBar) this.filterStreamCards(st.query);
             if(previousSourceAnchor&&!previousSourceAnchor.isConnected){this.closePopover(false,true);const card=previousSourceKey&&[...existingList.querySelectorAll('.stream-card[data-stream-key]')].find(c=>c.dataset.streamKey===previousSourceKey);const trigger=card?.querySelector('.ga-source-more-trigger');if(trigger?.getClientRects().length)this.openSourceActions({currentTarget:trigger});}
             return;
         }
@@ -666,9 +892,9 @@ Object.assign(App, {
             </div>`
             : (st.loading && !groups.length)
             ? '<p class="text-secondary" style="margin-top:14px">Fetching streams from your addons…</p>'
-            : visible.map(g => {
-                const shownStreams = st.supportedOnly ? g.streams.filter(s => this.isStreamSupported(s)) : g.streams;
-                const streamSig = shownStreams.map(s=>this._streamKey(s)||s.name||'').join('|')+'::'+(g.note||'')+'::'+(g.done!==false?1:0);
+            : shownByGroup.map(({ g, shownStreams }) => {
+                const isPinned = pinned.includes(g.addon.name);
+                const streamSig = shownStreams.map(s=>this._streamKey(s)||s.name||'').join('|')+'::'+(g.note||'')+'::'+(g.done!==false?1:0)+'::'+(isPinned?1:0)+'::'+sortMode+'::'+lastKey;
                 return `<div class="stream-group ${shownStreams.length===1&&!g.note?'mh-source-single':''}" data-group-idx="${g.idx}" data-stream-sig="${this.esc(streamSig)}">${buildGroupInnerHTML(g, shownStreams)}</div>`;
             }).join('');
         const tabScroll=box.querySelector?.('.mh-source-wide-tabs')?.scrollLeft||0;
@@ -682,7 +908,7 @@ Object.assign(App, {
           <section class="mh-sources-results" aria-label="Available sources">
             <div class="mh-sources-toolbar">
               ${st.addons.length?`<div class="stream-tabs mh-source-wide-tabs" aria-label="Source groups">${choiceButtons}</div>`:''}
-              <div class="streams-head-tools"><details class="mh-source-filter" ${filtersOpen?'open':''}><summary class="mh-source-icon" aria-label="Filters and sorting">${this._mhSourceIcon('filter')}</summary><button type="button" class="mh-source-filter-scrim" aria-label="Dismiss filters" tabindex="-1" onclick="this.closest(\'details\').open=false"></button><div class="mh-source-filter-body"><div class="mh-filter-heading"><h3>Filters & sorting</h3><button type="button" class="mh-source-icon mh-filter-close" aria-label="Close filters" onclick="this.closest(\'details\').open=false">✕</button></div><span class="mh-filter-label">Compatibility</span><div class="mh-source-compat"><button class="ftab ${!st.supportedOnly?'active':''}" aria-pressed="${!st.supportedOnly}" onclick="if(App.streamsState.supportedOnly)App.toggleSupportedFilter()">Any format</button><button class="ftab ${st.supportedOnly?'active':''}" aria-pressed="${!!st.supportedOnly}" onclick="if(!App.streamsState.supportedOnly)App.toggleSupportedFilter()">Compatible · ${supportedTotal}</button></div></div></details></div>
+              <div class="streams-head-tools"><details class="mh-source-filter" ${filtersOpen?'open':''}><summary class="mh-source-icon" aria-label="Filters and sorting">${this._mhSourceIcon('filter')}</summary><button type="button" class="mh-source-filter-scrim" aria-label="Dismiss filters" tabindex="-1" onclick="this.closest(\'details\').open=false"></button><div class="mh-source-filter-body"><div class="mh-filter-heading"><h3>Filters & sorting</h3><button type="button" class="mh-source-icon mh-filter-close" aria-label="Close filters" onclick="this.closest(\'details\').open=false">✕</button></div><span class="mh-filter-label">Compatibility</span><div class="mh-source-compat"><button class="ftab ${!st.supportedOnly?'active':''}" aria-pressed="${!st.supportedOnly}" onclick="if(App.streamsState.supportedOnly)App.toggleSupportedFilter()">Any format</button><button class="ftab ${st.supportedOnly?'active':''}" aria-pressed="${!!st.supportedOnly}" onclick="if(!App.streamsState.supportedOnly)App.toggleSupportedFilter()">Compatible · ${supportedTotal}</button></div>${smartHTML}</div></details></div>
             </div>
             ${Storage.getSettings().streamsSearchBar?`<input class="app-input mh-source-search" type="search" aria-label="Filter sources" placeholder="Search sources" value="${this.esc(st.query||'')}" oninput="App.filterStreamCards(this.value)">`:''}
             <div class="mh-source-results-head"><span role="status">${st.loading?'Loading…':shownCount+' '+(shownCount===1?'source':'sources')+' · '+browserReadyCount+' browser-ready'}</span></div>
@@ -691,7 +917,6 @@ Object.assign(App, {
         </div>`;
         const sourceTabs=box.querySelector?.('.mh-source-wide-tabs');
         if(sourceTabs)sourceTabs.scrollLeft=tabScroll;
-        // One filter control, relocated rather than duplicated at the narrow breakpoint.
         const filterTools=box.querySelector?.('.streams-head-tools');
         const header=box.querySelector?.('.mh-sources-heading');
         const toolbar=box.querySelector?.('.mh-sources-toolbar');
@@ -707,7 +932,6 @@ Object.assign(App, {
         box._mhSourceDismiss=(ev)=>{const target=ev.target.closest?.('details');box.querySelectorAll?.('.mh-source-more[open],.mh-source-filter[open]').forEach(d=>{if(d!==target&&!d.contains(ev.target))d.open=false;});};
         box.addEventListener?.('click',box._mhSourceDismiss,true);
         box.onkeydown=(ev)=>{if(ev.key==='Escape'){const opened=box.querySelector?.('.mh-source-more[open],.mh-source-filter[open]');if(opened){opened.open=false;opened.querySelector('summary')?.focus();}}};
-        if (st.query && Storage.getSettings().streamsSearchBar) this.filterStreamCards(st.query);
     },
 
     syncStreamsLayout() {
@@ -718,20 +942,11 @@ Object.assign(App, {
     },
 
     filterStreamCards(query) {
+        if (!this.streamsState) return;
         this.streamsState.query = query;
-        const needle = query.trim().toLowerCase();
-        document.querySelectorAll('#streamList .stream-card').forEach(card => {
-            card.style.display = card.textContent.toLowerCase().includes(needle) ? '' : 'none';
-        });
+        this.renderStreams();
     },
 
-    /* Parse an addon stream's free-text description into the
-       pieces the card design needs. Torrentio's shape:
-         line 1: the release filename
-         line 2: "👤 seeders 💾 size ⚙ source"
-         rest:   subtitle / language lines
-       Anything unrecognized falls back to filename + raw lines,
-       so other addons' streams still render cleanly. */
     parseStreamDesc(s) {
         const lines = (s.title || s.description || '').split('\n').map(x => x.trim()).filter(Boolean);
         const out = { file: '', seeders: '', size: '', source: '', info: [] };
@@ -753,7 +968,7 @@ Object.assign(App, {
         return out;
     },
 
-    streamCardHTML(addon, s, st) {
+    streamCardHTML(addon, s, st, lastKey) {
         const flatIndex = st.flat.length;
         st.flat.push({ addon, stream: s });
         const playable = !!s.url;
@@ -765,31 +980,18 @@ Object.assign(App, {
         const qClass = res >= 2160 || /8k|4320|4k|2160/i.test(quality) ? 'q-gold' : /1080/.test(quality) ? 'q-blue' : /720/.test(quality) ? 'q-grey' : 'q-plain';
         const d = this.parseStreamDesc(s);
         const hints = s.behaviorHints || {};
-        /* Browser audio intel: Chromium can't decode AC3/EAC3/
-           DTS/TrueHD/Atmos, so surround releases play silent
-           in-browser. AAC/Opus releases (SubsPlease, Erai-raws,
-           WEB-DL) always have sound. Badges, not gates. */
         const fullText = ((s.name || '') + ' ' + (s.title || '') + ' ' + (s.description || '')).toLowerCase();
         const isBetaTier = res >= 1440;
         const badAudio = /\b(eac3|e-ac-3|ac3|ac-3|dts|truehd|atmos|5\.1|7\.1)\b/i.test(fullText);
         const goodAudio = /\b(aac|opus|subsplease|erai-raws|horriblesubs)\b/i.test(fullText);
-        /* Unsupported = the addon itself flags it not web-ready,
-           or there is no direct URL to play (magnet/external only).
-           Tapping an unsupported card opens the choice popup
-           (Play in player / Redirect) instead of forcing a path. */
         const unsupported = !!hints.notWebReady || !playable;
         const cardAction = unsupported ? `App.openStreamChoice(${flatIndex})` : `App.playStreamAt(${flatIndex})`;
-        /* Compact row: the action buttons sit vertically centred
-           on the middle-left, the metadata flows on the right —
-           the old bottom action row made every card ~35% taller
-           for no information gain. All badges and handlers are
-           unchanged; only the layout moved. */
         const streamKey = this._streamKey(s) || '';
+        const isLastUsed = !!(lastKey && streamKey && streamKey === lastKey);
         return `
             <div class="stream-card compact-row ${playable ? 'is-direct' : ''}" data-source-index="${flatIndex}" data-stream-key="${this.esc(streamKey)}" ${cardAction ? `onclick="${cardAction}"` : ''}>
                 <div class="sc-right-body">
                     <div class="sc-top">
-                        
                         <span class="sc-addon">${this._escEp(addonName)}</span>
                         ${quality && !addonName.toLowerCase().includes(quality.toLowerCase()) ? `<span class="sc-quality ${qClass}">${this._escEp(quality)}</span>` : ''}
                         ${d.source ? `<span class="sc-source">${this._escEp(d.source)}</span>` : ''}
@@ -799,6 +1001,7 @@ Object.assign(App, {
                     ${d.file ? `<div class="sc-file">${this._escEp(d.file)}</div>` : ''}
                     ${d.info.length ? `<div class="sc-info">${d.info.map(x => this._escEp(x)).join(' · ')}</div>` : ''}
                     <div class="stream-badges">
+                        ${isLastUsed ? '<span class="stream-badge ga-last-badge">★ Last used</span>' : ''}
                         ${isBetaTier ? '<span class="stream-badge" style="color:#ffd34d; border-color:#ffd34d44">Beta</span>' : ''}
                         ${hints.notWebReady ? '<span class="stream-badge warn">Video may not work in this browser</span>' : ''}
                         ${badAudio ? '<span class="stream-badge warn">Surround audio (EAC3/5.1) — silent in browser, use MPV/VLC</span>' : ''}
@@ -826,6 +1029,7 @@ Object.assign(App, {
         };
         const items=[];
         if(entry.stream.url)items.push({label:'Copy link',onClick:e=>{const i=currentIndex();if(i>=0)this.copyStreamLinkAt(i,e);}});
+        if(entry.stream.url)items.push({label:'External player',onClick:()=>{const i=currentIndex();if(i>=0&&st.flat[i]?.stream?.url&&typeof PlayerPlus!=='undefined'&&PlayerPlus.openExternalPicker)PlayerPlus.openExternalPicker(st.flat[i].stream.url);}});
         if(entry.stream.infoHash)items.push({label:'Copy magnet',onClick:e=>{const i=currentIndex();if(i>=0)this.copyMagnetAt(i,e);}});
         if(entry.stream.externalUrl)items.push({label:'Open external',onClick:()=>{const i=currentIndex();if(i>=0)this.openExternalAt(i);}});
         if(items.length)this.openPopover({anchor,id:'sourceActionsPopover',ariaLabel:'Source actions',align:'end',items});
@@ -835,6 +1039,7 @@ Object.assign(App, {
         const st = this.streamsState;
         const entry = st && st.flat[i];
         if (!entry || !entry.stream.url || !/^https?:\/\//i.test(entry.stream.url)) return;
+        this.recordLastUsed(st.titleId, this._streamKey(entry.stream), entry.addon && entry.addon.name);
         const t = this.titleById(st.titleId);
         const label = t.title + (st.episode ? ' · Episode ' + st.episode : '');
         Player.open(entry.stream.url, label, entry.stream);

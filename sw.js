@@ -5,7 +5,7 @@
    so deploys land immediately, cache as offline fallback.
    Cross-origin requests (AniList, Firebase, addons, images,
    video) pass through untouched. */
-const CACHE = 'ganime-shell-v77';
+const CACHE = 'ganime-shell-v78';
 const SHELL = [
     './', './index.html', './manifest.webmanifest',
     './css/style.css', './css/auth.css', './css/profile-editor.css', './css/material-home.css',
@@ -73,14 +73,16 @@ self.addEventListener('install', event => {
         caches.open(CACHE)
             .then(cache => cache.addAll(SHELL))
             .then(() => self.skipWaiting())
-            .catch(() => {})
+            .catch(err => {
+                try { console.warn('[GAnime SW] precache failed:', err && err.message || err); } catch (_) {}
+            })
     );
 });
 
 self.addEventListener('activate', event => {
     event.waitUntil(
         caches.keys()
-            .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+            .then(keys => Promise.all(keys.filter(k => k.startsWith('ganime-shell-') && k !== CACHE).map(k => caches.delete(k))))
             .then(() => self.clients.claim())
     );
 });

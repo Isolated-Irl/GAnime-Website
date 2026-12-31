@@ -466,12 +466,23 @@ const GAnimePlus = {
         const out = wrap.querySelector('#gaAddonResults');
         const rows = await Promise.all(addons.map(async (a) => {
             const t0 = performance.now();
+            let timer = null;
             try {
-                const res = await fetch(a.manifestUrl, { signal: AbortSignal.timeout(7000) });
+                let signal;
+                if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+                    signal = AbortSignal.timeout(7000);
+                } else if (typeof AbortController !== 'undefined') {
+                    const ctrl = new AbortController();
+                    timer = setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, 7000);
+                    signal = ctrl.signal;
+                }
+                const res = await fetch(a.manifestUrl, signal ? { signal } : undefined);
                 const ms = Math.round(performance.now() - t0);
                 return { name: a.name, ok: res.ok, label: res.ok ? `✓ ${ms} ms` : `HTTP ${res.status}` };
             } catch (e) {
                 return { name: a.name, ok: false, label: '✕ Timeout / Error' };
+            } finally {
+                if (timer !== null) clearTimeout(timer);
             }
         }));
         if (out) {
@@ -551,19 +562,22 @@ const GAnimePlus = {
                 next.onclick = (e) => { e.stopPropagation(); App.heroGo((App.heroIndex + 1) % App.heroList.length); };
                 hero.append(prev, next);
             }
-            // Touch swipe left/right
-            hero.addEventListener('touchstart', (e) => {
-                this._heroTouchX = e.target.closest?.('.hero-genres,.hero-actions,.hero-dots')?null:(e.touches?.[0]?.clientX??null);this._heroTouchY=e.touches?.[0]?.clientY??null;
-            }, { passive: true });
-            hero.addEventListener('touchend', (e) => {
-                if (this._heroTouchX == null) return;
-                const endX = e.changedTouches && e.changedTouches[0] ? e.changedTouches[0].clientX : this._heroTouchX;
-                const dx = endX - this._heroTouchX;
-                this._heroTouchX = null;
-                if (Math.abs(dx) > 55 && Math.abs(dx)>Math.abs((e.changedTouches?.[0]?.clientY??this._heroTouchY)-this._heroTouchY)*1.5 && App.heroList.length > 1) {
-                    App.heroGo(dx < 0 ? (App.heroIndex + 1) % App.heroList.length : (App.heroIndex - 1 + App.heroList.length) % App.heroList.length);
-                }
-            }, { passive: true });
+            // Touch swipe left/right (bind once on reused .hero node)
+            if (!hero.dataset || hero.dataset.swipeBound !== '1') {
+                if (hero.dataset) hero.dataset.swipeBound = '1';
+                hero.addEventListener('touchstart', (e) => {
+                    this._heroTouchX = e.target.closest?.('.hero-genres,.hero-actions,.hero-dots')?null:(e.touches?.[0]?.clientX??null);this._heroTouchY=e.touches?.[0]?.clientY??null;
+                }, { passive: true });
+                hero.addEventListener('touchend', (e) => {
+                    if (this._heroTouchX == null) return;
+                    const endX = e.changedTouches && e.changedTouches[0] ? e.changedTouches[0].clientX : this._heroTouchX;
+                    const dx = endX - this._heroTouchX;
+                    this._heroTouchX = null;
+                    if (Math.abs(dx) > 55 && Math.abs(dx)>Math.abs((e.changedTouches?.[0]?.clientY??this._heroTouchY)-this._heroTouchY)*1.5 && App.heroList.length > 1) {
+                        App.heroGo(dx < 0 ? (App.heroIndex + 1) % App.heroList.length : (App.heroIndex - 1 + App.heroList.length) % App.heroList.length);
+                    }
+                }, { passive: true });
+            }
 
             // Dynamic background color tint
             this.updateDynamicBg(t.poster || t.cover, t.hue);
@@ -623,7 +637,7 @@ const GAnimePlus = {
             });
         };
 
-        // 8) Enhance Details Page (Dynamic BG, Inline 1–10 Rating, Airing Countdown, Relations, Characters/VAs, Staff, More Like This, Score Chart, Tags, Episode Navigator)
+        // 8) Enhance Details Page (AniList Extras; airing countdown is rendered natively by details.js as .mh-d-release)
         const origRenderDetails = App.renderDetails.bind(App);
         App.renderDetails = () => {
             origRenderDetails();
@@ -634,21 +648,7 @@ const GAnimePlus = {
 
             box.classList.toggle('ga-spoiler-safe', !!App.detailsUi.spoilerSafe);
 
-            // Next Airing Countdown badge
-            const chips = box.querySelector('.hero-chips');
-            if (chips && t.nextRelease && !chips.querySelector('.ga-air-chip')) {
-                const ms = new Date(t.nextRelease).getTime() - Date.now();
-                if (ms > 0) {
-                    const days = Math.floor(ms / 86400000);
-                    const hrs = Math.floor((ms % 86400000) / 3600000);
-                    const chip = document.createElement('span');
-                    chip.className = 'hchip ga-air-chip';
-                    chip.textContent = `◷ Ep ${t.nextEp || '?'} in ${days > 0 ? days + 'd ' : ''}${hrs}h`;
-                    chips.appendChild(chip);
-                }
-            }
-
-            // Inject Quick Rate + AniList Extras container
+            // Inject AniList Extras container
             const pad = box.querySelector('.screen-pad');
             if (pad && !pad.querySelector('#gaDetailsExtras')) {
                 const extras = document.createElement('div');
@@ -663,139 +663,8 @@ const GAnimePlus = {
 
         // Calendar controls are native to App.renderCalendar.
 
-        // 11) Enhance Streams (Smart Sort, Filter Chips, Pinned Sources, Last Used, Play Best, External Picker)
-        const origRenderStreams = App.renderStreams.bind(App);
-        App.renderStreams = () => {
-            origRenderStreams();
-            const box = document.getElementById('screen-streams');
-            const st = App.streamsState;
-            if (!box || !st) return;
-            const tools = box.querySelector('.streams-head-tools');
-            if (tools && !tools.querySelector('#gaPlayBestBtn')) {
-                const best = document.createElement('button');
-                best.type = 'button';
-                best.id = 'gaPlayBestBtn';
-                best.className = 'btn-primary btn-xs mh-source-best';
-                best.textContent = 'Play best';
-                best.onclick = () => {
-                    const idx = (st.flat || []).findIndex(x => x && x.stream && App.isStreamSupported(x.stream));
-                    if (idx >= 0) App.playStreamAt(idx);
-                    else UI.toast('No browser-ready stream found — try External Player.', 'warn');
-                };
-                const filterBody=tools.querySelector('.mh-source-filter-body');
-                if(filterBody)filterBody.appendChild(best);else tools.prepend(best);
-            }
-            const listEl = document.getElementById('streamList');
-            if (listEl && !box.querySelector('.ga-stream-smartbar')) {
-                const smart = document.createElement('div');
-                smart.className = 'ga-stream-smartbar';
-                const chips = ['4K', '1080p', '720p', 'AAC', 'HEVC', 'Sub', 'Dub', 'Multi'];
-                smart.innerHTML = `
-                    <span class="mh-filter-label">Sort by</span>
-                    <div class="mh-source-sort-options" role="group" aria-label="Sort streams">
-                        ${[['best','Best match'],['quality','Highest quality'],['smallest','Smallest file'],['largest','Largest file']].map(([value,label])=>`<button type="button" class="ftab ${this._streamSort===value?'active':''}" data-source-sort="${value}" aria-pressed="${this._streamSort===value}">${label}</button>`).join('')}
-                    </div>
-                    <span class="mh-filter-label">Format & language</span>
-                    <div class="ga-filter-chips">${chips.map(c => `<button type="button" class="ftab ${this._streamFilters.has(c) ? 'active' : ''}" data-sf="${c}" aria-pressed="${this._streamFilters.has(c)}">${c}</button>`).join('')}</div>`;
-                const filterBody=box.querySelector('.mh-source-filter-body');
-                if(filterBody)filterBody.appendChild(smart);else listEl.before(smart);
-                const applySmart = () => {
-                    const pinned = this._pinnedSources();
-                    // Sort groups with pinned addons first
-                    const groupEls = Array.from(listEl.querySelectorAll('.stream-group'));
-                    groupEls.forEach(gEl => {
-                        const head = gEl.querySelector('.stream-group-head');
-                        const nameSpan = head && head.querySelector('span');
-                        const gName = nameSpan ? nameSpan.textContent.trim() : '';
-                        if (head && !head.querySelector('.ga-pin-btn') && gName && st.titleId!=='ganime_demo') {
-                            const pb = document.createElement('button');
-                            pb.type = 'button';
-                            pb.className = `ga-pin-btn ${pinned.includes(gName) ? 'on' : ''}`;
-                            pb.title = pinned.includes(gName) ? 'Unpin source' : 'Pin source to top';
-                            pb.textContent = pinned.includes(gName) ? '📌 Pinned' : 'Pin';
-                            pb.onclick = (e) => { e.stopPropagation(); if(st.titleId!=='ganime_demo')this.togglePinSource(gName); };
-                            head.appendChild(pb);
-                        }
-                        // Apply chip filters
-                        gEl.querySelectorAll('.stream-card').forEach(card => {
-                            const txt = card.textContent.toLowerCase();
-                            let ok = true;
-                            this._streamFilters.forEach(f => {
-                                const fl = f.toLowerCase();
-                                if (fl === '4k') ok = ok && /4k|2160/.test(txt);
-                                else if (fl === 'multi') ok = ok && /multi|dual/.test(txt);
-                                else if (fl === 'aac') ok = ok && /aac|opus|subsplease|erai-raws/.test(txt);
-                                else ok = ok && txt.includes(fl);
-                            });
-                            card.style.display = ok && (!st.query || txt.includes(st.query.trim().toLowerCase())) ? '' : 'none';
-                        });
-                        // Sort cards inside group
-                        const cards = Array.from(gEl.querySelectorAll('.stream-card'));
-                        const resOf = (c) => /4k|2160/i.test(c.textContent) ? 2160 : /1080/i.test(c.textContent) ? 1080 : /720/i.test(c.textContent) ? 720 : /480/i.test(c.textContent) ? 480 : 0;
-                        const sizeOf = (c) => {
-                            const m = /([\d.]+)\s*(GB|MB|KB)/i.exec(c.textContent);
-                            if (!m) return 0;
-                            return parseFloat(m[1]) * (m[2].toUpperCase() === 'GB' ? 1024 : m[2].toUpperCase() === 'MB' ? 1 : 0.001);
-                        };
-                        if (this._streamSort === 'quality') cards.sort((a, b) => resOf(b) - resOf(a));
-                        else if (this._streamSort === 'smallest') cards.sort((a, b) => (sizeOf(a) || 999999) - (sizeOf(b) || 999999));
-                        else if (this._streamSort === 'largest') cards.sort((a, b) => sizeOf(b) - sizeOf(a));
-                        cards.forEach(c => gEl.appendChild(c));
-                    });
-                    groupEls.sort((a, b) => {
-                        const an = ((a.querySelector('.stream-group-head span') || {}).textContent || '').trim();
-                        const bn = ((b.querySelector('.stream-group-head span') || {}).textContent || '').trim();
-                        return (pinned.includes(bn) ? 1 : 0) - (pinned.includes(an) ? 1 : 0);
-                    }).forEach(g => listEl.appendChild(g));
-
-                    // Mark last used stream card + add External Player pill
-                    const last = this._lastUsedMap()[st.titleId];
-                    listEl.querySelectorAll('.stream-card').forEach((card, idx) => {
-                        const rec = st.flat && st.flat[Number(card.dataset.sourceIndex)];
-                        if (last && rec && rec.stream && App._streamKey(rec.stream) === last.key && !card.querySelector('.ga-last-badge')) {
-                            const badges = card.querySelector('.stream-badges');
-                            if (badges) badges.insertAdjacentHTML('afterbegin', '<span class="stream-badge ga-last-badge">★ Last used</span>');
-                        }
-                        const side = card.querySelector('.mh-source-actions');
-                        if (side && rec && rec.stream && rec.stream.url && !side.querySelector('.ga-sc-ext')) {
-                            const eb = document.createElement('button');
-                            eb.type = 'button';
-                            eb.className = 'btn-mini sc-copy-btn ga-sc-ext';
-                            eb.textContent = 'External player';
-                            eb.title = 'Open in Infuse / Outplayer / VLC / MPV';
-                            eb.onclick = (ev) => { ev.stopPropagation(); eb.closest('details').open=false; PlayerPlus.openExternalPicker(rec.stream.url); };
-                            side.appendChild(eb);
-                        }
-                    });
-                };
-                smart.querySelectorAll('[data-source-sort]').forEach(btn=>btn.addEventListener('click',()=>{
-                    this._streamSort=btn.dataset.sourceSort;
-                    smart.querySelectorAll('[data-source-sort]').forEach(b=>{const active=b===btn;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));});
-                    applySmart();
-                }));
-                smart.querySelectorAll('[data-sf]').forEach(btn => {
-                    btn.addEventListener('click', () => {
-                        const f = btn.dataset.sf;
-                        if (this._streamFilters.has(f)) this._streamFilters.delete(f);
-                        else this._streamFilters.add(f);
-                        btn.classList.toggle('active',this._streamFilters.has(f));
-                        btn.setAttribute('aria-pressed',String(this._streamFilters.has(f)));
-                        applySmart();
-                    });
-                });
-                applySmart();
-            }
-        };
-
-        // Record last used stream whenever played
-        const origPlayStreamAt = App.playStreamAt.bind(App);
-        App.playStreamAt = (idx) => {
-            const st = App.streamsState;
-            if (st && st.titleId!=='ganime_demo' && st.flat && st.flat[idx] && st.flat[idx].stream) {
-                this.recordLastUsed(st.titleId, App._streamKey(st.flat[idx].stream), st.flat[idx].addon && st.flat[idx].addon.name);
-            }
-            return origPlayStreamAt(idx);
-        };
+        // Sources smart sort, filter chips, pinning, Last Used, Play Best, and External player
+        // are now native to js/app/streams.js (data-model-first + stable data-stream-key reconciliation).
 
         // Settings enhancements migrated into js/app/settings.js, js/app/preferences.js, and js/app/addon-manager.js (b8).
     },

@@ -84,7 +84,10 @@ Object.assign(App, {
             }
             const session = mode === 'signup' ? await FirebaseAuth.signUp(email, password) : await FirebaseAuth.signIn(email, password);
             this._clearAuthPassword();
-            Storage.saveAuthState(session);
+            if (Storage.saveAuthState(session) === false) {
+                this._authMessage('Could not save your session. Check device storage and try again.');
+                return;
+            }
             await this._pullThenRoute();
         } catch (err) { this._authMessage(this._authError(err, mode)); }
         finally { this._authBusy(false); }

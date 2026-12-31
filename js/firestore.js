@@ -183,7 +183,13 @@ const Sync = {
     },
 
     _saveDeleted(d) {
-        try { localStorage.setItem(this._deletedKey(), JSON.stringify(d || {})); } catch (e) {}
+        try {
+            localStorage.setItem(this._deletedKey(), JSON.stringify(d || {}));
+            return true;
+        } catch (e) {
+            try { console.warn('[GAnime] tombstone write failed'); } catch (e2) {}
+            return false;
+        }
     },
 
     /* Record a delete. Called from the delete sites (storage.js /
@@ -198,7 +204,7 @@ const Sync = {
            silently drops every profile delete — which is exactly
            why profile deletes never stuck before this fix. */
         if (kind === 'profiles' && !key) key = pid;
-        if (!kind || !key) return;
+        if (!kind || !key) return false;
         try {
             const d = this._getDeleted();
             const now = this._nowTs();
@@ -218,13 +224,16 @@ const Sync = {
                 if (!d[kind]) d[kind] = {};
                 if (!d[kind][pid]) d[kind][pid] = {};
                 d[kind][pid][key] = now;
-            } else return;
-            this._saveDeleted(d);
+            } else return false;
+            if (!this._saveDeleted(d)) return false;
             this._trackDirtyPath('deleted');
             this._dirty = true;
             this._gen++;
             this._schedulePush();
-        } catch (e) {}
+            return true;
+        } catch (e) {
+            return false;
+        }
     },
 
     /* Union two tombstone maps, max timestamp per key wins. */
@@ -1133,15 +1142,26 @@ const Sync = {
     },
 
     applyDoc(doc) {
-        if (!doc || typeof doc !== 'object') return;
+        if (!doc || typeof doc !== 'object') return { ok: true, failures: [] };
         this._applying = true;
+        const failures = [];
+        const saveItem = (label, key, value) => {
+            try {
+                localStorage.setItem(key, JSON.stringify(value));
+                return true;
+            } catch (e) {
+                failures.push(label);
+                try { console.warn('[GAnime] sync apply failed:', label); } catch (e2) {}
+                return false;
+            }
+        };
         try {
-            if (Array.isArray(doc.profiles)) Storage.saveProfiles(doc.profiles);
+            if (Array.isArray(doc.profiles) && Storage.saveProfiles(doc.profiles) === false) failures.push('profiles');
             if (doc.activeProfileId) {
                 try {
                     const exists = (Storage.getProfiles() || []).some(p => p.id === doc.activeProfileId);
                     if (exists) Storage.setActiveProfileId(doc.activeProfileId);
-                } catch (e) {}
+                } catch (e) { failures.push('activeProfileId'); }
             }
             /* Stale active profile (its profile was deleted
                elsewhere): don't leave the active key pointing at
@@ -1153,32 +1173,25 @@ const Sync = {
                     && !doc.profiles.some(p => p.id === active)) Storage.clearActiveProfileId();
             } catch (e) {}
             if (doc.epDesign) {
-                try { Storage.saveEpDesign(doc.epDesign); } catch (e) {}
+                try {
+                    if (Storage.saveEpDesign(doc.epDesign) === false) failures.push('epDesign');
+                } catch (e) { failures.push('epDesign'); }
             }
             /* Tombstones are UNIONED, never replaced down: a pull
                must not erase tombstones recorded locally but not
                yet pushed (that would resurrect the deleted item). */
             if (doc.deleted) {
-                try { this._saveDeleted(this._mergeDeleted(this._getDeleted(), doc.deleted)); } catch (e) {}
+                try {
+                    if (!this._saveDeleted(this._mergeDeleted(this._getDeleted(), doc.deleted))) failures.push('deleted');
+                } catch (e) { failures.push('deleted'); }
             }
             const byProfile = doc.byProfile || {};
             Object.keys(byProfile).forEach(pid => {
                 const s = byProfile[pid] || {};
-                try { localStorage.setItem('ganime_settings_' + pid, JSON.stringify(s.settings || {})); } catch (e) {}
-                try { localStorage.setItem('ganime_settings_ts_' + pid, JSON.stringify(s.settingsTs || {})); } catch (e) {}
-                try { localStorage.setItem('ganime_mylist_ts_' + pid, JSON.stringify(s.mylistTs || {})); } catch (e) {}
-                /* Addon preservation (2026-10-26 fix): a plain
-                   replace would wipe this device's addons that
-                   were added after the merged doc was collected
-                   (or are absent from it for any reason). So:
-                   merged list wins on shared addons, and any
-                   local addon absent from the merged list is
-                   appended back — EXCEPT a tombstoned one: a
-                   delete recorded anywhere must stay deleted,
-                   not sneak back via this preservation. (Before
-                   full sync this also covered local-only
-                   key-bearing addons; since 2026-10-28 those
-                   sync too, so the merged list holds them.) */
+                saveItem('settings:' + pid, 'ganime_settings_' + pid, s.settings || {});
+                saveItem('settingsTs:' + pid, 'ganime_settings_ts_' + pid, s.settingsTs || {});
+                saveItem('mylistTs:' + pid, 'ganime_mylist_ts_' + pid, s.mylistTs || {});
+                /* Addon preservation (2026-10-26 fix) */
                 try {
                     const allDeleted = this._mergeDeleted(this._getDeleted(), doc.deleted || {});
                     const tomb = ((allDeleted.addons || {})[pid]) || {};
@@ -1197,11 +1210,11 @@ const Sync = {
                         if (!key || mergedUrls.has(key)) return false;
                         return survives(a);
                     });
-                    localStorage.setItem('ganime_addons_' + pid, JSON.stringify(mergedAddons.concat(kept)));
-                } catch (e) {}
-                try { localStorage.setItem('ganime_watched_' + pid, JSON.stringify(s.watched || {})); } catch (e) {}
-                try { localStorage.setItem('ganime_locallib_' + pid, JSON.stringify(s.locallib || {})); } catch (e) {}
-                try { localStorage.setItem('ganime_mylist_' + pid, JSON.stringify(s.mylist || [])); } catch (e) {}
+                    saveItem('addons:' + pid, 'ganime_addons_' + pid, mergedAddons.concat(kept));
+                } catch (e) { failures.push('addons:' + pid); }
+                saveItem('watched:' + pid, 'ganime_watched_' + pid, s.watched || {});
+                saveItem('locallib:' + pid, 'ganime_locallib_' + pid, s.locallib || {});
+                saveItem('mylist:' + pid, 'ganime_mylist_' + pid, s.mylist || []);
                 /* Bounded resumes: preserve any existing local meta blob on this device. */
                 if (s.resumes && typeof s.resumes === 'object') {
                     try {
@@ -1224,14 +1237,14 @@ const Sync = {
                             if (delTs && this._clampTs(localEntry.at || 0) <= this._clampTs(delTs)) return;
                             if (Number(localEntry.seconds) < this.RESUME_MIN_SECONDS) nextR[id] = localEntry;
                         });
-                        localStorage.setItem('ganime_resume_web_' + pid, JSON.stringify(nextR));
-                    } catch (e) {}
+                        saveItem('resumes:' + pid, 'ganime_resume_web_' + pid, nextR);
+                    } catch (e) { failures.push('resumes:' + pid); }
                 }
                 if (s.cwDismissed && typeof s.cwDismissed === 'object') {
-                    try { localStorage.setItem('ganime_cw_dismissed_' + pid, JSON.stringify(s.cwDismissed)); } catch (e) {}
+                    saveItem('cwDismissed:' + pid, 'ganime_cw_dismissed_' + pid, s.cwDismissed);
                 }
                 if (s.unwatched && typeof s.unwatched === 'object') {
-                    try { localStorage.setItem('ganime_unwatched_' + pid, JSON.stringify(s.unwatched)); } catch (e) {}
+                    saveItem('unwatched:' + pid, 'ganime_unwatched_' + pid, s.unwatched);
                 }
                 /* Tracker logins are strictly per-device since 2026-10-30:
                    never written from the cloud. */
@@ -1251,6 +1264,7 @@ const Sync = {
         } finally {
             this._applying = false;
         }
+        return { ok: failures.length === 0, failures };
     },
 
     /* ---------- Profile cleanup (2026-10-26, duplicate bug) ----------
@@ -1644,7 +1658,15 @@ const Sync = {
                    follow-up re-merges and applies, so the newer
                    write is never overwritten by this snapshot. */
                 if (this._gen === genAtCollect
-                    && !this.canonicalEqual(toPut, local)) this.applyDoc(toPut);
+                    && !this.canonicalEqual(toPut, local)) {
+                    const applyRes = this.applyDoc(toPut);
+                    if (applyRes && applyRes.ok === false) {
+                        this._dirty = true;
+                        this.lastError = 'Could not finish saving cloud changes locally (' + applyRes.failures.join(', ') + ').';
+                        this._setLast('error', this.lastError);
+                        return { status: 'error', message: this.lastError };
+                    }
+                }
                 if (putRes && putRes.partial) {
                     this._dirty = true;
                     this.lastError = '';
@@ -1716,7 +1738,13 @@ const Sync = {
                     }
                     if (!localHasProfiles) {
                         if (this._gen !== genAtCollect) continue;
-                        this.applyDoc(cloud);
+                        const applyRes = this.applyDoc(cloud);
+                        if (applyRes && applyRes.ok === false) {
+                            this._dirty = true;
+                            this.lastError = 'Could not finish saving cloud changes locally (' + applyRes.failures.join(', ') + ').';
+                            this._setLast('error', this.lastError);
+                            return { status: 'error', message: this.lastError };
+                        }
                         if (cloudCleaned) {
                             try {
                                 await this._putCloud(startUid, token, this.collectLocal(), putOpts);
@@ -1740,7 +1768,15 @@ const Sync = {
                         if (!this._sameUid(startUid)) return { status: 'aborted' };
                         this._afterPush(merged, collectAt);
                     }
-                    if (localChanged && this._gen === genAtCollect) this.applyDoc(merged);
+                    if (localChanged && this._gen === genAtCollect) {
+                        const applyRes = this.applyDoc(merged);
+                        if (applyRes && applyRes.ok === false) {
+                            this._dirty = true;
+                            this.lastError = 'Could not finish saving cloud changes locally (' + applyRes.failures.join(', ') + ').';
+                            this._setLast('error', this.lastError);
+                            return { status: 'error', message: this.lastError };
+                        }
+                    }
                     this._finishRun(genAtCollect, {});
                     this._lastPullAt = Date.now();
                     this.lastError = '';

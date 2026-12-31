@@ -136,18 +136,31 @@ Object.assign(App, {
         const h=Storage.getSettings().homeHiddenCatalogs;
         return Array.isArray(h)?h.filter(x=>this.homeCatalogNames().includes(x)):[];
     },
+    _saveSetting(key, val) {
+        if (typeof this.updateSetting === 'function') return this.updateSetting(key, val) !== false;
+        if (Storage.updateSetting(key, val) === false) {
+            try { if (typeof UI !== 'undefined' && UI.toast) UI.toast('Could not save setting. Check device storage.', 'error'); } catch (e) {}
+            return false;
+        }
+        return true;
+    },
     homeMoveRow(i,delta){
         const rows=this.homeOrder(),j=i+delta;
         if(i<0||i>=rows.length||j<0||j>=rows.length)return;
         [rows[i],rows[j]]=[rows[j],rows[i]];
-        Storage.updateSetting('homeCatalogOrder',rows);this.renderRails();this.renderSettings();
+        if(!this._saveSetting('homeCatalogOrder',rows))return;
+        this.renderRails();this.renderSettings();
     },
     homeToggleRow(i){
         const name=this.homeOrder()[i];if(!name)return;
-        const h=this.homeHidden();Storage.updateSetting('homeHiddenCatalogs',h.includes(name)?h.filter(x=>x!==name):[...h,name]);this.renderRails();this.renderSettings();
+        const h=this.homeHidden();
+        if(!this._saveSetting('homeHiddenCatalogs',h.includes(name)?h.filter(x=>x!==name):[...h,name]))return;
+        this.renderRails();this.renderSettings();
     },
     homeResetRows(){
-        Storage.updateSetting('homeCatalogOrder',[]);Storage.updateSetting('homeHiddenCatalogs',[]);this.renderRails();this.renderSettings();
+        if(!this._saveSetting('homeCatalogOrder',[]))return;
+        if(!this._saveSetting('homeHiddenCatalogs',[]))return;
+        this.renderRails();this.renderSettings();
     },
     homeVisibleRails(rails){
         const order=this.homeOrder(),hidden=this.homeHidden();
@@ -706,7 +719,10 @@ Object.assign(App, {
     dismissCw(id) {
         const d = this._cwDismissed();
         d[id] = (typeof Sync !== 'undefined' && Sync._nowTs) ? Sync._nowTs() : Date.now();
-        Storage._write(this._cwDismissedKey(), d);
+        if (Storage._write(this._cwDismissedKey(), d) === false) {
+            try { if (typeof UI !== 'undefined' && UI.toast) UI.toast('Could not hide item. Check device storage.', 'error'); } catch (e) {}
+            return false;
+        }
         this._cwMenuId = null;
         this.renderContinueWatching();
         try {
@@ -718,14 +734,19 @@ Object.assign(App, {
                 });
             }
         } catch (e) {}
+        return true;
     },
     restoreCw(id) {
         const pid = Storage.getActiveProfileId() || 'guest';
         const d = this._cwDismissed();
         delete d[id];
-        Storage._write(this._cwDismissedKey(), d);
+        if (Storage._write(this._cwDismissedKey(), d) === false) {
+            try { if (typeof UI !== 'undefined' && UI.toast) UI.toast('Could not restore item. Check device storage.', 'error'); } catch (e) {}
+            return false;
+        }
         try { if (typeof Sync !== 'undefined' && Sync.recordDeleted) Sync.recordDeleted('cwDismissed', pid, id); } catch (e) {}
         this.renderContinueWatching();
+        return true;
     },
     toggleCwHidden() { this._cwShowHidden = !this._cwShowHidden; this.renderContinueWatching(); },
     toggleCwCleanup() { this._cwCleanupOpen = !this._cwCleanupOpen; this.renderContinueWatching(); },
@@ -831,7 +852,7 @@ Object.assign(App, {
     createCollection(name, forTitle) {
         const folders = this._collectionsNormalized({ seedCache: true });
         name = String(name || '').trim();
-        if (!name || folders.some(f => f.name === name)) return;
+        if (!name || folders.some(f => f.name === name)) return false;
         const now = Date.now();
         const next = [...folders, {
             id: 'col_' + now.toString(36),
@@ -840,8 +861,9 @@ Object.assign(App, {
             updatedAt: now,
             items: []
         }];
-        Storage.updateSetting('websiteCollections', next);
+        if (!this._saveSetting('websiteCollections', next)) return false;
         this.collectionPicker(forTitle);
+        return true;
     },
 
     renameCollectionPrompt(index, forTitle) {
@@ -858,7 +880,7 @@ Object.assign(App, {
         if (!folder || !name || folders.some((f, i) => i !== index && f.name === name)) return false;
         folder.name = name;
         folder.updatedAt = Date.now();
-        Storage.updateSetting('websiteCollections', folders);
+        if (!this._saveSetting('websiteCollections', folders)) return false;
         this.renderCollections();
         if (typeof this.collectionPicker === 'function' && forTitle !== null) this.collectionPicker(!!forTitle);
         return true;
@@ -868,23 +890,36 @@ Object.assign(App, {
         const folders = this._collectionsNormalized({ seedCache: true });
         const folder = folders[index];
         if (!folder) return false;
+        const targetId = folder.id;
+        const targetName = folder.name;
+        const scopeKey = () => (typeof Storage._ownerSuffix === 'function' ? Storage._ownerSuffix() : 'guest') + '|' + (typeof Storage.getActiveProfileId === 'function' ? Storage.getActiveProfileId() : '');
+        const startScope = scopeKey();
         let ok = true;
         try {
             if (typeof UI !== 'undefined' && typeof UI.confirm === 'function') {
                 ok = await UI.confirm({
                     title: 'Delete collection?',
-                    message: `Delete "${folder.name}"? Titles remain in your Library.`,
+                    message: `Delete "${targetName}"? Titles remain in your Library.`,
                     confirmText: 'Delete',
                     cancelText: 'Cancel',
                     danger: true
                 });
             } else if (typeof confirm === 'function') {
-                ok = confirm(`Delete "${folder.name}"?`);
+                ok = confirm(`Delete "${targetName}"?`);
             }
         } catch (e) { ok = false; }
-        if (!ok) return false;
-        const next = folders.filter((_, i) => i !== index).map((f, i) => ({ ...f, order: i }));
-        Storage.updateSetting('websiteCollections', next);
+        if (!ok || scopeKey() !== startScope) return false;
+        /* Re-read latest collections after confirmation and remove ONLY
+           the targeted collection by stable ID so concurrent cloud/tab
+           additions are never dropped. */
+        const latest = this._collectionsNormalized({ seedCache: true });
+        if (!latest.some(f => f.id === targetId)) {
+            this.renderCollections();
+            if (typeof this.collectionPicker === 'function' && forTitle !== null) this.collectionPicker(!!forTitle);
+            return false;
+        }
+        const next = latest.filter(f => f.id !== targetId).map((f, i) => ({ ...f, order: i }));
+        if (!this._saveSetting('websiteCollections', next)) return false;
         this.renderCollections();
         if (typeof this.collectionPicker === 'function' && forTitle !== null) this.collectionPicker(!!forTitle);
         return true;
@@ -900,7 +935,7 @@ Object.assign(App, {
         next[target] = tmp;
         const now = Date.now();
         next.forEach((f, i) => { f.order = i; if (i === index || i === target) f.updatedAt = now; });
-        Storage.updateSetting('websiteCollections', next);
+        if (!this._saveSetting('websiteCollections', next)) return false;
         this.renderCollections();
         if (typeof this.collectionPicker === 'function' && forTitle !== null) this.collectionPicker(!!forTitle);
         return true;
@@ -910,9 +945,9 @@ Object.assign(App, {
         const folders = this._collectionsNormalized({ seedCache: true });
         const folder = folders[index];
         const title = this.titleById(this.currentTitleId);
-        if (!folder || !title || title.isPlaceholder) return;
+        if (!folder || !title || title.isPlaceholder) return false;
         const slim = Storage._slimCollectionItem(title, []);
-        if (!slim) return;
+        if (!slim) return false;
         const exists = folder.items.some(t => (t.k || t.id) === slim.k);
         folder.items = exists
             ? folder.items.filter(t => (t.k || t.id) !== slim.k)
@@ -921,9 +956,10 @@ Object.assign(App, {
             Storage.putCachedMeta(slim.k, title);
         }
         folder.updatedAt = Date.now();
-        Storage.updateSetting('websiteCollections', folders);
+        if (!this._saveSetting('websiteCollections', folders)) return false;
         this.renderCollections();
         this.collectionPicker(true);
+        return true;
     },
 
     railStore: {},      // key -> { title, items } for See-All pages
@@ -1342,7 +1378,10 @@ Object.assign(App, {
         const t = this.titleById(id);
         const entry = Storage.getLocalEntry(id);
         const nextStatus = (entry && entry.status) ? null : 'Plan to Watch';
-        Storage.setLocalStatus(id, nextStatus, t ? this.titleMeta(t) : null);
+        if (Storage.setLocalStatus(id, nextStatus, t ? this.titleMeta(t) : null) === false) {
+            try { if (typeof UI !== 'undefined' && UI.toast) UI.toast('Could not update Library. Check device storage.', 'error'); } catch (e) {}
+            return false;
+        }
         if (this.currentScreen === 'screen-home') {
             const box = document.getElementById('homeHero');
             if (box) box.dataset.heroSig = '';

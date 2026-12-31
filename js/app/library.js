@@ -18,17 +18,6 @@ Object.assign(App, {
         });
     },
 
-    setLibrarySort(value) {
-        this.librarySort = value;
-        this.librarySortMenuOpen = false;
-        this.renderLibrary();
-    },
-
-    toggleLibrarySortMenu() {
-        this.librarySortMenuOpen = !this.librarySortMenuOpen;
-        this.renderLibrary();
-    },
-
     /* Three-bar sort icon, used only on the sort button in the
        source row (the status button now shows the status icon). */
     sortIconSVG() {
@@ -114,8 +103,11 @@ Object.assign(App, {
     _libSave(){
         const s=Storage.getSettings(),st=this._libState();
         if(s.libraryRemember===false)return;
-        Storage.updateSetting('libraryViews',{...(s.libraryViews||{}),[this.librarySourceTab]:{filter:st.filter,sort:st.sort,view:st.view}});
-        Storage.updateSetting('libraryLastSource',this.librarySourceTab);
+        const ok1 = Storage.updateSetting('libraryViews',{...(s.libraryViews||{}),[this.librarySourceTab]:{filter:st.filter,sort:st.sort,view:st.view}});
+        const ok2 = Storage.updateSetting('libraryLastSource',this.librarySourceTab);
+        if (ok1 === false || ok2 === false) {
+            try { if (typeof UI !== 'undefined' && UI.toast) UI.toast('Could not save Library view preference. Check device storage.', 'error'); } catch (e) {}
+        }
     },
     setLibrarySource(src){
         this._libContext();if(!this._libSources.includes(src))return;

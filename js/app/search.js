@@ -428,6 +428,7 @@ Object.assign(App, {
         const results = document.getElementById('searchResults');
         if (!results) return;
         if (this.isFiltering()) return;
+        this._browseReqId = (this._browseReqId || 0) + 1;
         this.lastResults=[];this.lastFuzzy=[];this._browseFilters=null;this._browseFull=false;this._browseTotal=null;this._searchCorrection=null;
         results.innerHTML='<div class="mh-search-empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><h2>Find your next anime</h2><p>Search by title or use filters to explore.</p></div>';
         return true;
@@ -634,7 +635,7 @@ Object.assign(App, {
         const results=document.getElementById('searchResults');
         if(!results||!this.searchState)return;
         this.closeSearchSort();
-        if(!this.isFiltering()){this.renderSearchSections();return;}
+        if(!this.isFiltering()){this._browseReqId=(this._browseReqId||0)+1;this.renderSearchSections();return;}
         const reqId=(this._browseReqId=(this._browseReqId||0)+1);
         clearTimeout(this.searchTimer);
         this._browseFull=false;this._browseTotal=null;this._browseFilters=null;this.lastFuzzy=[];this.lastResults=[];this._searchCorrection=null;
