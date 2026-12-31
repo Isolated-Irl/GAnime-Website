@@ -342,6 +342,9 @@ const Storage = {
         const key = this._settingsKey(profileId);
         const current = this._read(key, {});
         const merged = { ...current, ...settings };
+        // Persist the value before stamping its timestamp. A failed value write
+        // must not advertise a newer setting that was never saved.
+        if (this._write(key, merged) === false) return false;
         /* Per-key timestamps (item 14): concurrent edits to
            DIFFERENT keys on two devices must both survive; the
            merge needs to know which side changed which key when.
@@ -364,13 +367,12 @@ const Storage = {
                 if (changed) this._write(tsKey, ts);
             } catch (e) {}
         }
-        this._write(key, merged);
+        return true;
     },
     updateSetting(key, value, profileId) {
         const settings = this.getSettings(profileId);
         settings[key] = value;
-        this.saveSettings(settings, profileId);
-        return settings;
+        return this.saveSettings({ [key]: value }, profileId) === false ? false : settings;
     },
 
     /* --- Addons (per profile: ganime_addons_<profileId>) ---

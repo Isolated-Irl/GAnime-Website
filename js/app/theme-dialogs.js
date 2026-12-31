@@ -50,7 +50,10 @@ Object.assign(App, {
     },
 
     updateSetting(key, value) {
-        Storage.updateSetting(key, value);
+        if (Storage.updateSetting(key, value) === false) {
+            if (typeof UI !== 'undefined' && UI.toast) UI.toast('Could not save setting. Check device storage.', 'error');
+            return false;
+        }
         if(['libraryDefaultSource','libraryLayout','libraryRemember'].includes(key)){this._libContextKey=null;if(key==='libraryLayout')Storage.updateSetting('libraryViews',{});if(key==='libraryDefaultSource')Storage.updateSetting('libraryLastSource',value);}
         this.applyTheme();
         if (['showContinueWatching','continueWatchingStyle','cwShowTitle','cwShowBadge','homeCwProgress'].includes(key)) this.renderContinueWatching();
@@ -62,7 +65,9 @@ Object.assign(App, {
         if(key==='homeLibraryBadge'||key==='globalCatalogOrientation')this.searchReady=false;
         if(['subtitleSize','subtitleOffset','subtitleBgTransparency','subtitleBold','subtitleShadow','subtitleOutlineBlur','subtitleBgPerLine'].includes(key)&&typeof PlayerPlus!=='undefined'&&PlayerPlus.applySubtitleCSS)PlayerPlus.applySubtitleCSS();
         if(['nightMode','volumeBoost'].includes(key)&&typeof PlayerPlus!=='undefined'&&PlayerPlus.applyAudioSettings)PlayerPlus.applyAudioSettings();
+        if (['homePosterWidth','homePosterRadius','globalCatalogOrientation'].includes(key) && this.updatePosterPreview) this.updatePosterPreview();
         if(key==='aniskipEnabled'&&value===false){const b=typeof document!=='undefined'&&document.getElementById?document.getElementById('aniskipBtn'):null;if(b)b.style.display='none';}
+        return true;
     },
 
     setAccent(accentId) {

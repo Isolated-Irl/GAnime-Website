@@ -306,7 +306,7 @@ Object.assign(App, {
             <div class="setting-row" data-setting-key="${safeKey}">
                 <div class="setting-text"><div class="setting-label">${safeLabel}</div>${desc ? `<div class="setting-desc">${this.esc(desc)}</div>` : ''}</div>
                 <label class="switch">
-                    <input type="checkbox" aria-label="${safeLabel}" ${s[key] ? 'checked' : ''} onchange="App.updateSetting('${safeKey}', this.checked)${previewHook}">
+                    <input type="checkbox" aria-label="${safeLabel}" ${s[key] ? 'checked' : ''} onchange="if(App.updateSetting('${safeKey}', this.checked)===false)this.checked=!this.checked;${previewHook}">
                     <span class="switch-track"></span>
                 </label>
             </div>`;
@@ -348,9 +348,9 @@ Object.assign(App, {
         const anchor = ev?.currentTarget || null;
         if (!meta) return;
         const applyChoice = (val, item) => {
+            const result = meta.onChange ? meta.onChange(val, item) : this.updateSetting(key, val);
+            if (result === false) return;
             meta.value = String(val);
-            if (meta.onChange) meta.onChange(val, item);
-            else this.updateSetting(key, val);
             if (anchor && anchor.querySelector) {
                 const span = anchor.querySelector('span');
                 if (span) span.textContent = item ? item.label : String(val);
@@ -387,7 +387,7 @@ Object.assign(App, {
             <div class="setting-row" data-setting-key="${safeKey}">
                 <div class="setting-text"><div class="setting-label">${safeLabel}</div>${desc ? `<div class="setting-desc">${this.esc(desc)}</div>` : ''}</div>
                 <input type="range" class="setting-range" aria-label="${safeLabel}" min="${this.esc(min)}" max="${this.esc(max)}"${stepAttr} value="${this.esc(val)}"
-                    oninput="App.updateSetting('${safeKey}', parseFloat(this.value)); const _sv=document.getElementById('sliderVal-${safeKey}'); if(_sv) _sv.textContent = this.value + '${safeUnit}'${previewHook}">
+                    oninput="if(App.updateSetting('${safeKey}', parseFloat(this.value))===false)this.value=Storage.getSettings()['${safeKey}']; const _sv=document.getElementById('sliderVal-${safeKey}'); if(_sv) _sv.textContent = this.value + '${safeUnit}'${previewHook}">
                 <span class="slider-value" id="sliderVal-${safeKey}">${this.esc(val)}${safeUnit}</span>
             </div>`;
     },

@@ -388,19 +388,30 @@ const UI = {
     },
 
     /* ---------- Export / Import JSON Backup ---------- */
-    exportBackup() {
+    _backupScope() {
+        return { owner: Storage._ownerSuffix(), ids: new Set(Storage.getProfiles().map(p => String(p.id || '')).filter(Boolean)) };
+    },
+    _backupAllowed(key, scope) {
+        if (['ganime_ep_design', 'ganime_profiles_' + scope.owner, 'ganime_active_' + scope.owner,
+            'ganime_deleted_' + scope.owner, 'ganime_sync_meta_' + scope.owner].includes(key)) return true;
+        const m = /^ganime_(?:settings_ts|mylist_ts|settings|addons|watched|locallib|mylist|resume_web|cw_dismissed|unwatched)_(.+)$/.exec(key);
+        return !!m && scope.ids.has(m[1]);
+    },
+    async exportBackup() {
         try {
+            const scope = this._backupScope();
+            const ok = await this.confirm({title: 'Export private backup?', message: 'This backup includes your current account’s profiles, history, settings and installed add-on URLs, which may contain private access keys. Keep the file private. Sign-in and tracker tokens are excluded.', confirmText: 'Export', cancelText: 'Cancel'});
+            if (!ok || this._backupScope().owner !== scope.owner) return;
             const dump = {
                 app: 'GAnime',
                 version: (typeof Config !== 'undefined' && Config.APP_VERSION) || '0.2.0',
                 exportedAt: new Date().toISOString(),
+                owner: scope.owner,
                 localStorage: {}
             };
             for (let i = 0; i < localStorage.length; i++) {
                 const k = localStorage.key(i);
-                if (!k || !k.startsWith('ganime_')) continue;
-                // Exclude Firebase session tokens for safety
-                if (/auth|token|firebase/i.test(k) && !/anilist|simkl|mal/i.test(k)) continue;
+                if (!k || !this._backupAllowed(k, scope)) continue;
                 dump.localStorage[k] = localStorage.getItem(k);
             }
             const blob = new Blob([JSON.stringify(dump, null, 2)], { type: 'application/json' });
@@ -429,20 +440,56 @@ const UI = {
             try {
                 const raw = await file.text();
                 const parsed = JSON.parse(raw);
-                if (!parsed || parsed.app !== 'GAnime' || typeof parsed.localStorage !== 'object') {
+                if (!parsed || parsed.app !== 'GAnime' || !parsed.localStorage || typeof parsed.localStorage !== 'object' || Array.isArray(parsed.localStorage)) {
                     this.toast('Invalid backup file.', 'error');
                     return;
                 }
-                const keys = Object.keys(parsed.localStorage).filter(k => k.startsWith('ganime_'));
+                const scope = this._backupScope();
+                if (parsed.owner != null && parsed.owner !== scope.owner) {
+                    this.toast('This backup belongs to another account.', 'error');
+                    return;
+                }
+                const data = parsed.localStorage;
+                const profileKey = 'ganime_profiles_' + scope.owner;
+                if (Object.prototype.hasOwnProperty.call(data, profileKey)) {
+                    const profiles = JSON.parse(data[profileKey]);
+                    if (!Array.isArray(profiles) || profiles.some(p => !p || typeof p.id !== 'string' || !p.id)) throw new Error('Invalid profile list');
+                    profiles.forEach(p => scope.ids.add(p.id));
+                }
+                const keys = Object.keys(data).filter(k => this._backupAllowed(k, scope));
+                if (!keys.length) { this.toast('No matching account data in this backup.', 'error'); return; }
+                for (const k of keys) {
+                    if (typeof data[k] !== 'string') throw new Error('Invalid saved value');
+                    if (k === 'ganime_ep_design') {
+                        if (!['minimal','list','details'].includes(data[k])) throw new Error('Invalid episode layout');
+                    } else if (k === 'ganime_active_' + scope.owner) {
+                        // Active profile storage is a raw id.
+                        if (data[k] && !scope.ids.has(data[k])) throw new Error('Invalid active profile');
+                    } else {
+                        const value = JSON.parse(data[k]);
+                        const arrayStore = k === profileKey || /^ganime_(addons|mylist)_/.test(k) && !k.startsWith('ganime_mylist_ts_');
+                        if (!value || typeof value !== 'object' || Array.isArray(value) !== arrayStore) throw new Error('Invalid saved data');
+                    }
+                }
                 const ok = await this.confirm({
                     title: 'Restore backup?',
                     message: `This will import ${keys.length} saved items from ${parsed.exportedAt ? new Date(parsed.exportedAt).toLocaleString() : 'this file'} and reload GAnime.`,
                     confirmText: 'Restore & Reload'
                 });
-                if (!ok) return;
-                keys.forEach(k => {
-                    try { localStorage.setItem(k, parsed.localStorage[k]); } catch (e) {}
-                });
+                if (!ok || this._backupScope().owner !== scope.owner) return;
+                const before = new Map(keys.map(k => [k, localStorage.getItem(k)]));
+                const written = [];
+                try {
+                    for (const k of keys) { localStorage.setItem(k, data[k]); written.push(k); }
+                } catch (e) {
+                    let rollbackFailed = false;
+                    for (const k of written.reverse()) {
+                        try { const old = before.get(k); if (old === null) localStorage.removeItem(k); else localStorage.setItem(k, old); }
+                        catch (_) { rollbackFailed = true; }
+                    }
+                    this.toast(rollbackFailed ? 'Restore failed and some data may have changed. Keep your backup.' : 'Restore failed. Previous data was preserved.', 'error');
+                    return;
+                }
                 this.toast('Backup restored — reloading…', 'success');
                 setTimeout(() => location.reload(), 650);
             } catch (e) {

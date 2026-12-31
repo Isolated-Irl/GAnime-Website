@@ -131,13 +131,29 @@ Object.assign(App, {
             </div>`;
     },
 
+    updatePosterPreview() {
+        const preview = document.querySelector('.mh-poster-preview');
+        if (!preview) return;
+        const s = Storage.getSettings();
+        const width = Number(s.homePosterWidth) || 126;
+        const portrait = s.globalCatalogOrientation !== 'landscape';
+        const art = preview.querySelector('.poster-art');
+        if (art) {
+            art.style.width = (portrait ? width : Math.round(width * 180 / 110)) + 'px';
+            art.style.aspectRatio = portrait ? '2 / 3' : '16 / 9';
+            art.style.borderRadius = Math.max(0, Math.min(16, Number(s.homePosterRadius ?? 12))) + 'px';
+        }
+        const meta = preview.querySelector('.poster-meta');
+        if (meta) meta.textContent = portrait ? '2:3' : '16:9';
+    },
+
     pagePosters() {
         const s = Storage.getSettings();
         const width = Number(s.homePosterWidth) || 126;
         const portrait = s.globalCatalogOrientation !== 'landscape';
         return `
             ${this.backHeader('Poster customization')}
-            <div class="settings-group mh-poster-preview"><div class="poster-card"><div class="poster-art" style="width:${portrait ? width : Math.round(width * 180 / 110)}px;background:var(--ui-surface-2);border:var(--ui-border)">Preview</div><div class="poster-title">Title</div><div class="poster-meta">${portrait ? '2:3' : '16:9'}</div></div></div>
+            <div class="settings-group mh-poster-preview"><div class="poster-card"><div class="poster-art" style="width:${portrait ? width : Math.round(width * 180 / 110)}px;aspect-ratio:${portrait ? '2 / 3' : '16 / 9'};border-radius:${Math.max(0, Math.min(16, Number(s.homePosterRadius ?? 12)))}px;background:var(--ui-surface-2);border:var(--ui-border)">Preview</div><div class="poster-title">Title</div><div class="poster-meta">${portrait ? '2:3' : '16:9'}</div></div></div>
             <div class="settings-group">
                 ${this.sSelect('homePosterWidth', 'Poster width (px)', [104, 112, 120, 126, 134, 140], 'Base width for poster cards on Home.')}
                 ${this.sSelect('homePosterRadius', 'Corner radius (px)', [0, 4, 8, 12, 16], 'Roundness of poster corners.')}
