@@ -285,3 +285,72 @@
 #modalRoot .np-dialog-actions button{border-radius:999px;min-height:44px}
 body:not(.glass-off) :is(#profilePickerScreen .np-manage-list,#addProfileScreen .np-fields,#addProfileScreen .np-theme-preview,#addProfileScreen .np-custom,#profilePickerScreen .np-add-choice .np-face){box-shadow:none}
 @media(min-width:800px){#addProfileScreen .np-avatar-scroll .np-grid{grid-template-columns:repeat(auto-fit,minmax(85px,1fr))}}
+
+/* Approved profile refinement: one grid, one management surface. */
+#profilePickerScreen,#addProfileScreen{--np-bg:#0b0a10;--np-primary:#e1d3f6;--np-on-primary:#251a36;--np-text:#f4effa;--np-muted:#b6afc1;--np-glass-solid:#19171f;--np-glass-line:#ffffff20;background:var(--np-bg);isolation:isolate;overflow-x:hidden;font-family:"JetBrains Sans",Inter,system-ui,sans-serif}
+#profilePickerScreen::before,#addProfileScreen::before{content:"";position:fixed;inset:-15%;z-index:-1;pointer-events:none;background:radial-gradient(ellipse at 24% 18%,#5b3a785c,transparent 37%),radial-gradient(ellipse at 83% 82%,#254c6450,transparent 38%);animation:np-entry-ambient 24s ease-in-out infinite alternate}
+body.glass-off :is(#profilePickerScreen,#addProfileScreen)::before{display:none}
+#profilePickerScreen .np-picker-shell{max-width:620px;gap:8px}
+#profilePickerScreen .brand-logo{justify-content:center;gap:9px;margin-bottom:24px;animation:np-entry-in 450ms both}
+#profilePickerScreen .brand-mark{width:34px;height:34px}
+#profilePickerScreen .brand-nime{font-size:30px;font-weight:700;letter-spacing:-.045em}
+#profilePickerScreen #npPickerHeading{font-size:clamp(27px,4vw,34px);animation:np-entry-in 350ms both}
+#profilePickerScreen #npPickerHint{font-size:13px}
+#profilePickerScreen .np-picker-grid{gap:clamp(12px,3vw,26px);margin:28px 0 14px;flex-wrap:wrap}
+#profilePickerScreen .np-choice-wrap{position:relative;width:clamp(74px,26%,116px);min-width:0;animation:np-entry-in 400ms var(--np-delay,0ms) both}
+#profilePickerScreen .np-profile-choice{width:100%;gap:9px}
+#profilePickerScreen .np-profile-choice .np-face{border-radius:50%;transition:transform 180ms,box-shadow 180ms}
+#profilePickerScreen .np-profile-choice:active .np-face{transform:scale(.94)}
+#profilePickerScreen .np-profile-name{font-size:13px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-width:100%}
+#profilePickerScreen .np-profile-role{font-size:10px;min-height:14px}
+#profilePickerScreen .np-edit-overlay{position:absolute;top:0;left:0;width:100%;aspect-ratio:1;display:grid;align-items:end;justify-items:end;pointer-events:none}
+#profilePickerScreen .np-picker-edit{width:44px;height:44px;display:grid;place-items:center;background:none;border:0;padding:0;transform:translate(6px,6px);border-radius:50%;pointer-events:auto;z-index:2;animation:np-edit-in 220ms both}
+#profilePickerScreen .np-picker-edit>span{display:grid;place-items:center;width:30px;height:30px;border:3px solid var(--np-bg);border-radius:50%;background:var(--np-primary);color:var(--np-on-primary)}
+#profilePickerScreen .np-picker-edit svg{width:15px;height:15px}
+#profilePickerScreen .np-add-choice .np-face,body:not(.glass-off) #profilePickerScreen .np-add-choice .np-face{border:1px dashed #b9a6d778;background:#ffffff08;box-shadow:none}
+#profilePickerScreen .np-picker-shell>.np-manage-btn{align-self:center;margin-top:8px;padding:10px 22px;min-height:44px;border:1px solid var(--np-glass-line);background:#ffffff06;color:var(--np-text)}
+#profilePickerScreen.np-managing .np-picker-shell>.np-manage-btn{background:var(--np-primary);color:var(--np-on-primary);border-color:transparent;min-width:108px}
+#profilePickerScreen.np-managing #npManageToggle>svg{display:none}
+#profilePickerScreen #npPickerCount{font-size:11px}
+#addProfileScreen .add-profile-root[data-view="editor"]{max-width:360px;margin:auto;padding:0}
+#addProfileScreen .np-editor{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;padding:0}
+#addProfileScreen .np-header{margin-bottom:22px}
+#addProfileScreen .np-header h1{font-size:25px}
+#addProfileScreen .np-header .np-icon-btn{border:1px solid var(--np-glass-line);background:#ffffff08}
+#addProfileScreen .np-identity{padding:0;gap:5px;animation:np-entry-in 350ms 60ms both}
+#addProfileScreen .np-change-face{width:96px;height:96px;border-radius:50%}
+#addProfileScreen .np-edit-bubble{width:30px;height:30px;right:-2px;bottom:-2px;background:var(--np-primary);border:3px solid var(--np-bg)}
+#addProfileScreen .np-edit-bubble svg{width:15px;height:15px}
+#addProfileScreen .np-identity .np-muted{font-size:12px}
+#addProfileScreen .np-fields,body:not(.glass-off) #addProfileScreen .np-fields{padding:0;gap:16px;background:transparent;border:0;border-radius:0;box-shadow:none;animation:np-entry-in 350ms 120ms both}
+#addProfileScreen .np-name-field{display:grid;gap:7px;min-width:0}
+#addProfileScreen .np-name-input{display:flex;align-items:center;gap:8px;min-height:52px;padding:0 14px;border:1px solid var(--np-glass-line);background:#ffffff08;border-radius:16px}
+#addProfileScreen .np-name-input:focus-within{border-color:var(--np-primary);box-shadow:0 0 0 3px #e1d3f614}
+#addProfileScreen .np-name-input #npName{background:none;border:0;border-radius:0;outline:none;box-shadow:none;padding:0;min-height:50px}
+#addProfileScreen #npChars{font-size:11px;color:var(--np-muted);white-space:nowrap}
+#addProfileScreen .np-personal{margin-top:4px}
+#addProfileScreen .np-personal h2{font-size:11px;color:var(--np-muted);letter-spacing:.04em}
+#addProfileScreen .np-settings-group{background:#ffffff05;border:1px solid var(--np-glass-line);border-radius:18px;overflow:hidden}
+#addProfileScreen .np-setting{min-height:64px;padding:12px 14px;gap:10px}
+#addProfileScreen .np-setting:last-child{border-bottom:0}
+#addProfileScreen .np-setting strong{font-size:13px}
+#addProfileScreen .np-setting small{font-size:11px}
+#addProfileScreen .np-save{min-height:50px;margin-top:8px;transition:background 180ms,transform 100ms}
+#addProfileScreen .np-save:active:not(:disabled){transform:scale(.975)}
+#addProfileScreen .np-save:disabled{background:#ffffff12;color:var(--np-muted);opacity:1;cursor:default}
+#addProfileScreen .np-editor-delete{display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;border:0;background:none;color:#f29aa3;font-size:13px;margin-top:4px}
+#addProfileScreen .np-editor-delete svg{width:16px;height:16px}
+#addProfileScreen .add-profile-root[data-view="avatars"]{max-width:480px}
+#addProfileScreen .np-avatar-scroll .np-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:16px 10px}
+#addProfileScreen .np-avatar-scroll .np-face{max-width:76px}
+#addProfileScreen .np-custom{margin-top:20px}
+#addProfileScreen .add-profile-root[data-view="theme"]{max-width:520px;margin:auto;padding:0}
+#addProfileScreen .np-theme-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(min-width:600px){#profilePickerScreen .np-profile-name{font-size:15px}#addProfileScreen .add-profile-root[data-view="editor"]{max-width:480px}#addProfileScreen .np-change-face{width:112px;height:112px}#addProfileScreen .np-header h1{font-size:28px}#addProfileScreen .add-profile-root[data-view="avatars"]{max-width:620px}#addProfileScreen .np-avatar-scroll .np-grid{grid-template-columns:repeat(6,minmax(0,1fr))}}
+@media(min-width:760px){#addProfileScreen .add-profile-root[data-view="editor"]{max-width:520px}#addProfileScreen .np-editor{grid-template-columns:140px minmax(0,1fr);align-items:center;column-gap:24px}#addProfileScreen .np-identity{grid-row:1;grid-column:1}#addProfileScreen .np-fields,body:not(.glass-off) #addProfileScreen .np-fields{display:contents}#addProfileScreen .np-name-field{grid-row:1;grid-column:2}#addProfileScreen .np-personal,#addProfileScreen .np-error,#addProfileScreen .np-save,#addProfileScreen .np-editor-delete{grid-column:1/-1}#addProfileScreen .np-change-face{width:116px;height:116px}}
+@media(min-width:1200px){#addProfileScreen .np-change-face{width:120px;height:120px}}
+@media(max-width:359px){#profilePickerScreen .np-choice-wrap{width:clamp(68px,25%,82px)}#profilePickerScreen .np-picker-grid{gap:12px}}
+@keyframes np-entry-in{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:none}}
+@keyframes np-edit-in{from{opacity:0;scale:.8}to{opacity:1;scale:1}}
+@keyframes np-entry-ambient{from{transform:translate(-3%,-2%)}to{transform:translate(4%,3%) scale(1.08)}}
+@media(prefers-reduced-motion:reduce){#profilePickerScreen *,#addProfileScreen *,#profilePickerScreen::before,#addProfileScreen::before{animation:none!important;transition:none!important}}
