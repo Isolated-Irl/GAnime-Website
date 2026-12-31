@@ -23,11 +23,49 @@ Object.assign(App, {
         el.textContent = message; el.hidden = !message;
         el.classList.toggle('is-success', success);
     },
+    /* Entry-form presentation: preserve native constraints, expose errors
+       in the page, and stop invalid requests before contacting Firebase. */
+    _authFieldError(field, message = '') {
+        const isEmail = field === 'email';
+        const input = this._authEl(isEmail ? 'authEmail' : 'authPassword');
+        const error = this._authEl(isEmail ? 'authEmailError' : 'authPasswordError');
+        if (message) input.setAttribute('aria-invalid', 'true');
+        else input.removeAttribute('aria-invalid');
+        error.textContent = message;
+        error.hidden = !message;
+    },
+    _authFieldProblem(field) {
+        const isEmail = field === 'email';
+        const input = this._authEl(isEmail ? 'authEmail' : 'authPassword');
+        if (input.disabled) return '';
+        const value = isEmail ? input.value.trim() : input.value;
+        if (!value) return isEmail ? 'Enter your email address.' : 'Enter your password.';
+        if (isEmail && !input.validity.valid) return 'Enter a valid email address.';
+        if (!isEmail && this._authMode === 'signup' && value.length < 6) return 'Use at least 6 characters.';
+        if (!input.validity.valid) return isEmail ? 'Enter a valid email address.' : 'Check your password.';
+        return '';
+    },
+    _authFieldEdited(field) {
+        const input = this._authEl(field === 'email' ? 'authEmail' : 'authPassword');
+        if (input.getAttribute('aria-invalid') === 'true') this._authFieldError(field, this._authFieldProblem(field));
+    },
+    _authValidate() {
+        const email = this._authFieldProblem('email');
+        const password = this._authMode === 'reset' ? '' : this._authFieldProblem('password');
+        this._authFieldError('email', email);
+        this._authFieldError('password', password);
+        if (email || password) {
+            this._authEl(email ? 'authEmail' : 'authPassword').focus();
+            return false;
+        }
+        return true;
+    },
     setAuthMode(mode = 'signin', focus = true) {
         if (this._authPending || !['signin','signup','reset'].includes(mode)) return;
         this._authMode = mode;
         const signup = mode === 'signup', reset = mode === 'reset';
         this._clearAuthPassword(); this._authMessage();
+        this._authFieldError('email'); this._authFieldError('password');
         this._authEl('authEyebrow').textContent = reset ? 'ACCOUNT RECOVERY' : signup ? 'MAKE IT YOURS' : 'YOUR ANIME SPACE';
         this._authEl('authHeading').textContent = reset ? 'Reset password' : signup ? 'Create your account' : 'Welcome back';
         this._authEl('authSubtitle').textContent = reset ? 'Enter your email to receive a reset link.' : signup ? 'Keep your library and progress together.' : 'Sign in to pick up where you left off.';
@@ -64,8 +102,9 @@ Object.assign(App, {
     async handleAuthSubmit(event) {
         if (event) event.preventDefault();
         if (this._authPending) return;
-        const mode = this._authMode, form = this._authEl('authForm');
-        if (!form.reportValidity()) return;
+        const mode = this._authMode;
+        this._authMessage();
+        if (!this._authValidate()) return;
         const email = this._authEl('authEmail').value.trim(), password = this._authEl('authPassword').value;
         this._authMessage();
         if (typeof FirebaseAuth === 'undefined' || !FirebaseAuth.isConfigured()) {

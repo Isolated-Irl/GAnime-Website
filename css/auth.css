@@ -213,3 +213,22 @@ body:not(.glass-off) #authGateScreen .auth-card{background:#191922ed;border-colo
 #authGateScreen #authEmail,#authGateScreen #authPassword{padding-inline-start:44px}
 #authGateScreen .auth-reveal{inset-inline-end:4px}
 #authGateScreen .auth-layout,#authGateScreen .auth-form,#authGateScreen .auth-field{min-width:0}
+
+/* Page 01 audit: concise wordmark, readable inline validation, narrow inputs. */
+#authGateScreen .brand-logo{gap:8px}
+#authGateScreen .brand-mark{width:30px;height:30px;flex:none}
+#authGateScreen .brand-nime{font-size:24px;letter-spacing:-.04em;font-weight:650;color:var(--auth-text)}
+#authGateScreen .auth-field-error{display:block;font-size:12px;line-height:1.4;margin:0;padding-inline:12px;color:#ffb4ab;overflow-wrap:anywhere;font-weight:500}
+#authGateScreen .auth-field-error[hidden]{display:none}
+#authGateScreen input[aria-invalid="true"]{border-color:#ffb4ab}
+#authGateScreen input[aria-invalid="true"]:focus{outline-color:#ffb4ab}
+#authGateScreen #authPasswordHelp{padding-inline:12px}
+#authGateScreen .auth-field:has(#authEmail)::before,#authGateScreen .auth-field:has(#authPassword)::before{top:16px}
+#authGateScreen .auth-heading h1[tabindex="-1"]:focus:not(:focus-visible){outline:none}
+@media(max-width:359px){
+ #authGateScreen .auth-card{padding:18px 16px}
+ #authGateScreen #authEmail,#authGateScreen #authPassword{padding-inline-start:38px}
+ #authGateScreen #authPassword{padding-inline-end:62px}
+ #authGateScreen .auth-field:has(#authEmail)::before,#authGateScreen .auth-field:has(#authPassword)::before{left:12px}
+ #authGateScreen .auth-reveal{min-width:52px}
+}
