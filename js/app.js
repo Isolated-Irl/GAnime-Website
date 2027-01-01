@@ -301,7 +301,7 @@ const App = {
         state.anchor?.setAttribute('aria-expanded', 'false');
         const el = state.el;
         let done = false, timer;
-        const closing = {finish: (allowRestore = true) => {
+        const closing = {el,anchor:state.anchor,id:state.id,finish: (allowRestore = true) => {
             if (done) return;
             done = true; clearTimeout(timer); el.remove();
             if (this._closingPopover === closing) this._closingPopover = null;
@@ -319,7 +319,7 @@ const App = {
         el.classList.remove('is-open');
         el.classList.add('is-closing');
         el.addEventListener('transitionend', ev => { if (ev.target === el && ev.propertyName === 'opacity') closing.finish(); });
-        timer = setTimeout(closing.finish, 190);
+        timer = setTimeout(closing.finish, 260);
     },
 
     openPopover({ anchor, id = '', items = [], selected = null, ariaLabel = 'Menu', role = 'menu', align = 'auto', onSelect = null, onClose = null, className = '', contentHTML = '' } = {}) {
@@ -327,6 +327,10 @@ const App = {
         if (this._activePopover?.anchor === anchor && (!id || this._activePopover.id === id)) {
             this.closePopover(true); return null;
         }
+        // Reopening the same anchored menu resumes its in-flight visual pose.
+        const closing=this._closingPopover;
+        const resume=closing?.anchor===anchor&&closing.id===id&&closing.el?.isConnected
+            ? {transform:getComputedStyle(closing.el).transform,opacity:getComputedStyle(closing.el).opacity} : null;
         this.closePopover(false, true);
         this._closingPopover?.finish(false);
         const el = document.createElement('div');
@@ -388,8 +392,8 @@ const App = {
             let top=up?rect.top-gap-popH:rect.bottom+gap;
             top=Math.max(y0,Math.min(top,y1-popH));
             el.style.left=Math.round(left)+'px'; el.style.top=Math.round(top)+'px';
-            const ox=Math.max(0,Math.min(popW,(rect.left+rect.right)/2-left));
-            const oy=up?popH:0;
+            const ox=(rect.left+rect.right)/2-left;
+            const oy=(rect.top+rect.bottom)/2-top;
             el.style.transformOrigin=Math.round(ox)+'px '+Math.round(oy)+'px';
         };
         anchor.setAttribute('aria-expanded','true');
@@ -412,7 +416,14 @@ const App = {
         window.visualViewport?.addEventListener('resize',state.reposition,{passive:true});window.visualViewport?.addEventListener('scroll',state.reposition,{passive:true});
         place(); if(this._activePopover!==state)return null;
         if(window.matchMedia('(prefers-reduced-motion: reduce)').matches)el.classList.add('is-open');
-        else {el.getBoundingClientRect();state.openRaf=requestAnimationFrame(()=>{state.openRaf=0;if(this._activePopover===state)el.classList.add('is-open');});}
+        else {
+            if(resume){el.style.transition='none';el.style.transform=resume.transform;el.style.opacity=resume.opacity;}
+            el.getBoundingClientRect();
+            state.openRaf=requestAnimationFrame(()=>{
+                state.openRaf=0;if(this._activePopover!==state)return;
+                el.style.transition='';el.style.transform='';el.style.opacity='';el.classList.add('is-open');
+            });
+        }
         if(document.activeElement===anchor && anchor.matches(':focus-visible')){
             const target=el.querySelector('.is-selected:not([disabled])') || el.querySelector('button:not([disabled])');
             target?.focus({preventScroll:true});

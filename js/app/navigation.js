@@ -28,6 +28,7 @@ Object.assign(App, {
         const initialLink = this._initialTitleLink;
         this._initialTitleLink = null;
         if (toHome) {
+            this._shellScrollPositions=Object.create(null);
             if (initialLink === window.location.hash && /^#(?:details|streams)\//.test(initialLink)
                 && this.restoreFromHash()) return;
             this.navigate('screen-home');
@@ -48,12 +49,8 @@ Object.assign(App, {
         if(!box)return;
         const profiles=Storage.getProfiles(),profile=Storage.getActiveProfile();
         if(!profile){box.innerHTML='';return;}
-        if(profiles.length<=1){
-            box.innerHTML=`<button class="tb-chip" title="Profiles" aria-label="Profiles" onclick="App.returnToProfilePicker()">${this.profileAvatarHTML(profile,'tb-avatar')}<span class="tb-chip-name">${this.esc(profile.name)}</span></button>`;
-            return;
-        }
         const others=profiles.filter(p=>p.id!==profile.id);
-        box.innerHTML=`<button type="button" class="tb-chip" aria-label="Switch profile" aria-expanded="false" aria-controls="mhProfileMenu" onclick="App.tbToggle(event)">${this.profileAvatarHTML(profile,'tb-avatar')}<span class="tb-chip-name">${this.esc(profile.name)}</span><span class="tb-caret">▾</span></button>
+        box.innerHTML=`<button type="button" class="tb-chip" aria-label="Switch profile" aria-expanded="false" aria-controls="gaShellProfilePopover" onclick="App.tbToggle(event)">${this.profileAvatarHTML(profile,'tb-avatar')}<span class="tb-chip-name">${this.esc(profile.name)}</span><span class="tb-caret">▾</span></button>
         <section id="mhProfileMenu" aria-label="Profiles" hidden>
             <div class="mh-profile-current">${this.profileAvatarHTML(profile,'mh-menu-avatar')}<div class="mh-profile-text"><strong>${this.esc(profile.name)}</strong><small>Current profile</small></div><span class="mh-profile-check" aria-label="Active profile">${this.npIcon('check')}</span></div>
             <div class="mh-profile-divider"></div>
@@ -64,24 +61,17 @@ Object.assign(App, {
     },
     tbToggle(ev) {
         ev?.stopPropagation();
-        const box=document.getElementById('tbSwap'),menu=box?.querySelector('#mhProfileMenu');
-        if(!menu)return;
-        if(!menu.hidden){this.tbClose();return;}
+        const box=document.getElementById('tbSwap'),menu=box?.querySelector('#mhProfileMenu'),anchor=box?.querySelector('.tb-chip');
+        if(!menu||!anchor)return;
         if(typeof GAnimePlus!=='undefined')GAnimePlus.closeRandomPicker(false);
-        box.classList.add('open');menu.hidden=false;
-        box.querySelector('.tb-chip')?.setAttribute('aria-expanded','true');
-        this._tbOutside=e=>{if(!box.contains(e.target))this.tbClose();};
-        this._tbKey=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();this.tbClose(true);}};
-        document.addEventListener('click',this._tbOutside);
-        document.addEventListener('keydown',this._tbKey,true);
+        this.openPopover({anchor,id:'gaShellProfilePopover',ariaLabel:'Profiles',align:'end',role:'menu',
+            className:'ga-shell-profile-popover',contentHTML:menu.innerHTML});
     },
     tbClose(restoreFocus=false) {
-        const box=document.getElementById('tbSwap'),menu=box?.querySelector('#mhProfileMenu'),chip=box?.querySelector('.tb-chip');
-        if(menu)menu.hidden=true;
+        if(this._activePopover?.id==='gaShellProfilePopover')this.closePopover(restoreFocus);
+        const box=document.getElementById('tbSwap'),chip=box?.querySelector('.tb-chip');
         box?.classList.remove('open');
-        chip?.setAttribute('aria-expanded','false');
-        if(this._tbOutside){document.removeEventListener('click',this._tbOutside);this._tbOutside=null;}
-        if(this._tbKey){document.removeEventListener('keydown',this._tbKey,true);this._tbKey=null;}
+        if(this._activePopover?.id!=='gaShellProfilePopover')chip?.setAttribute('aria-expanded','false');
         if(restoreFocus)chip?.focus({preventScroll:true});
     },
 
@@ -98,6 +88,7 @@ Object.assign(App, {
         this.tbClose();
         if (id === Storage.getActiveProfileId()) return;
         Storage.setActiveProfileId(id);
+        this._shellScrollPositions=Object.create(null);
         try { if (typeof Tracker !== 'undefined' && Tracker._scopeOpened) Tracker._scopeOpened(); } catch (e) {}
         /* Swapping profiles is a fresh start, not a re-render of
            wherever you were: drop the old profile's tracker/page

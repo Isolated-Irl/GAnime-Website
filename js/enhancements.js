@@ -160,8 +160,8 @@ const GAnimePlus = {
             <button type="button" class="ga-icon-btn" id="gaBtnQuickSearch" title="Quick Search (/ or Ctrl+K)" aria-label="Quick search">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>
             </button>
-            <button type="button" class="ga-icon-btn" id="gaBtnRandom" title="Random Anime Picker" aria-label="Pick a random anime" aria-haspopup="dialog" aria-expanded="false" aria-controls="mhRandomPopover">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+            <button type="button" class="ga-icon-btn" id="gaBtnRandom" title="Surprise Me" aria-label="Surprise me" aria-haspopup="dialog" aria-expanded="false" aria-controls="mhRandomPopover">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="M19 13v6m-3-3h6M5 3v4M3 5h4"/></svg>
             </button>
             <button type="button" class="ga-icon-btn" id="gaBtnNotif" title="Airing Notifications" aria-label="Airing notifications">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
@@ -297,7 +297,11 @@ const GAnimePlus = {
         if(!state)return;
         this._randomPopover=null;
         if(state.raf)cancelAnimationFrame(state.raf);
-        state.wrap.remove();
+        const wrap=state.wrap;
+        if(restoreFocus&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+            wrap.classList.remove('is-open');wrap.classList.add('is-closing');wrap.inert=true;
+            this._randomClosing=wrap;setTimeout(()=>{wrap.remove();if(this._randomClosing===wrap)this._randomClosing=null;},220);
+        }else wrap.remove();
         document.removeEventListener('keydown',state.keys,true);
         window.removeEventListener('resize',state.schedule);
         window.removeEventListener('scroll',state.schedule,true);
@@ -309,9 +313,10 @@ const GAnimePlus = {
 
     openRandomPicker(){
         if(this._randomPopover){this.closeRandomPicker();return;}
+        this._randomClosing?.remove();this._randomClosing=null;
         const {items,label}=this.randomAnimePool();
         if(!items.length){UI.toast('No released anime available yet. Try again after the catalog loads.','info');return;}
-        App.tbClose?.();
+        App.tbClose?.();App.closePopover?.(false,true);
         const anchor=document.getElementById('gaBtnRandom');
         const wrap=document.createElement('div');
         wrap.id='mhRandomPopover';wrap.className='mh-random-overlay';
@@ -328,6 +333,7 @@ const GAnimePlus = {
             const width=Math.min(420,vw-24);
             const right=rect?Math.max(12,Math.min(vw-rect.right,vw-width-12)):12;
             panel.style.width=width+'px';panel.style.top=top+'px';panel.style.right=right+'px';panel.style.maxHeight=Math.max(120,vh-top-12)+'px';
+            if(rect)panel.style.transformOrigin=((rect.left+rect.right)/2-(vw-right-width))+'px '+((rect.top+rect.bottom)/2-top)+'px';
         };
         const keys=e=>{
             if(e.key==='Escape'){e.preventDefault();e.stopPropagation();this.closeRandomPicker();return;}
@@ -344,7 +350,7 @@ const GAnimePlus = {
             const meta=[Number(item.score)>0?'★ '+item.score:'',item.type,item.year&&item.year!=='—'?item.year:''].filter(Boolean);
             const syn=String(item.synopsis||'').trim();
             panel.innerHTML=`
-                <header class="mh-random-header"><div><h3 id="mhRandomTitle">Random anime</h3><p>${UI.esc(label)} · ${items.length} titles</p></div><button type="button" class="mh-random-close" aria-label="Close random anime"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
+                <header class="mh-random-header"><div><h3 id="mhRandomTitle">Surprise Me</h3><p>${UI.esc(label)} · ${items.length} titles</p></div><button type="button" class="mh-random-close" aria-label="Close random anime"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>
                 <div class="mh-random-art" aria-live="polite">
                     ${image?`<img src="${UI.esc(image)}" alt="" onerror="this.remove()">`:''}
                     <div class="mh-random-shade"></div><div class="mh-random-caption"><h4>${UI.esc(item.title)}</h4>${meta.length?`<p>${meta.map(x=>UI.esc(String(x))).join(' · ')}</p>`:''}</div>
@@ -364,7 +370,7 @@ const GAnimePlus = {
         window.visualViewport?.addEventListener('resize',state.schedule,{passive:true});
         window.visualViewport?.addEventListener('scroll',state.schedule,{passive:true});
         anchor?.setAttribute('aria-expanded','true');
-        draw(choose());
+        draw(choose());panel.getBoundingClientRect();requestAnimationFrame(()=>{if(this._randomPopover===state)wrap.classList.add('is-open');});
     },
 
     /* ---------- AniList Airing Notifications ---------- */
@@ -383,33 +389,24 @@ const GAnimePlus = {
     },
 
     async openNotifications() {
-        const conn = Storage.getAnilistConn && Storage.getAnilistConn();
-        if (!conn || !conn.accessToken) {
-            UI.toast('Connect AniList in Settings → Tracking to get airing notifications.', 'info');
-            return;
-        }
-        const list = this._notifications.length ? this._notifications : await AniListExtra.fetchNotifications(conn.accessToken);
-        this._notifications = list || [];
-        try { localStorage.setItem('ganime_notif_seen_at', String(Date.now())); } catch (e) {}
-        const dot = document.getElementById('gaNotifDot');
-        if (dot) dot.classList.add('hidden');
-        const { wrap, close } = UI._customModal(`
-            <h3 class="modal-title">Airing Notifications</h3>
-            <div class="ga-notif-list">
-                ${list.length ? list.map(n => `
-                    <button type="button" class="ga-notif-row" data-aid="${UI.esc(n.animeId)}">
-                        ${n.poster ? `<img src="${UI.esc(n.poster)}" alt="">` : '<div class="ga-notif-ph"></div>'}
-                        <div class="ga-notif-txt">
-                            <strong>${UI.esc(n.title)}</strong>
-                            <span>Episode ${UI.esc(n.episode)} aired · ${new Date(n.createdAt).toLocaleDateString()}</span>
-                        </div>
-                    </button>`).join('') : '<p class="text-secondary">No recent airing notifications yet.</p>'}
-            </div>
-            <div class="ga-dialog-actions"><button type="button" class="btn-primary ga-dlg-close">Close</button></div>`);
-        wrap.querySelectorAll('.ga-notif-row').forEach(btn => {
-            btn.addEventListener('click', () => { close(); App.openDetails(btn.dataset.aid); });
-        });
-        wrap.querySelector('.ga-dlg-close').addEventListener('click', () => close());
+        const anchor=document.getElementById('gaBtnNotif');if(!anchor)return;
+        this.closeRandomPicker(false);App.tbClose?.();
+        const conn=Storage.getAnilistConn&&Storage.getAnilistConn();
+        const state=App.openPopover({anchor,id:'gaShellNotifications',ariaLabel:'Airing notifications',align:'end',role:'dialog',className:'ga-shell-notifications',
+            contentHTML:'<h3>Airing notifications</h3><p class="ga-shell-message">'+(!conn||!conn.accessToken?'Connect AniList in Settings → Tracking to get airing notifications.':'Loading notifications…')+'</p>'});
+        if(!state||!conn||!conn.accessToken)return;
+        const pid=Storage.getActiveProfileId?.();
+        try{
+            const list=this._notifications.length?this._notifications:await AniListExtra.fetchNotifications(conn.accessToken);
+            if(App._activePopover!==state||pid!==Storage.getActiveProfileId?.())return;
+            this._notifications=list||[];
+            try{localStorage.setItem('ganime_notif_seen_at',String(Date.now()));}catch(e){}
+            document.getElementById('gaNotifDot')?.classList.add('hidden');
+            const body=state.el.querySelector('.ui-popover-body');
+            body.innerHTML='<h3>Airing notifications</h3>'+ (this._notifications.length?this._notifications.map(n=>`<button type="button" class="ga-notif-row" data-aid="${UI.esc(n.animeId)}">${n.poster?`<img src="${UI.esc(App._safeImgUrl(n.poster))}" alt="" loading="lazy">`:'<div class="ga-notif-ph"></div>'}<div class="ga-notif-txt"><strong>${UI.esc(n.title)}</strong><span>Episode ${UI.esc(n.episode)} aired · ${new Date(n.createdAt).toLocaleDateString()}</span></div></button>`).join(''):'<p class="ga-shell-message">No recent airing notifications yet.</p>');
+            body.querySelectorAll('.ga-notif-row').forEach(btn=>btn.onclick=()=>{App.closePopover(false);App.openDetails(btn.dataset.aid);});
+            state.reposition();
+        }catch(e){if(App._activePopover===state)state.el.querySelector('.ga-shell-message').textContent='Could not load notifications. Close and try again.';}
     },
 
     /* ---------- Profile Insights / Taste DNA Modal ---------- */
