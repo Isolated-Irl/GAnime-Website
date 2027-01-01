@@ -277,15 +277,11 @@ body:has(#screen-home.active-screen) #topBar .tb-swap.open .tb-alt .tb-avatar{wi
 #mhRandomPopover{position:fixed;inset:0;z-index:8400;background:transparent}
 #mhRandomPopover .mh-random-panel{
     position:absolute;right:12px;top:16px;width:min(420px,calc(100vw - 24px));max-height:calc(100dvh - 28px);
-    overflow-y:auto;overscroll-behavior:contain;padding:16px;border:1px solid #ffffff30;border-radius:24px;
-    background:#26232e;color:#f3edf7;display:flex;flex-direction:column;gap:12px;box-shadow:none;text-shadow:none;
+    overflow-y:auto;overscroll-behavior:contain;padding:16px;
+    color:#f3edf7;display:flex;flex-direction:column;gap:12px;text-shadow:none;
 }
 #mhRandomPopover *{box-shadow:none!important;text-shadow:none!important}
-@supports ((backdrop-filter:blur(12px)) or (-webkit-backdrop-filter:blur(12px))){
-    body:not(.glass-off) #mhRandomPopover .mh-random-panel{background:rgba(36,32,45,.82);backdrop-filter:blur(14px) saturate(120%);-webkit-backdrop-filter:blur(14px) saturate(120%)}
-    body.glass-vivid #mhRandomPopover .mh-random-panel{background:rgba(36,32,45,.60)}
-    body.glass-dark #mhRandomPopover .mh-random-panel{background:rgba(24,22,30,.90)}
-}
+/* Random and shared anchored menus use the common surface defined below. */
 #mhRandomPopover .mh-random-header{display:flex;align-items:center;justify-content:space-between;gap:8px}
 #mhRandomPopover .mh-random-header h3{font-size:18px;font-weight:650;line-height:1.25}
 #mhRandomPopover .mh-random-header p{font-size:12px;color:#d0cbd7;margin-top:4px;line-height:1.4}
@@ -1480,18 +1476,12 @@ body:has(#screen-streams.active-screen) :is(#topBar,#floatingNav){display:none!i
 .ui-popover{
  position:fixed;z-index:600;
  padding:6px;
- border-radius:var(--r-panel);
- border:var(--ui-border);
- background:rgba(20,20,26,0.94);
  color:var(--text-primary);
- box-shadow:0 16px 40px rgba(0,0,0,0.48),inset 0 1px 0 rgba(255,255,255,0.06);
  opacity:0;transform:scale(0.92);
  transition:opacity 200ms var(--ui-ease-open),transform 200ms var(--ui-ease-open);
  will-change:opacity,transform;
 }
-@supports ((backdrop-filter:blur(12px)) or (-webkit-backdrop-filter:blur(12px))){
- body:not(.glass-off) .ui-popover{backdrop-filter:blur(12px) saturate(120%);-webkit-backdrop-filter:blur(12px) saturate(120%)}
-}
+
 .ui-popover.is-open{opacity:1;transform:scale(1)}
 .ui-popover.is-closing{
  opacity:0;transform:scale(0.92);
@@ -1583,9 +1573,7 @@ body:has(#screen-streams.active-screen) :is(#topBar,#floatingNav){display:none!i
 #screen-calendar .mh-cal-nav .mh-cal-action{min-width:44px;width:44px;min-height:44px}
 #screen-details .mh-ep-retry-pill .mh-d-text-action{min-height:44px}
 .ui-popover{box-sizing:border-box;max-width:calc(100vw - 24px);width:max-content;overflow:hidden}
-.ui-popover:not(.stage2-settings-popover){border-radius:var(--r-panel);background:var(--ui-surface);box-shadow:none;padding:6px}
-body:not(.glass-off) .ui-popover:not(.stage2-settings-popover){background:color-mix(in srgb,var(--ui-surface) 94%,transparent)}
-body.glass-off .ui-popover{backdrop-filter:none;-webkit-backdrop-filter:none}
+.ui-popover:not(.stage2-settings-popover){padding:6px}
 .ui-popover-body{box-sizing:border-box;min-width:0;overflow:auto;overscroll-behavior:contain;padding:2px;gap:2px}
 .ui-popover:not(.stage2-settings-popover) .ui-popover-item{min-height:44px;border-radius:var(--r-pill);white-space:normal}
 .ui-popover-label{white-space:normal;overflow-wrap:anywhere;text-overflow:clip;overflow:visible;line-height:1.35}
@@ -1680,7 +1668,6 @@ body.glass-off .ui-popover{backdrop-filter:none;-webkit-backdrop-filter:none}
 #screen-streams .mh-source-filter-body .ftab{min-height:44px;border-radius:999px!important}
 #screen-streams #streamList .sc-play-btn{min-height:44px}
 #screen-details .mh-d-alt summary{border-radius:999px}
-.ui-popover:not(.stage2-settings-popover){border-radius:24px;box-shadow:none}
 .ui-popover:not(.stage2-settings-popover) .ui-popover-item{border-radius:999px;min-height:44px}
 .ga-artwork>.ga-art-picture{position:absolute;inset:0;display:block}
 .ga-artwork>.ga-art-picture>.ga-art-img{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .2s ease;z-index:1}
@@ -1826,7 +1813,6 @@ body:has(#screen-home.active-screen) #topBar .tb-chip .tb-avatar{width:38px!impo
 .ui-popover{transform:scale(.08);transition:transform 240ms var(--ga-shell-ease),opacity 200ms ease}
 .ui-popover.is-open{transform:scale(1)}
 .ui-popover.is-closing{transform:scale(.08);transition:transform 200ms var(--ga-shell-ease),opacity 200ms ease}
-.ui-popover:not(.stage2-settings-popover){border-radius:20px}
 .ui-popover:not(.stage2-settings-popover) .ui-popover-item{font-size:var(--ga-font-control);font-weight:500;border-radius:12px}
 .ui-popover.ga-shell-profile-popover,.ui-popover.ga-shell-notifications{z-index:8500;width:270px;max-width:calc(100vw - 24px);padding:8px}
 #gaShellProfilePopover :is(.mh-profile-current,.mh-profile-row,.mh-profile-manage){display:flex;align-items:center;gap:10px;min-height:44px;width:100%;padding:8px;border:0;background:none;color:var(--text-primary);text-align:left;border-radius:12px;font-size:var(--ga-font-control)}
@@ -1842,8 +1828,39 @@ body:has(#screen-home.active-screen) #topBar .tb-chip .tb-avatar{width:38px!impo
 #gaShellNotifications h3{font-size:var(--ga-font-body);font-weight:600;margin:8px}
 #gaShellNotifications .ga-shell-message{font-size:var(--ga-font-control);line-height:1.5;color:var(--text-secondary);padding:8px}
 #gaShellNotifications .ga-notif-row{width:100%;min-height:44px;text-align:left;font-size:var(--ga-font-control);border-radius:12px}
-#mhRandomPopover .mh-random-panel{opacity:0;transform:scale(.08);transition:transform 240ms var(--ga-shell-ease),opacity 200ms ease;border-radius:20px}
+#mhRandomPopover .mh-random-panel{opacity:0;transform:scale(.08);transition:transform 240ms var(--ga-shell-ease),opacity 200ms ease}
 #mhRandomPopover.is-open .mh-random-panel{opacity:1;transform:scale(1)}
 #mhRandomPopover.is-closing{pointer-events:none}
 #mhRandomPopover.is-closing .mh-random-panel{opacity:0;transform:scale(.08);transition:transform 200ms var(--ga-shell-ease),opacity 200ms ease}
 @media(prefers-reduced-motion:reduce){#floatingNav .ga-nav-indicator,#floatingNav .nav-tab,#floatingNav .nav-tab span,#topBar button,#topBar #gaBtnRandom svg{transition:none;scale:1}.ui-popover,.ui-popover.is-closing,#mhRandomPopover .mh-random-panel,#mhRandomPopover.is-closing .mh-random-panel{transition:none;transform:none}}
+
+/* Patch 04a — Surprise Me is the shared anchored-popup surface.
+   Tokens live on body because these panels are portaled outside appViewport.
+   Keep panel sizes, internal controls, theme accents and motion independent. */
+body{
+ --ga-popup-solid:#26232e;
+ --ga-popup-glass:rgba(36,32,45,.82);
+ --ga-popup-blur:14px;
+ --ga-popup-border:#ffffff30;
+ --ga-popup-radius:20px;
+}
+body.glass-dark{--ga-popup-glass:rgba(24,22,30,.90)}
+body.glass-vivid{--ga-popup-glass:rgba(36,32,45,.60)}
+body :is(.ui-popover,#mhRandomPopover .mh-random-panel){
+ background:var(--ga-popup-solid);
+ border:1px solid var(--ga-popup-border);
+ border-radius:var(--ga-popup-radius);
+ box-shadow:none;
+}
+@supports ((backdrop-filter:blur(14px)) or (-webkit-backdrop-filter:blur(14px))){
+ body:not(.glass-off) :is(.ui-popover,#mhRandomPopover .mh-random-panel){
+  background:var(--ga-popup-glass);
+  backdrop-filter:blur(var(--ga-popup-blur)) saturate(120%);
+  -webkit-backdrop-filter:blur(var(--ga-popup-blur)) saturate(120%);
+ }
+}
+body.glass-off :is(.ui-popover,#mhRandomPopover .mh-random-panel){
+ background:var(--ga-popup-solid);
+ backdrop-filter:none;
+ -webkit-backdrop-filter:none;
+}
